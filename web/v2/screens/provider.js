@@ -1,6 +1,5 @@
 // Man hinh Chu may (P-01 den P-10) tren API that.
 // Chi goi API hien co; khong gia lap GPS, telemetry, dat coc hay chuyen tien trong he thong.
-/* global FormData */
 import { ApiError } from '../../api.js';
 import { ui } from '../kit/ui.js';
 import { apiForm, assumedBadge, errorText } from '../app/actions.js';
@@ -2115,13 +2114,6 @@ async function applicantsScreen(ctx) {
 
 /* ---------- P-10: Phản hồi khiếu nại ---------- */
 
-async function loadEvidenceImageUrl(ctx, evidenceId, kind) {
-  const { blob } = await ctx.api.binary(`/api/evidence/${evidenceId}/${kind}`);
-  const objectUrl = URL.createObjectURL(blob);
-  ui._cleanups.push(() => URL.revokeObjectURL(objectUrl));
-  return objectUrl;
-}
-
 async function disputeScreen(ctx) {
   if (ctx.params.id && !isUuid(ctx.params.id)) {
     return ui.empty({
@@ -2174,7 +2166,7 @@ async function disputeScreen(ctx) {
   const dispute = detailRes.data?.dispute;
   const events = Array.isArray(detailRes.data?.events) ? detailRes.data.events : [];
   const proposals = Array.isArray(proposalsRes.data?.proposals) ? proposalsRes.data.proposals : [];
-  const evidenceItems = Array.isArray(evidenceRes.data?.items) ? evidenceRes.data.items : [];
+  const evidenceItems = (evidenceRes.data?.items ?? []).filter((ev) => ev.status === 'UPLOADED');
   const canUploadEvidence = Boolean(evidenceRes.data?.canUpload && evidenceRes.data?.storageAvailable && dispute.status === 'OPEN');
   const storageAvailable = Boolean(evidenceRes.data?.storageAvailable);
 
@@ -2216,21 +2208,19 @@ async function disputeScreen(ctx) {
     })
     : null;
 
-  const fileIn = h('input', { class: 'input', type: 'file', name: 'file', accept: 'image/jpeg,image/png,image/webp' });
+  const fileIn = h('input', { class: 'input', type: 'file', name: 'file', accept: 'image/jpeg,image/png' });
   const uploadForm = canUploadEvidence
     ? apiForm({
       fields: [
-        ui.field({ label: 'Ảnh chứng cứ (JPEG, PNG hoặc WebP)', input: fileIn, required: true }),
+        ui.field({ label: 'Ảnh chứng cứ (JPEG hoặc PNG)', input: fileIn, required: true }),
       ],
       submitLabel: 'Tải ảnh chứng cứ lên',
       submitKind: 'secondary',
       async run() {
-        const file = fileIn.files && fileIn.files[0];
+        const file = fileIn.files[0];
         if (!file) throw new Error('Chọn một tệp ảnh trước khi tải lên.');
-        const form = new FormData();
-        form.append('file', file);
         try {
-          return await ctx.api.upload(`/api/disputes/${dispute.id}/evidence`, form);
+          return await ctx.api.upload(`/api/disputes/${dispute.id}/evidence`, file);
         } catch (error) {
           throw withMappedRefusal(error);
         }
@@ -2257,13 +2247,17 @@ async function disputeScreen(ctx) {
         async onClick() {
           loadBtn.disabled = true;
           try {
-            const url = await loadEvidenceImageUrl(ctx, ev.id, ev.status === 'READY' ? 'thumbnail' : 'content');
-            const fullUrl = await loadEvidenceImageUrl(ctx, ev.id, 'content');
+            // UPLOADED guarantees the original, not a generated thumbnail.
+            const blob = await ctx.api.binary(`/api/evidence/${ev.id}/content`);
+            if (ctx.stale()) return;
+            const url = URL.createObjectURL(blob);
+            ui._cleanups.push(() => URL.revokeObjectURL(url));
             thumbHolder.textContent = '';
             thumbHolder.appendChild(h('div', { class: 'stack-sm' },
               h('img', { src: url, alt: `Chứng cứ ${shortId(ev.id)}`, style: 'max-width:220px;border-radius:8px' }),
-              h('a', { href: fullUrl, target: '_blank', rel: 'noopener noreferrer', class: 'small' }, 'Mở ảnh gốc')));
+              h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', class: 'small' }, 'Mở ảnh gốc')));
           } catch (err) {
+            if (ctx.stale()) return;
             ctx.toast(err.message || 'Không tải được ảnh chứng cứ', 'err');
             loadBtn.disabled = false;
           }

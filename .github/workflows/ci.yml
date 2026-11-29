@@ -12,7 +12,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17-alpine
@@ -44,6 +44,13 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run test:integration
+      - name: Select Chromium-based browser
+        run: |
+          chrome=$(command -v google-chrome || command -v chromium)
+          "$chrome" --version
+          printf 'CHROMIUM_BIN=%s\n' "$chrome" >> "$GITHUB_ENV"
+      - run: npm run test:btth5
+      - run: npm run test:browser:v2
       - run: docker build -f infra/Dockerfile -t agridispatch-vn:ci .
       - run: docker build --target test -f infra/Dockerfile -t agridispatch-vn:test .
       - run: docker build -f infra/Function.Dockerfile -t agridispatch-thumbnail:ci .

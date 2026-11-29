@@ -9,6 +9,7 @@ import {
   verifyClientIdentity,
 } from './client-identity.js';
 import { createRequestContext } from './observability.js';
+import { securityHeaders } from './security-headers.js';
 import { hashPassword, verifyPassword } from './auth/password.js';
 import { createOtpDelivery, generateOtp, OTP_FORMAT, OTP_MAX_ATTEMPTS } from './auth-otp.js';
 import { cookieOptions, crossOriginWrite, requestToken, SESSION_COOKIE, SESSION_ID, SESSION_TOKEN } from './auth/session-cookie.js';
@@ -199,10 +200,7 @@ export function createAccountApp({ pool, buildSha = 'development', log, otpEnv =
   const app = express();
   app.disable('x-powered-by');
   app.use(createRequestContext({serviceName:'account-service',buildSha,log}));
-  app.use((req, res, next) => {
-    res.set('X-Content-Type-Options', 'nosniff');
-    next();
-  });
+  app.use(securityHeaders);
   app.use(express.json({ limit: '64kb' }));
   app.use(rejectNullBytes);
   app.use((req, res, next) => {
@@ -298,6 +296,7 @@ export function createAccountApp({ pool, buildSha = 'development', log, otpEnv =
 
   app.get('/api/me', route(async (req, res) => {
     const found = await requireSession(pool, req);
+    if (req.method === 'HEAD') return res.status(200).end();
     res.json({ user: found.user });
   }));
 

@@ -88,7 +88,7 @@ export function createRemedyRouter({ pool, authenticate }) {
     const consents = await c.query('SELECT actor_id FROM dispatch.remedy_consents WHERE dispute_id=$1 AND version=$2', [d.id, version]);
     if ([d.claimant_id, d.respondent_id].every((id) => consents.rows.some((row) => row.actor_id === id))) {
       await event(c, d, req.actor, 'RESOLVED', version);
-      const updated = await c.query("UPDATE dispatch.disputes SET status='RESOLVED',closed_at=now(),closure_reason='Both parties consented to remedy version '||$2::text WHERE id=$1 RETURNING *", [d.id, version]);
+      const updated = await c.query("UPDATE dispatch.disputes SET status='RESOLVED',closed_at=now(),closure_reason='Hai bên đã đồng thuận phương án xử lý phiên bản '||$2::text WHERE id=$1 RETURNING *", [d.id, version]);
       return { body: { dispute: dto(updated.rows[0]) } };
     }
     return { body: { dispute: dto(d) } };

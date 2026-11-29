@@ -78,7 +78,7 @@ export async function farmerDepositScreen(ctx) {
     }
     throw error;
   }
-  const { snapshot, permissions, vietqrExample, htxCallConfirmation, deposit } = view;
+  const { snapshot, permissions, htxCallConfirmation, deposit } = view;
   const form = permissions.canReport ? apiForm({
     fields: [ui.field({ label: 'Mã tham chiếu', input: ui.input({ name: 'reference', maxlength: 64 }), hint: '4-64 ký tự: chữ không dấu, số, dấu chấm, gạch ngang hoặc gạch dưới.' })],
     submitLabel: 'Báo đã chuyển cọc',
@@ -104,12 +104,7 @@ export async function farmerDepositScreen(ctx) {
       permissions.blockReason && !deposit?.confirmedAt ? h('p', { class: 'muted' }, blocked[permissions.blockReason] || 'Hiện chưa thể ghi nhận cọc.') : null,
       !form && !deposit && !permissions.blockReason ? h('p', { class: 'muted' }, 'Tài khoản này không thể báo chuyển cọc cho đơn.') : null,
     ) }),
-    form && !vietqrExample ? vietqrCard(ctx, id) : null,
-    vietqrExample?.simulated && vietqrExample.transferCapable === false && !deposit && permissions.canReport ? ui.card({
-      title: 'Thông tin VietQR mô phỏng',
-      subtitle: 'Không dùng để chuyển tiền.',
-      body: ui.kv([['Số tiền minh họa', money(vietqrExample.amountVnd)], ['Mã tham chiếu mẫu', vietqrExample.suggestedReference]]),
-    }) : null,
+    form ? vietqrCard(ctx, id) : null,
     form ? ui.card({ title: 'Báo chuyển cọc', body: form }) : null);
 }
 

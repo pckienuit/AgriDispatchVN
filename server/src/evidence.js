@@ -105,7 +105,7 @@ export function createEvidenceRouter({pool,authenticate,store=null}){
     res.status(final.replay?200:201).json({evidence:dto(final.row)});
   }));
   router.get('/api/disputes/:id/evidence',authenticate,handle(async(req,res)=>{
-    const caseId=identifier(req.params.id);await caseAccess(pool,caseId,req.actor);
+    const caseId=identifier(req.params.id);
     const {limit,offset}=parsePagination(req.query);
     const {rows}=await pool.query("SELECT * FROM dispatch.evidence WHERE dispute_id=$1 AND status='UPLOADED' ORDER BY created_at DESC,id DESC LIMIT $2 OFFSET $3",[caseId,limit,offset]);
     const d=await caseAccess(pool,caseId,req.actor);
@@ -136,8 +136,9 @@ export function createEvidenceRouter({pool,authenticate,store=null}){
     if(!result)throw fail(404,'THUMBNAIL_PENDING');
     if(thumbnail&&(result.contentType!=='image/jpeg'||!isEvidenceThumbnail(result.bytes)))throw fail(503,'STORAGE_UNAVAILABLE');
     await caseAccess(pool,row.dispute_id,req.actor);
-    res.set({'Content-Type':thumbnail?'image/jpeg':row.content_type,'X-Content-Type-Options':'nosniff','Content-Disposition':thumbnail?'inline':'attachment',
-      'Content-Security-Policy':"default-src 'none'; sandbox"});res.send(result.bytes);
+    res.set({'Content-Type':thumbnail?'image/jpeg':row.content_type,'X-Content-Type-Options':'nosniff','Content-Disposition':thumbnail?'inline':'attachment'});
+    res.append('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.send(result.bytes);
   }));
   return router;
 }

@@ -6,7 +6,7 @@ IE104.R11, nhóm N02. Phân vai đề xuất khi trình bày: Kiên tổng hợp
 
 Điểm từ 1 (thấp) đến 3 (cao). Điểm rủi ro bằng tần suất × thiệt hại; đây là ước lượng của nhóm, không phải số liệu sử dụng.
 
-| Chức năng | Tần suất (1–3) | Thiệt hại (1–3) | Điểm rủi ro |
+| Chức năng | Tần suất (1-3) | Thiệt hại (1-3) | Điểm rủi ro |
 | --- | ---: | ---: | ---: |
 | Đăng nhập, phiên và vai trò | 3 | 3 | 9 |
 | Đặt dịch vụ và tính tiền tạm tính | 3 | 3 | 9 |

@@ -5,8 +5,8 @@ Hai lỗi giao diện tái hiện khi chạy `TC-18`. Bản bàn giao sửa mã 
 ## BUG-01: Quay lại từ báo giá làm mất lịch đã nhập
 
 1. **Mã và tiêu đề:** `BUG-01`, nút sửa ở F-06 mở F-05 nhưng không giữ lịch.
-2. **Bước tái hiện:** Dùng nông dân chọn thửa và dịch vụ gặt ở F-05, nhập 15:00–19:00 ngày 01/12/2026 (giờ địa phương). Mở F-06, tải lại trang, đăng nhập lại theo thiết kế, chọn **Sửa thông tin đặt dịch vụ**.
-3. **Kỳ vọng / thực tế:** F-05 phải điền lại 15:00–19:00 ngày 01/12. Trước sửa, hai ô hiện mặc định 12:00–22:00 ngày 29/11 ở lần chạy tái hiện, dù không có đơn nào trong DB. Link sửa không mang tham số và tải lại đã xóa bản nháp trong bộ nhớ. Bản sửa đưa thông tin từ báo giá về lại form; ca chạy cuối kiểm cả lịch, lựa chọn và thông tin vụ.
+2. **Bước tái hiện:** Dùng nông dân chọn thửa và dịch vụ gặt ở F-05, nhập 15:00-19:00 ngày 01/12/2026 (giờ địa phương). Mở F-06, tải lại trang, đăng nhập lại theo thiết kế, chọn **Sửa thông tin đặt dịch vụ**.
+3. **Kỳ vọng / thực tế:** F-05 phải điền lại 15:00-19:00 ngày 01/12. Trước sửa, hai ô hiện mặc định 12:00-22:00 ngày 29/11 ở lần chạy tái hiện, dù không có đơn nào trong DB. Link sửa không mang tham số và tải lại đã xóa bản nháp trong bộ nhớ. Bản sửa đưa thông tin từ báo giá về lại form; ca chạy cuối kiểm cả lịch, lựa chọn và thông tin vụ.
 4. **Mức độ:** Trung bình. Có thể gửi nhầm lịch nếu không nhận ra giá trị đã đổi; thao tác sửa chưa tự tạo đơn.
 5. **Ca phát hiện:** `TC-18`, [tests/e2e/browser.test.js](../tests/e2e/browser.test.js). Lỗi tái hiện trên mã ứng dụng từ `7326791`; test hồi quy đã Pass sau sửa `web/v2/screens/farmer.js`.
 

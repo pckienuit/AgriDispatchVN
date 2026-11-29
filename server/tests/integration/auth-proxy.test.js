@@ -64,6 +64,23 @@ async function setupProxyStack(t, { trustedProxyHops = 1, trustedProxyCidrs = ['
   return { pool, accountUrl, gatewayUrl, logs, post };
 }
 
+test('HEAD /api/me returns session status without a body through signed gateway and account service', async (t) => {
+  const { gatewayUrl, accountUrl, post } = await setupProxyStack(t);
+  const reg = await post(gatewayUrl, '/api/auth/register', { email: 'head-test@example.com', password: PASSWORD, name: 'HEAD test' });
+  assert.equal(reg.status, 201);
+  const login = await post(gatewayUrl, '/api/auth/login', { email: 'head-test@example.com', password: PASSWORD });
+  assert.equal(login.status, 200);
+  const { token } = await login.json();
+  for (const url of [accountUrl, gatewayUrl]) {
+    for (const [headers, expected] of [[{ Authorization: `Bearer ${token}` }, 200], [{}, 401]]) {
+      const res = await fetch(`${url}/api/me`, { method: 'HEAD', headers });
+      assert.equal(res.status, expected, url);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+      assert.equal(await res.text(), '');
+    }
+  }
+});
+
 test('default limits isolate two gateway client identities and prevent victim email lockout across distinct IPs', async (t) => {
   const { gatewayUrl, logs, post } = await setupProxyStack(t);
   const victimEmail = 'victim-lockout@example.com';

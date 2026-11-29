@@ -235,6 +235,47 @@ try {
       await b.close();
     }
   }
+  const dark = await open({ width: 1440, height: 900, mobile: false });
+  try {
+    await dark.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    await dark.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+      new PerformanceObserver((entries, observer) => {
+        if (!entries.getEntries().some((entry) => entry.name === 'first-contentful-paint')) return;
+        window.firstContentBackground = getComputedStyle(document.body).backgroundColor;
+        observer.disconnect();
+      }).observe({ type: 'paint', buffered: true });
+    ` });
+    await dark.go(`${origin}/v2/#/chung/C-05`);
+    await dark.waitText('Danh mục dịch vụ');
+    await dark.click('header a[href="/landing/"]');
+    await dark.waitFor("location.pathname === '/landing/' && document.querySelectorAll('.service').length === 3");
+    await dark.waitFor('window.firstContentBackground !== undefined');
+    assert.deepEqual(await dark.ev(`({firstPaint: window.firstContentBackground,
+      canvas: getComputedStyle(document.documentElement).backgroundColor,
+      header: getComputedStyle(document.querySelector('.site-header')).backgroundColor,
+      scheme: getComputedStyle(document.documentElement).colorScheme})`), {
+      firstPaint: 'rgb(20, 26, 22)', canvas: 'rgb(20, 26, 22)', header: 'rgb(20, 26, 22)', scheme: 'dark',
+    });
+    // WCAG contrast using rendered foreground and surface colors, not token spellings.
+    const contrast = await dark.ev(`(() => {
+      const lum = (color) => color.match(/\\d+/g).slice(0, 3).map(Number).map((v) => v / 255)
+        .map((v) => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4)
+        .reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i], 0);
+      return ['body', '.site-header a.button:not(.button-soft)', '.button-soft', '.service-price', '.service-badge[data-label=synthetic]', '.credits'].map((selector) => {
+        const css = getComputedStyle(document.querySelector(selector));
+        const fg = lum(css.color), bg = lum(css.backgroundColor === 'rgba(0, 0, 0, 0)' ? getComputedStyle(document.body).backgroundColor : css.backgroundColor);
+        return { selector, ratio: (Math.max(fg,bg) + .05) / (Math.min(fg,bg) + .05) };
+      });
+    })()`);
+    for (const { selector, ratio } of contrast) assert.ok(ratio >= 4.5, `${selector} contrast ${ratio}`);
+    await noOverflow(dark);
+    await dark.shot(join(shots, 'landing-dark-1440.png'));
+    assert.deepEqual(dark.errors, []);
+    assert.deepEqual(dark.consoleErrors, []);
+    console.log('[landing] PASS v2 to landing dark first content paint, WCAG AA checks and no browser errors');
+  } finally {
+    await dark.close();
+  }
   // Response fixtures run after capture; the seeded catalog remains unchanged.
   const states = await open();
   try {
