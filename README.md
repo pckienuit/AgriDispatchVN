@@ -12,7 +12,7 @@ Nền tảng điều phối dịch vụ cơ giới hóa nông nghiệp Việt Na
 - Đã có luồng local: đặt dịch vụ, HTX gom đơn, phân máy/thợ, tuyển thợ, ca làm, nghiệm thu, ghi nhận chuyển tiền bên ngoài, khiếu nại/hòa giải và hoãn lịch có đồng thuận từng bên.
 - Hợp đồng API: [docs/api.md](docs/api.md). Các mốc bàn giao nội bộ nằm trong `docs/cloud-stages.md` ở repo phát triển.
 - UI JavaScript thuần có các luồng trên, hoạt động trong app, upload bằng chứng riêng tư và hàng chờ quản trị duyệt vai trò. Đây không phải bản Figma nhóm UX/UI đã nghiệm thu.
-- Đã triển khai và kiểm chứng trên Azure staging. Đây không phải bản production.
+- Đã triển khai và kiểm chứng trên Azure staging (`rg-is402-agri`). Các phép đo tải hai vùng, Blue/Green và kiểm lỗi được đóng băng tại mốc `12154ad` / `3a1f1e0` (tag `is402-b1-live-12154ad`, `is402-cloud-3a1f1e0`); từ ngày 28/11/2026 môi trường chung đã nâng đồng bộ lên commit `fdece4a` (`sha256:240ae3a5…`), phục vụ đồng thời `/` và `/v2/` (`HTTP 200 OK`). Đây là môi trường đồ án, không phải bản thương mại vận hành thực tế.
 
 ## Kết quả triển khai và kiểm chứng trên Microsoft Azure (`rg-is402-agri`, Japan East)
 
