@@ -23,16 +23,14 @@ import { createRealtimeRouter } from './realtime-events.js';
 import { createCoopTerritoriesRouter } from './coop-territories.js';
 import { createLocalServiceExtensionsRouter } from './local-service-extensions.js';
 import { createPlatformControlsRouter } from './platform-controls.js';
+import { securityHeaders } from './security-headers.js';
 const { AbortSignal } = globalThis;
 
 export function createApp({ pool, accountServiceUrl, internalServiceToken, trustedProxyHops = 0, trustedProxyCidrs = null, buildSha = 'development', log, evidenceStore = null, servicesCacheMs = 0, depositExpiryHours }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(createRequestContext({serviceName:'booking-service',buildSha,log}));
-  app.use((req, res, next) => {
-    res.set('X-Content-Type-Options', 'nosniff');
-    next();
-  });
+  app.use(securityHeaders);
   app.use(express.json({ limit: '64kb' }));
   app.use(rejectNullBytes);
   app.get('/health', (req, res) => res.set('Cache-Control', 'no-store').json({ status: 'ok' }));
@@ -51,7 +49,7 @@ export function createApp({ pool, accountServiceUrl, internalServiceToken, trust
     }
   });
   app.get('/api/me', (req, res, next) => {
-    if (req.get('Prefer') === 'anonymous' && req.get('Authorization') === undefined && !sessionCookie(req.get('Cookie'))) {
+    if (req.method === 'GET' && req.get('Prefer') === 'anonymous' && req.get('Authorization') === undefined && !sessionCookie(req.get('Cookie'))) {
       return res.set('Cache-Control', 'no-store').status(204).end();
     }
     return next();
@@ -78,7 +76,11 @@ export function createApp({ pool, accountServiceUrl, internalServiceToken, trust
     app.use(createLocalServiceExtensionsRouter({ pool, authenticate, depositExpiryHours }));
     app.use(createPlatformControlsRouter({ pool, authenticate }));
   }
-  app.use(express.static(fileURLToPath(new URL('../../web/', import.meta.url)), { dotfiles: 'deny' }));
+  const webRoot = fileURLToPath(new URL('../../web/', import.meta.url));
+  const staticWeb = express.static(webRoot, { dotfiles: 'deny' });
+  app.get('/', (req, res) => res.redirect(302, '/landing/'));
+  app.use('/legacy', staticWeb);
+  app.use(staticWeb);
   app.use((req, res) => res.status(404).json({ error: { code: 'NOT_FOUND' } }));
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);

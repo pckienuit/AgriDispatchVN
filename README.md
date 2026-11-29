@@ -4,19 +4,22 @@ Nền tảng điều phối dịch vụ cơ giới hóa nông nghiệp Việt Na
 
 Ứng dụng dùng Express 5, PostgreSQL 17, Docker và CI. Booking-service gọi account-service qua HTTP để xác minh danh tính.
 
-## Trạng thái
+## Nhánh `main`: mã nguồn dùng chung
 
+Repo dùng chung cho IE104 (Web), IE106 (UX/UI) và IS402 (Cloud). Báo cáo và minh chứng từng môn tách riêng.
+
+- Địa chỉ ứng dụng trên Azure: [app-agri-booking-23520804.azurewebsites.net](https://app-agri-booking-23520804.azurewebsites.net). Địa chỉ này không xác nhận rằng bản triển khai đang chạy commit mới nhất của `main`.
+- PostgreSQL 17 dùng 30 migration, từ `001` đến `030`.
 - Có account-service: đăng ký/đăng nhập, session lưu PostgreSQL, giới hạn thử sai và phân quyền không cho tự nâng vai trò.
 - Có danh mục dịch vụ, thửa ruộng và máy theo chủ sở hữu. Booking-service gọi account-service thật qua HTTP; API từ chối khi không xác minh được danh tính.
 - Seed danh mục có nhãn synthetic, giá chỉ dùng thử. Chưa có dữ liệu thực địa trong DB.
 - Đã có luồng local: đặt dịch vụ, HTX gom đơn, phân máy/thợ, tuyển thợ, ca làm, nghiệm thu, ghi nhận chuyển tiền bên ngoài, khiếu nại/hòa giải và hoãn lịch có đồng thuận từng bên.
 - Hợp đồng API: [docs/api.md](docs/api.md). Các mốc bàn giao nội bộ nằm trong `docs/cloud-stages.md` ở repo phát triển.
-- Giao diện gồm trang giới thiệu công khai `/landing/` (nối thật `GET /api/services`), ứng dụng sản phẩm `/v2/` (54 màn hình đồng bộ token Figma) và shell `/` tương thích ngược kèm liên kết sang `/landing/` và `/v2/`.
-- Bản triển khai Azure staging `rg-is402-agri` hiện vẫn giữ ghim tại mốc IS402 (`is402-b1-live-12154ad` / `is402-cloud-3a1f1e0`); nhánh hợp nhất này chưa tự động phát hành lên Azure trước khi diễn tập migration `018`–`026` và cấp quyền runtime role.
+- `/` chuyển hướng đến `/landing/`, trang giới thiệu đọc danh mục từ `GET /api/services`. Ứng dụng `/v2/` có [54 màn hình](docs/ui-demo-v2-screens.md). Giao diện v1 vẫn mở tại `/legacy/`.
 
-## Kết quả triển khai và kiểm chứng trên Microsoft Azure (`rg-is402-agri`, Japan East)
+## Hồ sơ lịch sử IS402: kiểm chứng trên Azure (`rg-is402-agri`, Japan East)
 
-> **Lưu ý nguồn bằng chứng (provenance):** Các số liệu triển khai Azure dưới đây được đo trên mốc đóng băng IS402 (`tag is402-b1-live-12154ad` cho staging Web App `12154ad` và `tag is402-cloud-3a1f1e0` cho hồ sơ BT05 `3a1f1e0`), không đại diện cho việc HEAD hợp nhất hiện tại đã chạy trên Azure.
+> Các số liệu dưới đây thuộc các mốc IS402, không phải kết quả kiểm thử IE104 hoặc bản triển khai mới nhất của `main`. Nhánh riêng: `cloud/is402-2026-11-24`. Tag `is402-b1-live-12154ad` ghi lại Web App staging; tag `is402-cloud-3a1f1e0` lưu hồ sơ BT05.
 
 ### FaaS: tạo thumbnail riêng tư
 
@@ -80,7 +83,7 @@ docker compose --env-file .env -f infra/compose.yaml exec app npm run db:migrate
 curl http://127.0.0.1:3000/ready
 ```
 
-Trước khi chạy Compose, đặt `POSTGRES_PASSWORD` local và `INTERNAL_SERVICE_TOKEN` ngẫu nhiên ít nhất 32 ký tự trong môi trường riêng; không commit hoặc dùng credential mẫu cho cloud. `/` phục vụ UI; nghiệp vụ cần cả account-service và DB đã migration. Seed danh mục synthetic bằng bước riêng trong [hướng dẫn phát triển](docs/development.md). Không tự tạo admin thật; quyền mẫu được cấp riêng trong fixture kiểm thử.
+Trước khi chạy Compose, đặt `POSTGRES_PASSWORD` local và `INTERNAL_SERVICE_TOKEN` ngẫu nhiên ít nhất 32 ký tự trong môi trường riêng; không commit hoặc dùng credential mẫu cho cloud. Mở `/` để vào trang giới thiệu hoặc `/v2/` để vào ứng dụng; nghiệp vụ cần cả account-service và DB đã chạy migration. Seed danh mục synthetic bằng bước riêng trong [hướng dẫn phát triển](docs/development.md). Không tự tạo admin thật; quyền mẫu được cấp riêng trong fixture kiểm thử.
 
 ## Bài thực hành 5: Kiểm thử (IE104)
 

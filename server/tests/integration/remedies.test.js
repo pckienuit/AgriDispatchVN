@@ -58,7 +58,9 @@ test('versioned remedies need independent party consent; unresolved closure keep
   assert.equal((await propose(a.dispute,'Second version')).status,201);
   assert.equal((await consent(a.dispute,1,provider)).body.error.code,'STALE_VERSION');
   assert.equal((await consent(a.dispute,2,owner)).body.dispute.status,'OPEN');
-  assert.equal((await consent(a.dispute,2,provider)).body.dispute.status,'RESOLVED');
+  const resolved = (await consent(a.dispute,2,provider)).body.dispute;
+  assert.equal(resolved.status,'RESOLVED');
+  assert.equal(resolved.closureReason,'Hai bên đã đồng thuận phương án xử lý phiên bản 2');
   assert.equal((await consent(a.dispute,2,provider)).status,200);
   assert.equal((await propose(a.dispute)).status,409);
   assert.equal(await hasOpenDispute(pool,a.booking),false);
