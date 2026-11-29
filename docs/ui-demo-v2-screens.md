@@ -1,4 +1,4 @@
-# Đối chiếu 52 màn demo v2 với UI nhánh cloud
+# Đối chiếu 54 màn hình ứng dụng v2
 
 Nguồn demo: agri-rent-demo.vercel.app (khớp commit 0ff353c). Sản phẩm: AgriDispatchVN nhánh cloud/is402-2026-11-24, commit af69cc5. Ngày đối chiếu 19/11/2026.
 

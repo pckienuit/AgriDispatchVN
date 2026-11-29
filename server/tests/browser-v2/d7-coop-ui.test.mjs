@@ -2,7 +2,7 @@
 // Uses disposable PostgreSQL migrated through latest + real same-origin HTTP server + headless Chromium (1440 & 390).
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open } from './cdp.mjs';
@@ -217,6 +217,17 @@ try {
   }
 
   // Login via UI
+  await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const response = await originalFetch(...args);
+      if (args[1]?.method === 'POST' && /^\\/api\\/disputes\\/[^/]+\\/evidence$/.test(args[0])) {
+        const { evidence } = await response.clone().json();
+        window.p10EvidenceUpload = { status: response.status, evidenceStatus: evidence?.status ?? null };
+      }
+      return response;
+    };
+  ` });
   await browser.go(v2Base);
   await browser.waitFor(`location.hash.startsWith('#/chung/C-01')`);
   await browser.fill('input[name=phone]', coop.phone);
@@ -611,6 +622,25 @@ try {
   await loginAs(provider);
   await browser.hash(`#/chu-may/P-10?id=${d3.id}`);
   await browser.waitText('Gửi phản hồi');
+  const pngPath = join(SHOTS, 'p10-evidence.png');
+  await writeFile(pngPath, pngBytes);
+  const { result: { root } } = await browser.send('DOM.getDocument');
+  const { result: { nodeId } } = await browser.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file][name=file]' });
+  assert.ok(nodeId, 'P-10 evidence file input must exist');
+  const { error: fileError } = await browser.send('DOM.setFileInputFiles', { nodeId, files: [pngPath] });
+  assert.equal(fileError, undefined);
+  assert.equal(await browser.ev("document.querySelector('input[name=file]').files[0]?.type"), 'image/png');
+  await browser.clickText('Tải ảnh chứng cứ lên', 'button[type=submit]');
+  await browser.waitFor('window.p10EvidenceUpload !== undefined');
+  assert.deepEqual(await browser.ev('window.p10EvidenceUpload'), { status: 201, evidenceStatus: 'UPLOADED' });
+  assert.equal(await browser.ev("document.querySelector('input[name=file]').accept"), 'image/jpeg,image/png');
+  await browser.waitText('UPLOADED');
+  await browser.clickText('Xem ảnh', 'button');
+  await browser.waitFor(`document.querySelector('.provider-box img[src^="blob:"]')?.naturalWidth > 0`);
+  assert.match(await browser.ev(`document.querySelector('.provider-box a[href^="blob:"]')?.href`), /^blob:/);
+  assert.deepEqual(browser.errors, []);
+  assert.deepEqual(browser.consoleErrors, []);
+  log('P-10 real PNG selected, uploaded (201 UPLOADED) and decoded from blob: with no browser errors');
   assert.equal((await responsesOf(d3.id, provider.token)).length, 0, 'no P-10 response before the provider submits');
 
   // Blank and whitespace-only text: UI refuses without a request; API refuses with 400 and writes no event.

@@ -62,7 +62,7 @@ try {
   await send('Page.enable');
   await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 1000, deviceScaleFactor: 1, mobile: false });
   await send('Page.addScriptToEvaluateOnNewDocument', { source: "const nativeFetch=window.fetch;window.fetch=async(...a)=>{const r=await nativeFetch(...a);if(window.dropPaymentOnce && a[1]?.method==='POST' && /bookings\\/[^/]+\\/payments$/.test(String(a[0]))){window.dropPaymentOnce=false;throw new TypeError('synthetic dropped answer')}if(window.delayCatalog && String(a[0]).includes('/api/services?'))await new Promise(x=>setTimeout(x,500));return r}" });
-  await send('Page.navigate', { url: origin.href });
+  await send('Page.navigate', { url: new URL('/legacy/', origin).href });
   await wait("document.querySelectorAll('.card').length===3");
   await shot('desktop-catalog');
   if (process.argv.includes('--operations') || process.argv.includes('--dispatch')) {

@@ -11,7 +11,7 @@ import { sanitizeRequestId } from './observability.js';
 import { crossOriginWrite, isSecure, sessionCookie, SESSION_COOKIE, SESSION_ID } from './auth/session-cookie.js';
 
 const { AbortSignal } = globalThis;
-const routes = new Set(['POST /api/auth/register', 'POST /api/auth/login', 'POST /api/auth/logout', 'GET /api/me',
+const routes = new Set(['POST /api/auth/register', 'POST /api/auth/login', 'POST /api/auth/logout', 'GET /api/me', 'HEAD /api/me',
   'GET /api/auth/sessions', 'POST /api/auth/change-password', 'POST /api/auth/forgot-password', 'POST /api/auth/reset-password']);
 
 // Same-origin browser adapter, not a generic proxy. No internal endpoint or arbitrary target forwarding.
@@ -79,7 +79,7 @@ export function createAccountGateway({
       });
       const cookies = response.headers.getSetCookie().filter((value) => value.startsWith(`${SESSION_COOKIE}=`));
       if (cookies.length) res.set('Set-Cookie', cookies);
-      if (response.status === 204) return res.status(204).end();
+      if (req.method === 'HEAD' || response.status === 204) return res.status(response.status).end();
       const reader = response.body.getReader();
       let size = 0;
       const chunks = [];

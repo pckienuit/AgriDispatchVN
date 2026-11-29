@@ -198,6 +198,33 @@ h3 { font-size: 22px; line-height: 1.25; letter-spacing: -.025em; }
   @keyframes rise { from { opacity: 0; translate: 0 16px; } }
 }
 
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --paper: #141A16;
+    --card: #1C2621;
+    --white: #1C2621;
+    --soft: #1E3226;
+    --ink: #F1F5F2;
+    --muted: #B8C5BC;
+    --line: rgba(241, 245, 242, .18);
+    --accent: #86EFAC;
+    --control-border: #879A8D;
+    background: var(--paper);
+  }
+
+  :focus-visible { outline-color: var(--accent); }
+  .brand i, .bundle-note i { color: var(--accent); }
+  .hero__media, .bundle { background: var(--card); }
+  .button-soft, .filters button, .service-badge { border-color: var(--control-border); }
+  .service-badge[data-label='synthetic'] { background: #392D17; color: #F6D597; border-color: #B18D56; }
+
+  @media (hover: hover) {
+    .button:not(.button-soft):hover, .filters button[aria-pressed='true']:hover { background: var(--accent); }
+    .button.button-soft:hover, .filters button[aria-pressed='false']:hover { background: #2D4937; }
+  }
+}
+
 /* Match the v2 header transition. */
 ::view-transition-group(*), ::view-transition-old(root), ::view-transition-new(root) {
   animation-duration: 180ms;

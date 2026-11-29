@@ -144,8 +144,10 @@ test('HTX suggestions use spherical diameters, enforce scope and never write boo
   await pool.query(`INSERT INTO dispatch.platform_parameter_versions (parameters, changed_by, note)
     VALUES ('{"clusterMinHa":2,"radiusM":900}', $1, 'Synthetic test')`, [people.admin.id]);
   const service = (await pool.query("SELECT id FROM dispatch.services WHERE code = 'harvest-combine'")).rows[0].id;
-  async function candidate(lat, { coordinator = 'coop', provinceCode = 'CT', time = window, geometry = true, state = 'REQUESTED' } = {}) {
-    const created = await call('POST', '/api/fields', 'farmer', { ...fieldInput, provinceCode, ...(geometry ? { boundaryGeojson: polygon(105.8, lat) } : { areaM2: 14000 }) });
+  await pool.query(`INSERT INTO dispatch.commune_territories (coop_id, province_code, province_name, commune_code, commune_name, assigned_by)
+    VALUES ($1, 'CT', 'Cần Thơ', 'OTHER-XA', 'Xã khác', $2), ($1, 'AG', 'An Giang', 'TEST-XA', 'Xã trùng mã', $2)`, [people.coop.id, people.admin.id]);
+  async function candidate(lat, { coordinator = 'coop', provinceCode = 'CT', communeCode = fieldInput.communeCode, locality = fieldInput.locality, time = window, geometry = true, state = 'REQUESTED' } = {}) {
+    const created = await call('POST', '/api/fields', 'farmer', { ...fieldInput, provinceCode, communeCode, locality, ...(geometry ? { boundaryGeojson: polygon(105.8, lat) } : { areaM2: 14000 }) });
     assert.equal(created.status, 201, JSON.stringify(created.data));
     const response = await book(created.data.field.id, service, time);
     assert.equal(response.status, 201, JSON.stringify(response.data));
@@ -157,10 +159,12 @@ test('HTX suggestions use spherical diameters, enforce scope and never write boo
     }
     return id;
   }
-  const a = await candidate(10), b = await candidate(10.002), c = await candidate(10.005);
+  const a = await candidate(10), b = await candidate(10.002, { locality: 'Ấp bên kênh, xã kiểm thử' }), c = await candidate(10.005);
   const d = await candidate(10.05), e = await candidate(10.056);
-  // Same named commune in another province, delegated elsewhere, undelegated, cancelled, no centroid, expired, incompatible window.
+  // Same locality label must not merge distinct assigned communes or provinces.
   await candidate(10.0001, { provinceCode: 'AG' });
+  await candidate(10.00015, { communeCode: 'OTHER-XA' });
+  // Delegated elsewhere, undelegated, cancelled, no centroid, expired, incompatible window.
   await candidate(10.0002, { coordinator: 'otherCoop' });
   await candidate(10.0003, { coordinator: null });
   await candidate(10.0004, { state: 'CANCELLED' });

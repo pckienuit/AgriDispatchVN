@@ -81,12 +81,15 @@ function clusterSuggestions(rows, maxDistanceKm, minAreaHa) {
   // ponytail: first-fit, disjoint groups, not optimal packing. Switch to spatial indexing for larger candidate windows.
   const groups = [];
   for (const row of rows) {
+    const placeKey = row.commune_code === null
+      ? `locality:${row.locality.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase()}`
+      : `commune:${row.province_code}:${row.commune_code}`;
     const member = { bookingId: row.id, fieldId: row.field_id, centroid: { lat: row.centroid_lat, lng: row.centroid_lng } };
     let joined = false;
     for (const group of groups) {
       const startAt = Math.max(group.startAt, row.start_at.getTime());
       const endAt = Math.min(group.endAt, row.end_at.getTime());
-      if (group.serviceId !== row.service_id || group.locality !== row.locality || startAt >= endAt
+      if (group.serviceId !== row.service_id || group.placeKey !== placeKey || startAt >= endAt
         || group.members.length >= MAX_PACKAGE_BOOKINGS || group.members.some((m) => m.fieldId === member.fieldId)) continue;
       const pairs = group.members.map((m) => ({ fromBookingId: m.bookingId, toBookingId: member.bookingId,
         distanceKm: haversineKm(m.centroid.lat, m.centroid.lng, member.centroid.lat, member.centroid.lng) }));
@@ -99,7 +102,7 @@ function clusterSuggestions(rows, maxDistanceKm, minAreaHa) {
       joined = true;
       break;
     }
-    if (!joined) groups.push({ serviceId: row.service_id, locality: row.locality, startAt: row.start_at.getTime(), endAt: row.end_at.getTime(),
+    if (!joined) groups.push({ serviceId: row.service_id, locality: row.locality, placeKey, startAt: row.start_at.getTime(), endAt: row.end_at.getTime(),
       members: [member], pairs: [], areaM2: row.calculated_area_m2 });
   }
   return groups.flatMap(({ serviceId, locality, startAt, endAt, members, pairs, areaM2 }) => {
@@ -363,7 +366,7 @@ export function createDispatchRouter({ pool, authenticate }) {
     const minAreaHa = minOverride ?? clusterMinHa;
     // Delegation and an active territory assignment are both required. Never infer scope from the locality label.
     const { rows } = await pool.query(`SELECT b.id, b.field_id, b.service_id, b.start_at, b.end_at,
-        f.locality, f.centroid_lat, f.centroid_lng, f.calculated_area_m2
+        f.locality, f.province_code, f.commune_code, f.centroid_lat, f.centroid_lng, f.calculated_area_m2
       FROM dispatch.bookings b
       JOIN dispatch.fields f ON f.id = b.field_id AND f.owner_id = b.owner_id
       JOIN dispatch.location_consents c ON c.owner_id = f.owner_id AND c.withdrawn_at IS NULL
