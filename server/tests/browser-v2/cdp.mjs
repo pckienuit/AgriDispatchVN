@@ -29,8 +29,10 @@ export async function open({ width = 390, height = 844, mobile = true } = {}) {
     const pend = new Map();
     const errors = [];
     const consoleErrors = [];
+    const listeners = new Map();
     ws.addEventListener('message', (e) => {
       const m = JSON.parse(e.data);
+      if (m.method && listeners.has(m.method)) listeners.get(m.method)(m.params);
       if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description?.slice(0, 300) || m.params.exceptionDetails.text);
       if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') consoleErrors.push(m.params.args.map((a) => a.value || a.description).join(' ').slice(0, 300));
       if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') consoleErrors.push(`${m.params.entry.text} ${m.params.entry.url || ''}`.slice(0, 300));
@@ -48,6 +50,8 @@ export async function open({ width = 390, height = 844, mobile = true } = {}) {
     await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
     const api = {
       errors, consoleErrors, ev, send, sleep,
+      // One handler per CDP event, e.g. on('Fetch.requestPaused', fn) to answer map tile requests offline.
+      on(method, fn) { listeners.set(method, fn); },
       async go(url) { await send('Page.navigate', { url }); await sleep(800); },
       async hash(h) { await ev(`location.hash=${JSON.stringify(h)}`); await sleep(600); },
       async waitFor(expr, ms = 8000) {

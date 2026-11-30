@@ -6,6 +6,7 @@ import { apiButton, apiForm, assumedBadge, errorText } from '../app/actions.js';
 import { url } from '../app/routes.js';
 import { farmerDepositScreen } from './deposits.js';
 import { boundaryEditor } from './field-boundary.js';
+import { areaText, fieldMap, ringOf } from './field-map.js';
 
 const h = ui.h;
 const fmt = ui.fmt;
@@ -787,6 +788,7 @@ async function fieldsScreen(ctx) {
           ]),
           h('div', { class: 'btn-row farmer-split' },
             active ? ui.button({ label: 'Xem đơn', kind: 'secondary', href: fUrl('F-07', { id: active.id }) }) : null,
+            ui.button({ label: f.boundaryGeojson ? 'Sửa thửa và ranh bản đồ' : 'Sửa thửa, vẽ ranh bản đồ', kind: 'secondary', href: fUrl('F-03', { id: f.id }), icon: 'map-trifold' }),
             ui.button({ label: 'Đường vào, đất và ranh', kind: 'secondary', href: fUrl('F-04', { id: f.id }) }),
             ui.button({ label: 'Đặt dịch vụ', kind: 'primary', href: fUrl('F-05', { field: f.id }), icon: 'tractor' })),
         ),
@@ -797,11 +799,29 @@ async function fieldsScreen(ctx) {
 
 /* ---------- F-03 Them thua ruong ---------- */
 
-function addFieldScreen(ctx) {
-  const nameInput = ui.input({ name: 'name', maxlength: 120 });
-  const localityInput = ui.input({ name: 'locality', maxlength: 200 });
-  const areaInput = ui.input({ name: 'areaM2', inputmode: 'numeric', mono: true });
+async function addFieldScreen(ctx) {
+  // ?id=<field> reopens a saved field (name, locality and its ring) for editing; without it the screen creates one.
+  const editId = isUuid(ctx.params.id) ? ctx.params.id.toLowerCase() : null;
+  let saved = null;
+  if (editId) {
+    try {
+      saved = (await ctx.api.request('GET', `/api/fields/${editId}`, { auth: true })).data.field;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        return wrap(ui.empty({ title: 'Không tìm thấy thửa', text: 'Thửa không tồn tại hoặc không thuộc tài khoản này.',
+          action: ui.button({ label: 'Về danh sách thửa', kind: 'secondary', href: fUrl('F-02') }) }));
+      }
+      throw error;
+    }
+    if (ctx.stale()) return h('div');
+  }
+  const savedRing = saved?.boundaryGeojson?.coordinates?.[0]?.slice(0, -1) ?? null;
+
+  const nameInput = ui.input({ name: 'name', maxlength: 120, value: saved?.name });
+  const localityInput = ui.input({ name: 'locality', maxlength: 200, value: saved?.locality });
+  const areaInput = ui.input({ name: 'areaM2', inputmode: 'numeric', mono: true, value: saved ? String(saved.areaM2) : undefined });
   const preview = h('p', { class: 'small muted' }, 'Nhập diện tích bằng m² để xem quy đổi sang ha và công.');
+  const areaField = ui.field({ label: 'Diện tích (m²)', hint: 'Số nguyên dương, ví dụ 12960 cho 10 công tầm cắt', input: areaInput, required: true });
 
   function updatePreview() {
     const m2 = areaFromM2Input(areaInput.value);
@@ -813,37 +833,101 @@ function addFieldScreen(ctx) {
     preview.textContent = `Quy đổi: ${fmt.num(ha, 2)} ha · ${fmt.cong(ha, 1296)} (tầm cắt 1.296 m²) · ${fmt.cong(ha, 1000)} (tầm cấy 1.000 m²).`;
   }
   areaInput.addEventListener('input', updatePreview);
+  if (saved) updatePreview();
+
+  // Map section: closed by default so a farmer on mobile data only loads tiles when choosing to draw.
+  let mapCtl = null;
+  let consented = Boolean(savedRing);
+  const consentBox = h('input', { type: 'checkbox', name: 'locationConsent', value: '1' });
+  const consentRow = h('label', { class: 'choice' }, consentBox,
+    h('span', null,
+      h('span', { class: 'choice__title' }, 'Đồng ý lưu tọa độ ranh thửa'),
+      h('span', { class: 'choice__desc' }, 'Tọa độ chỉ dùng cho thửa của tài khoản này và gợi ý gom đơn của HTX bạn ủy quyền. Có thể rút lại ở màn Đường vào và đất ruộng; rút lại sẽ xóa mọi ranh đã lưu.')));
+  consentRow.hidden = true;
+  const mapBody = h('div', { class: 'stack-sm' });
+
+  function useMap(on) {
+    areaField.hidden = on;
+    preview.hidden = on;
+    ui.clear(mapBody);
+    if (!on) {
+      mapCtl = null;
+      consentRow.hidden = true;
+      mapBody.append(
+        h('p', { class: 'small muted' }, 'Vẽ ranh để máy chủ tự tính diện tích từ tọa độ. Không bắt buộc; có thể chỉ nhập diện tích.'),
+        ui.button({ label: 'Vẽ ranh trên bản đồ', kind: 'secondary', icon: 'map-trifold', onClick: () => useMap(true) }));
+      return;
+    }
+    mapCtl = fieldMap({ points: savedRing ?? [] });
+    consentRow.hidden = consented;
+    if (!consented) {
+      ctx.api.request('GET', '/api/location-consent', { auth: true })
+        .then(({ data }) => { if (data?.consent) { consented = true; consentRow.hidden = true; } })
+        .catch(() => { /* Checkbox stays visible; saving asks for consent again. */ });
+    }
+    mapBody.append(mapCtl.el, consentRow,
+      ui.button({ label: 'Bỏ ranh, chỉ nhập diện tích', kind: 'ghost', icon: 'x', onClick: () => useMap(false) }));
+  }
+  useMap(Boolean(savedRing));
 
   const form = apiForm({
     fields: [
-      ui.note({ tone: 'info', text: 'Có thể lưu tên, địa phương và diện tích trước. Ranh GPS là tùy chọn, chỉ nhập sau khi đồng ý lưu vị trí.' }),
+      saved
+        ? ui.note({ tone: 'info', text: `Diện tích đã lưu: ${areaText(saved.areaM2)}${saved.calculatedAreaM2 ? ', máy chủ tính từ ranh' : ', nhập tay'}.` })
+        : ui.note({ tone: 'info', text: 'Có thể lưu tên, địa phương và diện tích trước. Ranh trên bản đồ là tùy chọn, chỉ lưu sau khi đồng ý lưu vị trí.' }),
       ui.field({ label: 'Tên thửa ruộng', hint: 'Ví dụ: Thửa Bờ Bắc Kênh 5 (tối đa 120 ký tự)', input: nameInput, required: true }),
       ui.field({ label: 'Địa phương', hint: 'Xã, huyện, tỉnh (tối đa 200 ký tự)', input: localityInput, required: true }),
-      ui.field({ label: 'Diện tích (m²)', hint: 'Số nguyên dương, ví dụ 12960 cho 10 công tầm cắt', input: areaInput, required: true }),
+      areaField,
       preview,
+      ui.card({ title: 'Ranh thửa trên bản đồ', body: mapBody }),
     ],
-    submitLabel: 'Lưu thửa ruộng',
+    submitLabel: saved ? 'Lưu thay đổi' : 'Lưu thửa ruộng',
     async run(data) {
       const name = String(data.get('name') || '').trim();
       const locality = String(data.get('locality') || '').trim();
-      const areaM2 = areaFromM2Input(String(data.get('areaM2') || ''));
       if (!name || [...name].length > 120) throw new Error('Nhập tên thửa ruộng (tối đa 120 ký tự).');
       if (!locality || [...locality].length > 200) throw new Error('Nhập địa phương của thửa (tối đa 200 ký tự).');
-      if (!areaM2) throw new Error('Nhập diện tích bằng số nguyên m², từ 1 đến 10.000.000.');
-      const res = await ctx.api.request('POST', '/api/fields', {
-        auth: true,
-        body: { name, locality, areaM2 },
-      });
-      return res.data;
+      const body = { name, locality };
+      if (mapCtl) {
+        const result = mapCtl.measure();
+        if (!result.ok) throw new Error(`${result.text} Sửa ranh, hoặc bấm "Bỏ ranh, chỉ nhập diện tích".`);
+        if (!consented && !consentBox.checked) throw new Error('Đánh dấu "Đồng ý lưu tọa độ ranh thửa" trước khi lưu ranh.');
+        if (!consented) {
+          await ctx.api.request('POST', '/api/location-consent', { auth: true, body: { consent: true, version: 'field-boundary-v1' } });
+          consented = true;
+        }
+        body.boundaryGeojson = ringOf(mapCtl.points());
+      } else {
+        const areaM2 = areaFromM2Input(String(data.get('areaM2') || ''));
+        if (!areaM2) throw new Error('Nhập diện tích bằng số nguyên m², từ 1 đến 10.000.000.');
+        body.areaM2 = areaM2;
+        if (saved?.boundaryGeojson) body.boundaryGeojson = null;
+      }
+      try {
+        const res = await ctx.api.request(saved ? 'PATCH' : 'POST', saved ? `/api/fields/${saved.id}` : '/api/fields', { auth: true, body });
+        return res.data;
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'LOCATION_CONSENT_REQUIRED') {
+          consented = false;
+          consentRow.hidden = false;
+          throw new Error('Bạn chưa đồng ý hoặc đã rút quyền lưu tọa độ. Đánh dấu đồng ý rồi lưu lại.', { cause: error });
+        }
+        if (error instanceof ApiError && error.code === 'VALIDATION_FAILED' && error.field === 'boundaryGeojson') {
+          throw new Error('Máy chủ không nhận ranh này. Kiểm tra đỉnh trùng, cạnh cắt nhau và diện tích.', { cause: error });
+        }
+        throw error;
+      }
     },
     onDone(data) {
-      if (data?.field?.id) mem.bookingDraft.fieldId = data.field.id;
-      ctx.toast('Đã thêm thửa ruộng', 'ok');
+      const field = data?.field;
+      if (field?.id) mem.bookingDraft.fieldId = field.id;
+      const fallback = saved ? 'Đã lưu thay đổi của thửa' : 'Đã thêm thửa ruộng';
+      ctx.toast(field?.calculatedAreaM2 ? `Đã lưu thửa. Diện tích máy chủ tính từ ranh: ${areaText(field.areaM2)}` : fallback, 'ok');
       ctx.go(fUrl('F-02'));
     },
   });
 
-  return wrap(form);
+  return wrap(saved ? h('h2', null, `Sửa thửa ${saved.name}`) : null, form);
 }
 
 async function fieldAccessScreen(ctx) {
