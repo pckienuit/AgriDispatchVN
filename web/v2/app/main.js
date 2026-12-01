@@ -270,13 +270,19 @@ async function render(keepFocus) {
 
   const ctx = makeCtx(route, screen, mySeq);
   let body;
-  let loadingShown = false;
+  let disposeLoading = null;
   try {
     const out = screen.render(ctx);
     if (out && typeof out.then === 'function') {
       if (!keepFocus) {
+        // Take only the loading frame's timers and listeners aside, so timers the screen starts while loading survive.
+        const t = ui._timers.length, c = ui._cleanups.length;
         paint(frame(route, screen, ui.loading('Đang tải dữ liệu từ máy chủ'), null), focusMain, null, { loading: true });
-        loadingShown = true;
+        const timers = ui._timers.splice(t), cleanups = ui._cleanups.splice(c);
+        disposeLoading = () => {
+          timers.forEach((id) => { globalThis.clearInterval(id); globalThis.clearTimeout(id); });
+          cleanups.forEach((fn) => { try { fn(); } catch { /* bỏ qua: khung tải đã gỡ */ } });
+        };
       }
       body = await out;
       if (ctx.stale()) return;
@@ -286,7 +292,7 @@ async function render(keepFocus) {
     ui.clearToasts();
     body = ui.errorState({ title: 'Chưa tải được màn này', text: errorText(error), retry: () => render(true) });
   } finally {
-    if (loadingShown && mySeq === seq) ui.dispose();
+    disposeLoading?.();
   }
   if (ctx.stale()) return;
   paint(frame(route, screen, body, ctx.getAction()), focusMain, restoreKey);
