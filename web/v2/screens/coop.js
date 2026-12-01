@@ -3,6 +3,7 @@ import { apiButton, apiForm, assumedBadge, errorText, DEPOSIT_MESSAGES } from '.
 import { url } from '../app/routes.js';
 import { ui } from '../kit/ui.js';
 import { coopDepositCallCard } from './deposits.js';
+import { pinMap } from './field-map.js';
 import { telemetryCard } from './local-monitoring.js';
 
 const h = ui.h;
@@ -392,6 +393,11 @@ function fmtArea(areaM2) {
   return ui.fmt.area(ha);
 }
 
+// 1.5 -> "1,5", 15 -> "15", 0.75 -> "0,75": thresholds read like the admin typed them.
+function shortNum(n) {
+  return ui.fmt.num(n, Number.isInteger(n) ? 0 : Number.isInteger(n * 10) ? 1 : 2);
+}
+
 function fmtRange(startAt, endAt) {
   const a = Date.parse(startAt);
   const b = Date.parse(endAt);
@@ -496,9 +502,13 @@ async function queueScreen(ctx) {
 
   const summaryWrap = h('div');
   const tableWrap = h('div');
+  const unlocated = items.filter((b) => !b.centroid).length;
+  const map = unlocated < items.length ? pinMap({ label: 'Bản đồ tâm thửa của đơn chờ gom' }) : null;
 
   function paintFiltered() {
     const filtered = queueFilter(items, filters);
+    map?.show(filtered.filter((b) => b.centroid).map((b) => ({ id: b.id, lat: b.centroid.lat, lng: b.centroid.lng,
+      label: `${b.fieldName}, ${b.serviceName || 'Dịch vụ'}, ${fmtArea(b.areaM2)}`, tone: 'ok' })), { refit: true });
     const totalAreaM2 = filtered.reduce((sum, item) => sum + (Number(item.areaM2) || 0), 0);
     const locs = new Set(filtered.map((item) => item.locality).filter(Boolean));
 
@@ -620,6 +630,12 @@ async function queueScreen(ctx) {
         ui.field({ label: 'Dịch vụ', input: serviceSelect }),
         ui.field({ label: 'Địa phương', input: localitySelect })),
     }) : null,
+    map ? ui.card({
+      title: 'Vị trí thửa trên bản đồ',
+      subtitle: 'Mỗi điểm là tâm một thửa đang chờ gom, theo bộ lọc ở trên. Gom cụm theo khoảng cách ở Bàn gom cụm.',
+      body: h('div', { class: 'stack-sm' }, map.el, unlocated ? h('p', { class: 'small muted' },
+        `${unlocated} đơn chưa hiện trên bản đồ vì thửa chưa có ranh, chủ ruộng chưa đồng ý lưu tọa độ hoặc thửa ngoài xã HTX được giao.`) : null),
+    }) : null,
     ui.card({
       title: 'Đơn chờ gom cụm',
       subtitle: 'Đơn đã được gom vào gói chuyển sang danh sách gói việc tại Bàn gom cụm.',
@@ -627,7 +643,7 @@ async function queueScreen(ctx) {
     }));
 }
 
-/* ---------- H-03: Bàn gom cụm (danh sách, không bản đồ) ---------- */
+/* ---------- H-03: Bàn gom cụm (danh sách, bản đồ tâm thửa và gợi ý theo khoảng cách) ---------- */
 async function groupScreen(ctx) {
   const [bookingsRes, packagesRes, shiftsRes, servicesMap, advisory] = await Promise.all([
     ctx.api.request('GET', '/api/dispatch/bookings?limit=100', { auth: true }),
@@ -646,6 +662,90 @@ async function groupScreen(ctx) {
   const previewWrap = h('div', { class: 'stack-sm', tabindex: '-1' });
   const createFeedback = h('p', { class: 'msg msg--error', role: 'alert', hidden: true });
   const checkboxes = new Map();
+
+  // Distance suggestions load on their own: a failure here never blocks manual grouping or drops the selection.
+  const byId = new Map(bookings.map((b) => [b.id, b]));
+  const located = bookings.filter((b) => b.centroid);
+  const map = located.length ? pinMap({ label: 'Bản đồ tâm thửa của các đơn chờ gom' }) : null;
+  const clusterBox = h('div', { class: 'stack-sm' });
+  let activeCluster = null;
+
+  function paintPins() {
+    if (!map) return;
+    const inCluster = new Set(activeCluster?.members.map((m) => m.bookingId));
+    map.show(located.map((b) => {
+      const sel = selectedIds.has(b.id);
+      const mark = sel ? ', đang chọn' : inCluster.has(b.id) ? ', thuộc cụm đang xem' : '';
+      return { id: b.id, lat: b.centroid.lat, lng: b.centroid.lng, label: `${b.fieldName}, ${fmtArea(b.areaM2)}${mark}`,
+        tone: sel ? 'sel' : inCluster.has(b.id) ? 'ok' : 'idle', text: sel ? '✓' : '' };
+    }));
+  }
+
+  async function loadClusters() {
+    ui.clear(clusterBox);
+    clusterBox.append(ui.loading('Đang tải gợi ý gom cụm theo khoảng cách'));
+    let data;
+    try {
+      ({ data } = await ctx.api.request('GET', '/api/coop/cluster-suggestions', { auth: true }));
+      if (!Array.isArray(data?.items)) throw new Error('Máy chủ trả gợi ý không đúng định dạng.');
+    } catch (error) {
+      if (ctx.stale()) return;
+      ui.clear(clusterBox);
+      clusterBox.append(
+        ui.note({ tone: 'error', text: `Chưa tải được gợi ý gom cụm. ${coopErrorText(error)} Các đơn đang chọn vẫn giữ nguyên; vẫn chọn tay và tạo gói được.` }),
+        h('div', { class: 'btn-row' }, ui.button({ label: 'Thử tải lại gợi ý', icon: 'arrows-clockwise', kind: 'secondary', onClick: loadClusters })));
+      return;
+    }
+    if (ctx.stale()) return;
+    ui.clear(clusterBox);
+    clusterBox.append(h('p', { class: 'small muted' },
+      `Điều kiện: cùng dịch vụ, cùng xã, có khung giờ chung, mọi cặp thửa cách nhau tối đa ${shortNum(data.maxDistanceKm)} km`
+      + ` và tổng từ ${shortNum(data.minAreaHa)} ha. Chỉ xét đơn có ranh thửa, chủ ruộng đồng ý lưu tọa độ và thửa thuộc xã HTX được giao.`));
+    if (data.truncated) clusterBox.append(ui.note({ tone: 'warn', text: 'Máy chủ chỉ xét 500 đơn đầu nên có thể còn cụm chưa hiện.' }));
+    if (!data.items.length) {
+      clusterBox.append(ui.empty({ icon: 'map-trifold', title: 'Chưa có cụm nào đạt điều kiện', text: 'Vẫn chọn đơn trong bảng và tạo gói thủ công được.' }));
+      return;
+    }
+    data.items.forEach((c, i) => clusterBox.append(clusterItem(c, i)));
+  }
+
+  function clusterItem(c, i) {
+    const ids = c.members.map((m) => m.bookingId);
+    const name = (id) => byId.get(id)?.fieldName || 'Đơn chưa có trong bảng';
+    const missing = ids.some((id) => !byId.has(id));
+    return h('div', { class: 'htx-cluster stack-sm' },
+      h('strong', null, `Cụm ${i + 1}: ${serviceNameOf(servicesMap, c.serviceId)} tại ${c.locality}`),
+      ui.kv([
+        ['Thửa', ids.map(name).join(', ')],
+        ['Tổng diện tích', fmtArea(c.areaM2)],
+        ['Hai thửa xa nhất', `${ui.fmt.num(c.maxPairwiseDistanceKm, 2)} km`],
+        ['Khung giờ chung', fmtRange(c.window.startAt, c.window.endAt)],
+      ]),
+      h('details', null,
+        h('summary', null, 'Khoảng cách từng cặp thửa'),
+        h('ul', { class: 'small' }, ...c.pairwiseDistances.map((p) =>
+          h('li', null, `${name(p.fromBookingId)} và ${name(p.toBookingId)}: ${ui.fmt.num(p.distanceKm, 2)} km`)))),
+      missing ? ui.note({ tone: 'warn', text: 'Có đơn trong cụm chưa nằm trong bảng bên dưới. Bấm Tải lại rồi chọn lại.' }) : null,
+      h('div', { class: 'btn-row' },
+        map ? ui.button({ label: 'Xem trên bản đồ', icon: 'map-trifold', kind: 'ghost', onClick() { activeCluster = c; paintPins(); map.focus(ids); } }) : null,
+        ui.button({
+          label: 'Chọn cụm này',
+          icon: 'check',
+          kind: 'secondary',
+          disabled: missing,
+          onClick() {
+            // Replaces the current selection only; nothing is sent until HTX presses Tạo gói việc.
+            selectedIds.clear();
+            for (const id of ids) selectedIds.add(id);
+            for (const [id, box] of checkboxes) box.checked = selectedIds.has(id);
+            activeCluster = c;
+            createFeedback.hidden = true;
+            paintPreview();
+            map?.focus(ids);
+            previewWrap.focus();
+          },
+        })));
+  }
 
   function selectedRows() {
     return bookings.filter((b) => selectedIds.has(b.id));
@@ -747,6 +847,7 @@ async function groupScreen(ctx) {
     }
 
     updateActionBar(preview);
+    paintPins();
   }
 
   function paintAdvice(preview) {
@@ -865,6 +966,17 @@ async function groupScreen(ctx) {
     });
 
   paintPreview();
+  loadClusters();
+
+  const unlocated = bookings.length - located.length;
+  const mapBlock = h('div', { class: 'stack-sm' },
+    map ? map.el : null,
+    map ? h('div', { class: 'map-legend' },
+      h('span', null, h('i', { class: 'map-pin--sel' }), 'Đơn đang chọn'),
+      h('span', null, h('i', { class: 'map-pin--ok' }), 'Thuộc cụm đang xem'),
+      h('span', null, h('i', { class: 'map-pin--idle' }), 'Đơn chờ gom khác')) : null,
+    unlocated ? h('p', { class: 'small muted' },
+      `${unlocated} đơn chưa hiện trên bản đồ vì thửa chưa có ranh, chủ ruộng chưa đồng ý lưu tọa độ hoặc thửa ngoài xã HTX được giao.`) : null);
 
   return h('div', { class: 'stack htx' },
     ui.screenHead({
@@ -881,8 +993,13 @@ async function groupScreen(ctx) {
     h('div', { class: 'htx-grid' },
       h('div', { class: 'stack' },
         ui.card({
+          title: 'Gợi ý gom cụm theo khoảng cách',
+          subtitle: 'Máy chủ gợi ý, HTX xem rồi tự chọn. Chọn cụm chỉ đánh dấu đơn; gói chỉ được tạo khi bấm Tạo gói việc.',
+          body: h('div', { class: 'stack' }, mapBlock, clusterBox),
+        }),
+        ui.card({
           title: 'Đơn chờ gom theo danh sách',
-          subtitle: 'Giai đoạn này gom theo danh sách đơn từ API; chưa dùng bản đồ ranh thửa.',
+          subtitle: 'Đánh dấu từng đơn hoặc chọn một cụm gợi ý ở trên.',
           body: bookingTable,
         }),
         ui.card({

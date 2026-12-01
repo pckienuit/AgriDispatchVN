@@ -198,6 +198,7 @@ test('GET /api/dispatch/bookings: coop sees only own REQUESTED delegated booking
     areaM2: 12000,
     startAt: iso(8),
     endAt: iso(12),
+    centroid: null,
   });
   assert.equal(typeof reqA1.serviceName, 'string');
   const reqA2 = res.body.items.find((item) => item.id === ids.reqA2);
@@ -212,7 +213,7 @@ test('GET /api/dispatch/bookings: no PII, owner or contact in returned rows', as
     assert.ok(!text.includes(forbidden), `leaked ${forbidden}`);
   }
   for (const item of res.body.items) {
-    assert.deepEqual(Object.keys(item).sort(), ['areaM2', 'endAt', 'fieldName', 'id', 'locality', 'serviceId', 'serviceName', 'startAt']);
+    assert.deepEqual(Object.keys(item).sort(), ['areaM2', 'centroid', 'endAt', 'fieldName', 'id', 'locality', 'serviceId', 'serviceName', 'startAt']);
   }
 });
 

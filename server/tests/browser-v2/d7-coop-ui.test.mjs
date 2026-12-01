@@ -265,7 +265,8 @@ try {
   await browser.waitText('Dưới ngưỡng gợi ý tối thiểu 15 ha');
   await browser.waitText('Gợi ý thêm 1 đơn: Ruộng Lớn. Tổng khi đó 26,40 ha');
   await browser.waitText('không phải kiểm tra vị trí hoặc khoảng cách');
-  assert.equal(await browser.ev(`document.body.innerText.includes('1,5 km')`), false, 'no 1.5 km rule text in H-03');
+  // The distance rule belongs to the server cluster card (DEV-23); the area hint must not claim one.
+  assert.equal(await browser.ev(`[...document.querySelectorAll('.card')].find((c) => c.textContent.includes('Gói đang soạn')).innerText.includes('km')`), false, 'no distance rule text in the area hint');
   await browser.shot(`${SHOTS}/d7-h03-advice-1440.png`);
   await assertLayout('H-03-advice-1440');
   await browser.viewport(390, 844, true);

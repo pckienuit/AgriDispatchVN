@@ -226,15 +226,86 @@ export function fieldMap(o = {}) {
         hint: 'Mỗi dòng một cặp kinh độ, vĩ độ. Dùng dấu chấm cho phần thập phân; không cần lặp lại đỉnh đầu.' }),
       textError));
 
-  // Leaflet needs the container in the document to measure it; wait for the screen to be painted.
-  (function whenAttached(tries) {
-    if (canvas.isConnected) mount();
-    else if (tries > 0) globalThis.requestAnimationFrame(() => whenAttached(tries - 1));
-  })(120);
+  whenAttached(canvas, mount);
 
   return {
     el,
     points: () => state.points.map(([lng, lat]) => [lng, lat]),
     measure: () => measureDraft(state.points),
+  };
+}
+
+// Leaflet needs the container in the document to measure it; wait for the screen to be painted.
+function whenAttached(node, fn, tries = 120) {
+  if (node.isConnected) fn();
+  else if (tries > 0) globalThis.requestAnimationFrame(() => whenAttached(node, fn, tries - 1));
+}
+
+// View-only map of field centroids for HTX (H-02, H-03). show(pins) with pins [{ id, lat, lng, label, tone, text }],
+// tone '' | 'ok' | 'sel' maps to the house .map-pin classes. focus(ids) zooms to those pins.
+export function pinMap({ label }) {
+  const canvas = h('div', { class: 'map', role: 'region', 'aria-label': label });
+  const loadBox = h('div', { class: 'stack-sm' });
+  let L = null;
+  let map = null;
+  let layer = null;
+  let pins = [];
+
+  const bounds = (list) => list.map((p) => [p.lat, p.lng]);
+  function fit(list) {
+    if (!map || !list.length) return;
+    if (list.length === 1) map.setView([list[0].lat, list[0].lng], 17);
+    else map.fitBounds(bounds(list), { padding: [32, 32], maxZoom: 17 });
+  }
+  function draw() {
+    if (!map) return;
+    layer.clearLayers();
+    for (const p of pins) {
+      L.marker([p.lat, p.lng], {
+        title: p.label,
+        alt: p.label,
+        keyboard: false,
+        icon: L.divIcon({ className: `map-pin${p.tone ? ` map-pin--${p.tone}` : ''}`, iconSize: [34, 34], html: h('span', null, p.text || '') }),
+      }).bindTooltip(h('span', null, p.label)).addTo(layer);
+    }
+  }
+
+  async function mount() {
+    ui.clear(loadBox);
+    loadBox.append(ui.loading('Đang tải bản đồ'));
+    try {
+      L = await loadLeaflet();
+    } catch {
+      ui.clear(loadBox);
+      loadBox.append(ui.note({ tone: 'error', text: 'Chưa tải được bản đồ. Danh sách bên dưới vẫn dùng được; kiểm tra mạng rồi thử lại.' }),
+        ui.button({ label: 'Tải lại bản đồ', kind: 'secondary', icon: 'map-trifold', onClick: mount }));
+      return;
+    }
+    ui.clear(loadBox);
+    if (map || !canvas.isConnected) return;
+    map = L.map(canvas);
+    map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
+    const tiles = Object.fromEntries(Object.values(BASE_LAYERS).map((b) => [b.label,
+      L.tileLayer(b.url, { attribution: b.attribution, maxZoom: 19, subdomains: 'abc' })]));
+    tiles[BASE_LAYERS.sat.label].addTo(map);
+    L.control.layers(tiles, null, { collapsed: false }).addTo(map);
+    layer = L.layerGroup().addTo(map);
+    map.setView(DEFAULT_VIEW.center, DEFAULT_VIEW.zoom);
+    ui._cleanups.push(() => { map?.remove(); map = null; });
+    draw();
+    fit(pins);
+  }
+
+  whenAttached(canvas, mount);
+
+  return {
+    el: h('div', { class: 'stack-sm' }, loadBox, canvas),
+    show(list, { refit = false } = {}) {
+      const first = !pins.length;
+      pins = list;
+      draw();
+      if (first || refit) fit(pins);
+    },
+    focus(ids) { fit(pins.filter((p) => ids.includes(p.id))); },
   };
 }

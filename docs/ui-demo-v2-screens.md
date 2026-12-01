@@ -44,8 +44,8 @@ Nguồn demo: agri-rent-demo.vercel.app (khớp commit 0ff353c). Sản phẩm: A
 | O-07 | tho-lai |  | Hoàn thành và nhận tiền công | AC-OP-08 | 2 | Có nền, mở rộng API/DB | Không có | Ghi nhận hoàn thành và nhận tiền công. |
 | O-08 | tho-lai |  | Hồ sơ kỹ năng | AC-OP-01, AC-OP-09 | 2 | Có nền, mở rộng API/DB | Không có | Hồ sơ kỹ năng tự khai và đã xác minh. |
 | H-01 | htx |  | Tổng quan địa bàn | FR-04 | 2 | Chưa có, cần Kiên quyết | Không có | Địa bàn HTX chưa có trong DB. |
-| H-02 | htx | Có | Hàng chờ đơn | FR-09, FR-06 | 3 | Có API, port giao diện | #dispatch (đơn được ủy quyền) |  |
-| H-03 | htx | Có | Bàn gom cụm | FR-13, FR-14, FR-15 | 5 | Có nền, mở rộng API/DB | #dispatch (gom tay theo danh sách) | Cần bản đồ, ranh thửa, gợi ý gom có nhãn giả định. |
+| H-02 | htx | Có | Hàng chờ đơn | FR-09, FR-06 | 3 | Có API, port giao diện | #dispatch (đơn được ủy quyền) | Bản đồ tâm thửa theo bộ lọc (DEV-23); chỉ hiện thửa có ranh, có đồng ý vị trí và thuộc xã được giao. |
+| H-03 | htx | Có | Bàn gom cụm | FR-13, FR-14, FR-15 | 5 | Có nền, mở rộng API/DB | #dispatch (gom tay theo danh sách) | Bản đồ tâm thửa và gợi ý cụm theo km từ `/api/coop/cluster-suggestions` (DEV-23); HTX chọn cụm rồi tự tạo gói. Chưa vẽ ranh lên bản đồ HTX. |
 | H-04 | htx | Có | Thẩm định thực địa | FR-08, FR-12 | 3 | Chưa có, cần Kiên quyết | Không có | Bước HTX thẩm định thực địa trước khi bắt đầu ca. |
 | H-05 | htx | Có | Chào việc | FR-16 | 2 | Có nền, mở rộng API/DB | Gói mở cho mọi chủ máy | Demo có vòng chào việc và mở rộng bán kính. |
 | H-06 | htx |  | Giám sát hiện trường | FR-21 | 2 | Có API, port giao diện | #shifts (chỉ xem) | Không có vị trí máy. |

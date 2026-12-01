@@ -64,6 +64,8 @@
 }
 
 /* Bàn gom cụm */
+.htx-cluster { border-top: 1px solid var(--line); padding-top: 12px; }
+.htx-cluster summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
 .htx-check-wrap {
   display: inline-flex;
   align-items: center;
