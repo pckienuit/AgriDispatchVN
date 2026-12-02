@@ -29,14 +29,15 @@ export function safeNext(value, built) {
 function passwordInput(autocomplete) {
   const input = ui.input({ type: 'password', name: 'password', autocomplete, maxlength: 128, placeholder: 'Nhập mật khẩu' });
   input.id = 'login-password';
-  const toggle = h('button', { class: 'btn btn--ghost', type: 'button', 'aria-controls': 'login-password', 'aria-label': 'Hiện mật khẩu' }, 'Hiện');
+  const toggle = h('button', { class: 'btn btn--ghost password-toggle', type: 'button', 'aria-controls': 'login-password', 'aria-label': 'Hiện mật khẩu' }, 'Hiện');
   toggle.addEventListener('click', () => {
     const show = input.type === 'password';
     input.type = show ? 'text' : 'password';
     toggle.textContent = show ? 'Ẩn' : 'Hiện';
     toggle.setAttribute('aria-label', show ? 'Ẩn mật khẩu' : 'Hiện mật khẩu');
   });
-  return { input, row: h('div', { class: 'row row--nowrap' }, input, toggle) };
+  // The toggle sits inside the box so the password field keeps the same width as the phone field.
+  return { input, row: h('div', { class: 'password-wrap' }, input, toggle) };
 }
 
 /* ---------- C-01 ---------- */
@@ -63,13 +64,23 @@ function login(ctx) {
     ui.field({ id: 'login-password', noId: true, label: 'Mật khẩu', hint: register ? 'Ít nhất 12 ký tự.' : null, input: password.row, required: true }),
   ];
   const submitLabel = register ? 'Tạo tài khoản' : 'Đăng nhập';
+  // Add or drop the error banner from aria-describedby, keeping the field hint that ui.field linked.
+  function describe(input, linked) {
+    const ids = new Set((input.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+    if (linked) ids.add(errorBox.id);
+    else ids.delete(errorBox.id);
+    if (ids.size) input.setAttribute('aria-describedby', [...ids].join(' '));
+    else input.removeAttribute('aria-describedby');
+  }
   function markInvalid(input) {
     input.closest('.field').classList.add('field--invalid');
     input.setAttribute('aria-invalid', 'true');
+    describe(input, true);
   }
   function clearInvalid(input) {
     input.closest('.field')?.classList.remove('field--invalid');
     input.removeAttribute('aria-invalid');
+    describe(input, false);
   }
   function invalid(input, message) {
     markInvalid(input);
@@ -125,6 +136,7 @@ function login(ctx) {
   // Figma C-01 failed state puts the error banner at the top of the form, not under the button.
   const errorBox = form.querySelector('.msg--error');
   const submit = form.querySelector('button[type=submit]');
+  errorBox.id = 'login-error';
   errorBox.classList.add('msg--banner');
   form.prepend(errorBox);
   form.addEventListener('input', ({ target }) => {
@@ -133,11 +145,10 @@ function login(ctx) {
     if (!form.querySelector('[aria-invalid=true]')) errorBox.hidden = true;
   });
   return h('div', { class: 'stack' },
-    h('p', { class: 'row row--nowrap' }, ui.icon('plant'), h('strong', null, 'AgriDispatch VN'), h('span', { class: 'muted small' }, 'Điều phối máy gặt ĐBSCL')),
     h('p', { class: 'muted' }, 'Dùng số điện thoại và mật khẩu đã đăng ký để vào đúng bàn làm việc theo vai trò của bạn.'),
     ui.card({
       title: register ? 'Tạo tài khoản' : 'Đăng nhập',
-      subtitle: register ? 'Tài khoản mới có vai trò nông dân; vai trò khác xin thêm sau khi đăng nhập.' : 'Đăng nhập bằng số điện thoại và mật khẩu.',
+      subtitle: register ? 'Tài khoản mới có vai trò nông dân; vai trò khác xin thêm sau khi đăng nhập.' : null,
       body: form,
     }),
     register
