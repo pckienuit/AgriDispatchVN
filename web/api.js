@@ -89,7 +89,9 @@ export function createApiClient({ fetchImpl = globalThis.fetch, getToken = () =>
       const field = typeof parsed?.error?.field === 'string' ? parsed.error.field : undefined;
       const uncertain = response.status >= 500;
       if (response.status === 401 && auth) onUnauthorized();
-      throw new ApiError(response.status, code, { uncertain, ...(field ? { field } : {}) });
+      // Rate limits say how long to wait; keep it so the UI can tell the person instead of a vague "later".
+      const retryAfter = Number.parseInt(response.headers?.get?.('Retry-After') ?? '', 10);
+      throw new ApiError(response.status, code, { uncertain, ...(field ? { field } : {}), ...(retryAfter > 0 ? { retryAfter } : {}) });
     }
     if (parsed === null) throw new ApiError(response.status, 'BAD_RESPONSE');
     return { status: response.status, data: parsed };

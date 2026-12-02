@@ -26,17 +26,17 @@ export function safeNext(value, built) {
 }
 
 // Password box with the Hiện/Ẩn toggle from the Figma C-01. Returns { input, row }; the label must point at input.id.
-function passwordInput(autocomplete) {
-  const input = ui.input({ type: 'password', name: 'password', autocomplete, maxlength: 128, placeholder: 'Nhập mật khẩu' });
-  input.id = 'login-password';
-  const toggle = h('button', { class: 'btn btn--ghost password-toggle', type: 'button', 'aria-controls': 'login-password', 'aria-label': 'Hiện mật khẩu' }, 'Hiện');
+// The toggle sits inside the box so the password field keeps the same width as the other fields.
+function passwordInput({ id = 'login-password', name = 'password', autocomplete, placeholder = 'Nhập mật khẩu', what = 'mật khẩu' }) {
+  const input = ui.input({ type: 'password', name, autocomplete, maxlength: 128, placeholder });
+  input.id = id;
+  const toggle = h('button', { class: 'btn btn--ghost password-toggle', type: 'button', 'aria-controls': id, 'aria-label': `Hiện ${what}` }, 'Hiện');
   toggle.addEventListener('click', () => {
     const show = input.type === 'password';
     input.type = show ? 'text' : 'password';
     toggle.textContent = show ? 'Ẩn' : 'Hiện';
-    toggle.setAttribute('aria-label', show ? 'Ẩn mật khẩu' : 'Hiện mật khẩu');
+    toggle.setAttribute('aria-label', `${show ? 'Ẩn' : 'Hiện'} ${what}`);
   });
-  // The toggle sits inside the box so the password field keeps the same width as the phone field.
   return { input, row: h('div', { class: 'password-wrap' }, input, toggle) };
 }
 
@@ -45,6 +45,56 @@ function validPhone(value) {
   // Match the account API's accepted Vietnamese mobile formats before submitting.
   const compact = value.replace(/[\s.-]/g, '');
   return value.length <= 32 && /^(?:0|\+?84)[35789]\d{8}$/.test(compact);
+}
+const validEmail = (value) => value.length <= 254 && /^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(value);
+const passwordBytes = (value) => new globalThis.TextEncoder().encode(value).length;
+const OTP = /^[A-Za-z0-9_-]{22}$/;
+
+// apiForm with the error banner on top (Figma C-01 failed state) linked to the fields it is about through
+// aria-describedby. Editing a field unlinks it and hides the banner once no field is left invalid.
+function linkedForm({ errorId, submitLabel, ...rest }) {
+  const form = apiForm({ submitLabel, ...rest });
+  const errorBox = form.querySelector('.msg--error');
+  const submit = form.querySelector('button[type=submit]');
+  errorBox.id = errorId;
+  errorBox.classList.add('msg--banner');
+  form.prepend(errorBox);
+  function describe(input, linked) {
+    const ids = new Set((input.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
+    if (linked) ids.add(errorId);
+    else ids.delete(errorId);
+    if (ids.size) input.setAttribute('aria-describedby', [...ids].join(' '));
+    else input.removeAttribute('aria-describedby');
+  }
+  const api = {
+    form,
+    submit,
+    markInvalid(input) {
+      input.closest('.field').classList.add('field--invalid');
+      input.setAttribute('aria-invalid', 'true');
+      describe(input, true);
+    },
+    clearInvalid(input) {
+      input.closest('.field')?.classList.remove('field--invalid');
+      input.removeAttribute('aria-invalid');
+      describe(input, false);
+    },
+    clearAll() {
+      for (const input of form.querySelectorAll('[aria-invalid=true]')) api.clearInvalid(input);
+      submit.textContent = submitLabel;
+    },
+    invalid(input, message) {
+      api.markInvalid(input);
+      throw new Error(message);
+    },
+  };
+  form.addEventListener('input', ({ target }) => {
+    if (!target.matches('input, textarea, select')) return;
+    api.clearInvalid(target);
+    submit.textContent = submitLabel;
+    if (!form.querySelector('[aria-invalid=true]')) errorBox.hidden = true;
+  });
+  return api;
 }
 
 function login(ctx) {
@@ -55,57 +105,33 @@ function login(ctx) {
       ui.banner({ tone: 'success', title: 'Bạn đang đăng nhập', text: `Tài khoản ${ctx.user.name}.` }),
       ui.button({ label: 'Về trang chính', kind: 'primary', size: 'lg', block: true, href: next || ctx.session.homeHash() }));
   }
+  if (ctx.params.buoc === 'quen-mat-khau') return forgotPassword(ctx);
   const phone = ui.input({ type: register ? 'tel' : 'text', inputmode: register ? 'tel' : null, name: 'phone', autocomplete: register ? 'tel' : 'username', maxlength: 254, placeholder: 'Ví dụ: 0901 234 567' });
   const name = ui.input({ name: 'name', autocomplete: 'name', maxlength: 120 });
-  const password = passwordInput(register ? 'new-password' : 'current-password');
-  const fields = [
-    ui.field({ label: 'Số điện thoại', hint: register ? null : 'Tài khoản cũ tạo bằng email thì nhập email.', input: phone, required: true }),
-    register ? ui.field({ label: 'Họ và tên', input: name, required: true }) : null,
-    ui.field({ id: 'login-password', noId: true, label: 'Mật khẩu', hint: register ? 'Ít nhất 12 ký tự.' : null, input: password.row, required: true }),
-  ];
+  const password = passwordInput({ autocomplete: register ? 'new-password' : 'current-password' });
   const submitLabel = register ? 'Tạo tài khoản' : 'Đăng nhập';
-  // Add or drop the error banner from aria-describedby, keeping the field hint that ui.field linked.
-  function describe(input, linked) {
-    const ids = new Set((input.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
-    if (linked) ids.add(errorBox.id);
-    else ids.delete(errorBox.id);
-    if (ids.size) input.setAttribute('aria-describedby', [...ids].join(' '));
-    else input.removeAttribute('aria-describedby');
-  }
-  function markInvalid(input) {
-    input.closest('.field').classList.add('field--invalid');
-    input.setAttribute('aria-invalid', 'true');
-    describe(input, true);
-  }
-  function clearInvalid(input) {
-    input.closest('.field')?.classList.remove('field--invalid');
-    input.removeAttribute('aria-invalid');
-    describe(input, false);
-  }
-  function invalid(input, message) {
-    markInvalid(input);
-    throw new Error(message);
-  }
-  const form = apiForm({
-    fields,
+  const f = linkedForm({
+    errorId: 'login-error',
     submitLabel,
+    fields: [
+      ui.field({ label: 'Số điện thoại', hint: register ? null : 'Tài khoản cũ tạo bằng email thì nhập email.', input: phone, required: true }),
+      register ? ui.field({ label: 'Họ và tên', input: name, required: true }) : null,
+      ui.field({ id: 'login-password', noId: true, label: 'Mật khẩu', hint: register ? 'Ít nhất 12 ký tự.' : null, input: password.row, required: true }),
+    ],
     async run(data) {
-      for (const input of form.querySelectorAll('[aria-invalid=true]')) clearInvalid(input);
-      submit.textContent = submitLabel;
+      f.clearAll();
       const phoneValue = String(data.get('phone') || '').trim();
       const pass = String(data.get('password') || '');
       // Accounts created before phone sign-in still use their email as the identifier.
       const email = !register && phoneValue.includes('@');
-      if (!phoneValue) invalid(phone, 'Nhập số điện thoại.');
-      if (email ? !/^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(phoneValue) : !validPhone(phoneValue)) {
-        invalid(phone, email ? 'Email không hợp lệ.' : 'Số điện thoại không hợp lệ.');
-      }
+      if (!phoneValue) f.invalid(phone, 'Nhập số điện thoại.');
+      if (email ? !validEmail(phoneValue) : !validPhone(phoneValue)) f.invalid(phone, email ? 'Email không hợp lệ.' : 'Số điện thoại không hợp lệ.');
       const nameValue = register ? String(data.get('name') || '').trim() : '';
-      if (register && !nameValue) invalid(name, 'Nhập họ và tên.');
-      if (register && /\p{Cc}/u.test(nameValue)) invalid(name, 'Họ và tên không hợp lệ.');
-      if (!pass) invalid(password.input, 'Nhập mật khẩu.');
-      if (register && [...pass].length < 12) invalid(password.input, 'Mật khẩu cần ít nhất 12 ký tự.');
-      if (new globalThis.TextEncoder().encode(pass).length > 128) invalid(password.input, 'Mật khẩu quá dài.');
+      if (register && !nameValue) f.invalid(name, 'Nhập họ và tên.');
+      if (register && /\p{Cc}/u.test(nameValue)) f.invalid(name, 'Họ và tên không hợp lệ.');
+      if (!pass) f.invalid(password.input, 'Nhập mật khẩu.');
+      if (register && [...pass].length < 12) f.invalid(password.input, 'Mật khẩu cần ít nhất 12 ký tự.');
+      if (passwordBytes(pass) > 128) f.invalid(password.input, 'Mật khẩu quá dài.');
       if (register) {
         const { data } = await ctx.api.request('POST', '/api/auth/register', { body: { phone: phoneValue, password: pass, name: nameValue } });
         return data;
@@ -118,11 +144,9 @@ function login(ctx) {
         return sessionData;
       } catch (error) {
         if (error?.code === 'INVALID_CREDENTIALS' && password.input.value === pass && phone.value.trim() === phoneValue) {
-          markInvalid(password.input);
-          if (!register) {
-            markInvalid(phone);
-            submit.textContent = 'Đăng nhập lại';
-          }
+          f.markInvalid(password.input);
+          f.markInvalid(phone);
+          f.submit.textContent = 'Đăng nhập lại';
         }
         throw error;
       }
@@ -133,35 +157,202 @@ function login(ctx) {
       ctx.go(next || ctx.session.homeHash());
     },
   });
-  // Figma C-01 failed state puts the error banner at the top of the form, not under the button.
-  const errorBox = form.querySelector('.msg--error');
-  const submit = form.querySelector('button[type=submit]');
-  errorBox.id = 'login-error';
-  errorBox.classList.add('msg--banner');
-  form.prepend(errorBox);
-  form.addEventListener('input', ({ target }) => {
-    clearInvalid(target);
-    submit.textContent = submitLabel;
-    if (!form.querySelector('[aria-invalid=true]')) errorBox.hidden = true;
-  });
   return h('div', { class: 'stack' },
     h('p', { class: 'muted' }, 'Dùng số điện thoại và mật khẩu đã đăng ký để vào đúng bàn làm việc theo vai trò của bạn.'),
     ui.card({
       title: register ? 'Tạo tài khoản' : 'Đăng nhập',
       subtitle: register ? 'Tài khoản mới có vai trò nông dân; vai trò khác xin thêm sau khi đăng nhập.' : null,
-      body: form,
+      body: register ? f.form : h('div', { class: 'stack-sm' }, f.form,
+        ui.button({ label: 'Quên mật khẩu?', kind: 'ghost', block: true, href: url('chung', 'C-01', { buoc: 'quen-mat-khau', tiep: ctx.params.tiep }) })),
     }),
     register
       ? h('div', { class: 'stack-sm' }, h('span', null, 'Đã có tài khoản?'), ui.button({ label: 'Đăng nhập', kind: 'ghost', block: true, href: url('chung', 'C-01', { tiep: ctx.params.tiep }) }))
       : h('div', { class: 'stack-sm' },
         h('span', null, 'Chưa có tài khoản?'),
         ui.button({ label: 'Đăng ký tài khoản mới', kind: 'ghost', block: true, href: url('chung', 'C-01', { buoc: 'dang-ky', tiep: ctx.params.tiep }) }),
-        h('span', { class: 'small muted' }, 'Quên mật khẩu? Bản thử nghiệm chưa có chức năng đặt lại mật khẩu.'),
         ui.banner({ tone: 'info', text: 'Quản trị viên dùng tài khoản nội bộ do nền tảng cấp, đăng nhập tại đây.' })),
     h('nav', { class: 'auth-links', 'aria-label': 'Khám phá AgriDispatch VN' },
       ui.button({ label: 'Xem danh mục dịch vụ', kind: 'ghost', href: url('chung', 'C-05') }),
       ui.button({ label: 'Giới thiệu nền tảng', kind: 'ghost', href: '/landing/' })),
-    h('p', { class: 'small muted' }, 'AgriDispatch VN. Dữ liệu mẫu minh họa. Bản thử nghiệm chưa gửi mã OTP; mật khẩu chỉ gửi tới máy chủ của hệ thống.'));
+    h('p', { class: 'small muted' }, 'AgriDispatch VN. Dữ liệu mẫu minh họa. Mật khẩu chỉ gửi tới máy chủ của hệ thống.'));
+}
+
+/* ---------- C-01 · quên và đặt lại mật khẩu (DEV-53) ---------- */
+// Two stages on one route. The phone or email stays in memory only, never in the URL.
+// The API answers a code request the same way whether or not the account exists, so the screen does too.
+const CODE_SENT = 'Nếu tài khoản tồn tại và nhận được mã, hãy kiểm tra kênh đã đăng ký.';
+
+function forgotPassword(ctx) {
+  const loginHref = url('chung', 'C-01', { tiep: ctx.params.tiep });
+  const box = h('div', { class: 'stack' });
+  const show = (...nodes) => { ui.clear(box); box.append(...nodes.filter(Boolean)); };
+  const backToLogin = () => ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref });
+  const requestCode = (identifier) => ctx.api.request('POST', '/api/auth/forgot-password', { body: { identifier } });
+
+  function askIdentifier(previous) {
+    const who = ui.input({ name: 'identifier', autocomplete: 'username', maxlength: 254, placeholder: 'Ví dụ: 0901 234 567', value: previous });
+    const f = linkedForm({
+      errorId: 'forgot-error',
+      submitLabel: 'Gửi mã đặt lại',
+      fields: [ui.field({ label: 'Số điện thoại hoặc email', hint: 'Nhập đúng số điện thoại hoặc email đã dùng khi đăng ký.', input: who, required: true })],
+      async run(data) {
+        f.clearAll();
+        const identifier = String(data.get('identifier') || '').trim();
+        if (!identifier) f.invalid(who, 'Nhập số điện thoại hoặc email.');
+        if (!(identifier.includes('@') ? validEmail(identifier) : validPhone(identifier))) f.invalid(who, 'Số điện thoại hoặc email không hợp lệ.');
+        await requestCode(identifier);
+        return identifier;
+      },
+      onDone: enterCode,
+    });
+    show(ui.card({ title: 'Quên mật khẩu', subtitle: 'Hệ thống gửi mã đặt lại tới kênh đã đăng ký của tài khoản. Mã dùng một lần, hết hạn sau 15 phút.', body: f.form }), backToLogin());
+  }
+
+  function enterCode(identifier) {
+    const code = ui.input({ name: 'otp', autocomplete: 'one-time-code', maxlength: 22, mono: true });
+    const fresh = passwordInput({ id: 'reset-password', name: 'newPassword', autocomplete: 'new-password', placeholder: 'Ít nhất 12 ký tự', what: 'mật khẩu mới' });
+    const f = linkedForm({
+      errorId: 'reset-error',
+      submitLabel: 'Đặt lại mật khẩu',
+      fields: [
+        ui.field({ label: 'Mã đặt lại', hint: 'Mã gồm 22 ký tự chữ, số, gạch nối hoặc gạch dưới. Chép nguyên mã, không thêm khoảng trắng.', input: code, required: true }),
+        ui.field({ id: 'reset-password', noId: true, label: 'Mật khẩu mới', hint: 'Ít nhất 12 ký tự.', input: fresh.row, required: true }),
+      ],
+      async run(data) {
+        f.clearAll();
+        const otp = String(data.get('otp') || '').trim();
+        const newPassword = String(data.get('newPassword') || '');
+        if (!OTP.test(otp)) f.invalid(code, otp ? 'Mã đặt lại gồm đúng 22 ký tự chữ, số, gạch nối hoặc gạch dưới.' : 'Nhập mã đặt lại.');
+        if ([...newPassword].length < 12) f.invalid(fresh.input, 'Mật khẩu mới cần ít nhất 12 ký tự.');
+        if (passwordBytes(newPassword) > 128) f.invalid(fresh.input, 'Mật khẩu mới quá dài.');
+        try {
+          await ctx.api.request('POST', '/api/auth/reset-password', { body: { identifier, otp, newPassword } });
+        } catch (error) {
+          if (error?.code === 'INVALID_OTP') f.markInvalid(code);
+          throw error;
+        }
+      },
+      onDone: done,
+    });
+    const resend = apiButton({ label: 'Gửi lại mã', kind: 'secondary', block: true, icon: 'arrows-clockwise', run: () => requestCode(identifier), okText: 'Đã gửi lại yêu cầu. Mã mới thay cho mã cũ.' });
+    show(
+      ui.banner({ tone: 'info', title: 'Đã nhận yêu cầu', text: CODE_SENT }),
+      ui.card({ title: 'Đặt lại mật khẩu', subtitle: `Tài khoản: ${identifier}`, body: f.form }),
+      h('div', { class: 'stack-sm' }, resend,
+        ui.button({ label: 'Dùng số điện thoại hoặc email khác', kind: 'ghost', block: true, onClick: () => askIdentifier(identifier) }),
+        backToLogin()));
+  }
+
+  function done() {
+    ctx.toast('Đã đặt lại mật khẩu', 'ok');
+    show(
+      ui.banner({ tone: 'success', title: 'Đã đặt lại mật khẩu', text: 'Mọi phiên đăng nhập cũ của tài khoản đã bị đăng xuất. Đăng nhập lại bằng mật khẩu mới.' }),
+      ui.button({ label: 'Đăng nhập', kind: 'primary', size: 'lg', block: true, href: loginHref }));
+  }
+
+  askIdentifier('');
+  return box;
+}
+
+/* ---------- C-02 · đổi mật khẩu và phiên đăng nhập (DEV-53) ---------- */
+function changePasswordCard(ctx) {
+  const current = passwordInput({ id: 'current-password', name: 'currentPassword', autocomplete: 'current-password', placeholder: 'Mật khẩu đang dùng', what: 'mật khẩu hiện tại' });
+  const fresh = passwordInput({ id: 'new-password', name: 'newPassword', autocomplete: 'new-password', placeholder: 'Ít nhất 12 ký tự', what: 'mật khẩu mới' });
+  const others = h('input', { type: 'checkbox', name: 'revokeOtherSessions', checked: true });
+  const f = linkedForm({
+    errorId: 'change-password-error',
+    submitLabel: 'Đổi mật khẩu',
+    submitKind: 'secondary',
+    fields: [
+      ui.field({ id: 'current-password', noId: true, label: 'Mật khẩu hiện tại', input: current.row, required: true }),
+      ui.field({ id: 'new-password', noId: true, label: 'Mật khẩu mới', hint: 'Ít nhất 12 ký tự.', input: fresh.row, required: true }),
+      h('label', { class: 'choice' }, others, h('span', null,
+        h('span', { class: 'choice__title' }, 'Đăng xuất khỏi các thiết bị khác'),
+        h('span', { class: 'choice__desc' }, 'Nên chọn nếu bạn nghi người khác biết mật khẩu cũ. Thiết bị này vẫn giữ đăng nhập.'))),
+    ],
+    async run(data) {
+      f.clearAll();
+      const currentPassword = String(data.get('currentPassword') || '');
+      const newPassword = String(data.get('newPassword') || '');
+      const revokeOtherSessions = others.checked;
+      if (!currentPassword) f.invalid(current.input, 'Nhập mật khẩu hiện tại.');
+      if (passwordBytes(currentPassword) > 128) f.invalid(current.input, 'Mật khẩu hiện tại quá dài.');
+      if ([...newPassword].length < 12) f.invalid(fresh.input, 'Mật khẩu mới cần ít nhất 12 ký tự.');
+      if (passwordBytes(newPassword) > 128) f.invalid(fresh.input, 'Mật khẩu mới quá dài.');
+      try {
+        // auth:false still sends the session cookie; it keeps a wrong current password (401) from signing the person out.
+        await ctx.api.request('POST', '/api/auth/change-password', { body: { currentPassword, newPassword, revokeOtherSessions } });
+      } catch (error) {
+        if (error?.code === 'INVALID_CREDENTIALS') f.invalid(current.input, 'Mật khẩu hiện tại không đúng.');
+        if (error?.status === 401) {
+          ctx.session.signOut('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+          return false;
+        }
+        throw error;
+      }
+      return revokeOtherSessions;
+    },
+    onDone(revoked) {
+      if (revoked === false) return;
+      ctx.toast(revoked ? 'Đã đổi mật khẩu và đăng xuất các thiết bị khác' : 'Đã đổi mật khẩu', 'ok');
+      ctx.rerender();
+    },
+  });
+  return ui.card({ title: 'Đổi mật khẩu', subtitle: 'Cần mật khẩu hiện tại. Quên mật khẩu thì đăng xuất rồi chọn Quên mật khẩu ở màn đăng nhập.', body: f.form });
+}
+
+// Short, readable device name from the browser's user agent; the server already trims it to 160 characters.
+function deviceName(ua) {
+  if (!ua) return 'Thiết bị không rõ';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox'
+    : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Trình duyệt khác';
+  const os = /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iPhone hoặc iPad' : /Windows/.test(ua) ? 'Windows'
+    : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : 'hệ điều hành khác';
+  return `${browser} trên ${os}`;
+}
+
+function sessionStatus(s, now) {
+  if (s.revokedAt) return ['Đã thu hồi', 'idle'];
+  if (Date.parse(s.expiresAt) <= now) return ['Đã hết hạn', 'idle'];
+  return s.isCurrent ? ['Phiên này', 'ok'] : ['Đang hoạt động', 'info'];
+}
+
+function sessionsCard(ctx, sessions) {
+  const now = Date.now();
+  const rows = sessions.map((s) => {
+    const [label, tone] = sessionStatus(s, now);
+    const active = label === 'Đang hoạt động';
+    const revoke = active ? apiButton({
+      label: 'Thu hồi',
+      kind: 'secondary',
+      size: 'sm',
+      confirm: { title: 'Thu hồi phiên đăng nhập này?', text: `${deviceName(s.userAgent)} sẽ phải đăng nhập lại.`, confirmLabel: 'Thu hồi' },
+      async run() {
+        try {
+          await ctx.api.request('DELETE', `/api/auth/sessions/${s.id}`, { auth: true });
+          return true;
+        } catch (error) {
+          if (error?.code === 'NOT_FOUND') return false;
+          throw error;
+        }
+      },
+      onDone(revoked) {
+        ctx.toast(revoked ? 'Đã thu hồi phiên đăng nhập' : 'Phiên này đã hết hạn hoặc đã bị thu hồi trước đó', 'ok');
+        ctx.rerender();
+      },
+    }) : null;
+    return h('div', { class: 'row row--between row--top session-row' },
+      h('div', { class: 'grow' },
+        h('div', null, deviceName(s.userAgent)),
+        h('div', { class: 'small muted' }, `Đăng nhập ${ui.fmt.dateTime(Date.parse(s.createdAt))}. Hết hạn ${ui.fmt.dateTime(Date.parse(s.expiresAt))}.`),
+        h('div', { class: 'small muted' }, `Mạng: ${s.ip || 'không rõ'}`)),
+      h('div', { class: 'stack-sm session-row__side' }, ui.badge(label, tone), revoke));
+  });
+  return ui.card({
+    title: 'Phiên đăng nhập',
+    subtitle: 'Các thiết bị đang hoặc vừa đăng nhập tài khoản này, tối đa 20 phiên. Mạng chỉ hiện phần đầu địa chỉ IP.',
+    body: rows.length ? ui.list(rows) : h('p', { class: 'muted' }, 'Chưa có phiên đăng nhập nào khác.'),
+  });
 }
 
 /* ---------- C-02 ---------- */
@@ -172,7 +363,10 @@ function roleHome(slug) {
 
 async function account(ctx) {
   const user = await ctx.session.refreshUser();
-  const { data } = await ctx.api.request('GET', '/api/role-requests?limit=20&offset=0', { auth: true });
+  const [{ data }, { data: sessionData }] = await Promise.all([
+    ctx.api.request('GET', '/api/role-requests?limit=20&offset=0', { auth: true }),
+    ctx.api.request('GET', '/api/auth/sessions', { auth: true }),
+  ]);
   const requests = Array.isArray(data?.items) ? data.items : [];
   const pending = new Set(requests.filter((r) => r.status === 'PENDING').map((r) => r.role));
   const roles = ROLES.filter((r) => r.apiRole && user.roles.includes(r.apiRole));
@@ -211,6 +405,8 @@ async function account(ctx) {
     requests.length ? ui.card({ title: 'Lịch sử yêu cầu vai trò', body: ui.list(requests.map((r) => h('div', { class: 'row row--between' },
       h('div', null, h('div', null, ROLE_INFO[r.role]?.name || r.role), h('div', { class: 'small muted' }, ui.fmt.dateTime(Date.parse(r.createdAt))), r.decisionReason ? h('div', { class: 'small' }, `Lý do: ${r.decisionReason}`) : null),
       ui.badge(...(REQUEST_STATUS[r.status] || [r.status, 'outline']))))) }) : null,
+    changePasswordCard(ctx),
+    sessionsCard(ctx, Array.isArray(sessionData?.sessions) ? sessionData.sessions : []),
     ui.card({ title: 'Hiển thị', body: ui.field({ label: 'Giao diện', input: themeSeg }) }),
     ui.link('Hoạt động gần đây', url(ctx.role.slug === 'chung' ? (homeSlugFor(user) || 'chung') : ctx.role.slug, 'C-03'), 'bell'));
 }

@@ -44,6 +44,8 @@ code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .password-wrap .input { padding-right: calc(var(--ctl-h-sm) + var(--sp-6)); }
 .password-wrap .input::-ms-reveal, .password-wrap .input::-ms-clear { display: none; }
 .password-toggle { position: absolute; top: 2px; right: 2px; bottom: 2px; min-height: 0; min-width: var(--ctl-h-sm); padding-inline: var(--sp-3); }
+.session-row { flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); }
+.session-row__side { flex: none; align-items: flex-start; }
 .list.account-roles a.item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-2); }
 .account-roles a.item > .grow { grid-column: 1 / -1; grid-row: 2; overflow-wrap: anywhere; }
 .account-roles a.item > .badge { justify-self: start; }
