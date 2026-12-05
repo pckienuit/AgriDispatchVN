@@ -3,7 +3,7 @@
 import { ApiError } from '../../api.js';
 import { ui } from '../kit/ui.js';
 import { apiForm, assumedBadge, errorText } from '../app/actions.js';
-import { providerDepositList } from './deposits.js';
+import { bankAccountCard, bankAccountReminder, providerDepositList } from './deposits.js';
 
 const h = ui.h;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -498,9 +498,10 @@ function servicePriceNode(svc) {
 /* ---------- P-01: Bảng tin gói việc ---------- */
 
 async function feed(ctx) {
-  const [packages, servicesById] = await Promise.all([
+  const [packages, servicesById, bankReminder] = await Promise.all([
     loadAllPackages(ctx),
     loadServicesMap(ctx),
+    bankAccountReminder(ctx),
   ]);
 
   const openPackages = packages.filter((p) => p.status === 'OPEN');
@@ -625,6 +626,7 @@ async function feed(ctx) {
     ui.screenHead({
       title: 'Bảng tin gói việc',
     }),
+    bankReminder,
     ui.summaryLine([
       ['Gói đang mở', openPackages.length],
       ['Đơn trong gói mở', openBookingTotal],
@@ -1543,7 +1545,7 @@ async function money(ctx) {
     });
   }
 
-  const allPackages = await loadAllPackages(ctx);
+  const [allPackages, bankCard] = await Promise.all([loadAllPackages(ctx), bankAccountCard(ctx)]);
   const ownedPackages = allPackages.filter((p) => p.status !== 'OPEN');
   const pkgDetails = await Promise.all(
     ownedPackages.map((p) => ctx.api.request('GET', `/api/packages/${p.id}`, { auth: true })
@@ -1577,6 +1579,7 @@ async function money(ctx) {
         tone: 'info',
         text: 'Nền tảng chỉ ghi nhận chuyển tiền ngoài hệ thống; không giữ, không thu hộ và không chuyển tiền.',
       }),
+      bankCard,
       ui.empty({
         icon: 'hand-coins',
         title: 'Chưa có đơn nào để nghiệm thu hoặc ghi nhận tiền',
@@ -1709,6 +1712,7 @@ async function money(ctx) {
       title: 'Chỉ ghi nhận chuyển tiền ngoài hệ thống',
       text: 'Nền tảng không giữ tiền, không thu hộ và không chuyển khoản. Chỉ bấm xác nhận khi bạn đã thực sự nhận đủ tiền ngoài hệ thống.',
     }),
+    bankCard,
     ui.summaryLine([
       ['Tổng đơn', settlements.length],
       ['Chờ nghiệm thu', waitingAcceptanceCount],
