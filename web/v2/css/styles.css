@@ -40,12 +40,20 @@ code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .btn-row { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 .auth-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-1); }
 .auth-links .btn { padding-inline: var(--sp-2); font-size: var(--fs-sm); text-decoration: underline; }
+.password-wrap { position: relative; }
+.password-wrap .input { padding-right: calc(var(--ctl-h-sm) + var(--sp-6)); }
+.password-wrap .input::-ms-reveal, .password-wrap .input::-ms-clear { display: none; }
+.password-toggle { position: absolute; top: 2px; right: 2px; bottom: 2px; min-height: 0; min-width: var(--ctl-h-sm); padding-inline: var(--sp-3); }
+.session-row { flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); }
+.session-row__side { flex: none; align-items: flex-start; }
 .list.account-roles a.item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-2); }
 .account-roles a.item > .grow { grid-column: 1 / -1; grid-row: 2; overflow-wrap: anywhere; }
 .account-roles a.item > .badge { justify-self: start; }
 .seg.account-theme { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .seg.account-theme button { min-height: var(--touch); padding-inline: var(--sp-2); }
 .service-catalog :is(.item__title, h2) { text-wrap: pretty; }
+.service-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.service-title { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .catalog-price { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-2) var(--sp-4); margin: 0; padding-block: var(--sp-3); border-block: 1px solid var(--line); }
 .catalog-price dd { margin: 0; font-weight: 600; }
 .catalog-price__amount { font-size: var(--t-24); font-variant-numeric: tabular-nums; }

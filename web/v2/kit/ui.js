@@ -242,9 +242,12 @@ const doc = root.document;
     var id = o.id || ('f' + Math.random().toString(36).slice(2, 8)), input = o.input;
     if (input && input.setAttribute && !input.id && !o.noId) input.id = id;
     if (input && input.setAttribute && o.error && !o.noId) input.setAttribute('aria-invalid', 'true');
+    // noId: the input sits inside a wrapper (o.input) and already carries id; find it there to link the hint.
+    var target = input && input.setAttribute ? (o.noId ? input.querySelector('[id="' + id + '"]') : input) : null;
+    if (o.hint && target) target.setAttribute('aria-describedby', id + '-hint');
     return h('div', { class: 'field' + (o.error ? ' field--invalid' : '') },
       h('label', { class: 'field__label', for: id }, o.label, o.required ? ' (bắt buộc)' : ''),
-      o.hint ? h('div', { class: 'field__hint' }, o.hint) : null, input,
+      o.hint ? h('div', { class: 'field__hint', id: id + '-hint' }, o.hint) : null, input,
       o.error ? h('div', { class: 'field__error', role: 'alert' }, o.error) : null);
   };
   ui.input = function (o) { o = o || {}; return h('input', { class: 'input' + (o.mono ? ' input--mono' : ''), type: o.type || 'text', name: o.name, value: o.value, placeholder: o.placeholder, inputmode: o.inputmode, autocomplete: o.autocomplete || 'off', maxlength: o.maxlength, min: o.min, max: o.max, step: o.step, readOnly: o.readOnly, disabled: o.disabled, on: o.on }); };

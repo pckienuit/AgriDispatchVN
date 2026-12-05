@@ -110,11 +110,18 @@ async function runFlow(width) {
 
   const invalid = () => b.ev("[...document.querySelectorAll('input')].filter(e => e.closest('.field--invalid') && e.getAttribute('aria-invalid') === 'true').map(e => e.name)");
   const submit = 'form button[type=submit]';
+  // aria-describedby of an input, as the text of each element it points at (hint first, then the error banner).
+  const described = (name) => b.ev(`(() => { const ids = document.querySelector('input[name=${name}]').getAttribute('aria-describedby'); return ids ? ids.split(' ').map((id) => document.getElementById(id)?.textContent ?? 'MISSING ' + id) : []; })()`);
+  const PHONE_HINT = 'Tài khoản cũ tạo bằng email thì nhập email.';
+  assert.deepEqual(await described('phone'), [PHONE_HINT], `${tag} phone hint not linked`);
   await b.click(submit);
   await b.waitText('Nhập số điện thoại.');
   assert.deepEqual(await invalid(), ['phone'], `${tag} missing phone highlighted another input`);
+  assert.deepEqual(await described('phone'), [PHONE_HINT, 'Nhập số điện thoại.'], `${tag} phone error not linked after the hint`);
+  assert.deepEqual(await described('password'), [], `${tag} password linked to a phone error`);
   await b.fill('input[name=phone]', '123');
   assert.deepEqual(await invalid(), [], `${tag} editing phone did not clear its error`);
+  assert.deepEqual(await described('phone'), [PHONE_HINT], `${tag} fixed phone still linked to the error`);
   assert.equal(await b.ev(`document.querySelector('${submit}').textContent`), 'Đăng nhập');
   assert.equal(await b.ev("document.querySelector('.msg--error').hidden"), true);
   await b.click(submit);
@@ -139,7 +146,30 @@ async function runFlow(width) {
   await b.click(submit);
   await b.waitText('Mật khẩu cần ít nhất 12 ký tự.');
   assert.deepEqual(await invalid(), ['password']);
+  assert.deepEqual(await described('password'), ['Ít nhất 12 ký tự.', 'Mật khẩu cần ít nhất 12 ký tự.'], `${tag} register password hint or error not linked`);
+  await b.fill('input[name=password]', 'short-but-edited');
+  assert.deepEqual(await described('password'), ['Ít nhất 12 ký tự.'], `${tag} edited password still linked to the error`);
   await b.hash(resume);
+
+  // Password box: same width and left edge as the phone box, toggle inside it, on top, at least 44 px, and it works.
+  const box = await b.ev(`(() => {
+    const r = (el) => { const x = el.getBoundingClientRect(); return { l: x.left, r: x.right, t: x.top, b: x.bottom, w: x.width, h: x.height }; };
+    const toggle = document.querySelector('.password-toggle');
+    const t = r(toggle);
+    return { phone: r(document.querySelector('input[name=phone]')), pass: r(document.querySelector('input[name=password]')), t,
+      onTop: document.elementFromPoint(t.l + t.w / 2, t.t + t.h / 2) === toggle };
+  })()`);
+  assert.ok(Math.abs(box.pass.l - box.phone.l) < 1 && Math.abs(box.pass.w - box.phone.w) < 1, `${tag} password box not aligned with phone ${JSON.stringify(box)}`);
+  assert.ok(box.t.l >= box.pass.l && box.t.r <= box.pass.r && box.t.t >= box.pass.t && box.t.b <= box.pass.b, `${tag} toggle outside the password box ${JSON.stringify(box)}`);
+  assert.ok(box.t.w >= 44 && box.t.h >= 44, `${tag} toggle smaller than 44 px ${JSON.stringify(box.t)}`);
+  assert.equal(box.onTop, true, `${tag} something covers the show-password toggle`);
+  await b.fill('input[name=password]', 'abc');
+  await b.click('.password-toggle');
+  assert.deepEqual(await b.ev("[document.querySelector('input[name=password]').type, document.querySelector('.password-toggle').textContent, document.querySelector('.password-toggle').getAttribute('aria-label')]"),
+    ['text', 'Ẩn', 'Ẩn mật khẩu'], `${tag} toggle did not show the password`);
+  await b.click('.password-toggle');
+  assert.equal(await b.ev("document.querySelector('input[name=password]').type"), 'password', `${tag} toggle did not hide the password again`);
+  await b.fill('input[name=password]', '');
 
   // Keyboard path: phone -> password -> Hiện toggle -> submit, reached with real Tab key events.
   await b.ev("document.querySelector('input[name=phone]').focus()");
@@ -161,10 +191,13 @@ async function runFlow(width) {
   assert.equal(await b.ev("!!document.querySelector('input[name=password]')"), true, `${tag} wrong password left form`);
   assert.equal(await b.ev("document.body.innerText.includes('Đăng xuất')"), false, `${tag} wrong password authenticated`);
   assert.deepEqual(await invalid(), ['phone', 'password']);
+  assert.deepEqual(await described('password'), [WRONG_MSG], `${tag} wrong-password error not linked to password`);
+  assert.deepEqual(await described('phone'), [PHONE_HINT, WRONG_MSG], `${tag} wrong-password error not linked to phone`);
   const shotWrong = await shot(`c01-wrong-password-${width}`);
   await layoutOk(`c01-wrong-${tag}`);
   await b.fill('input[name=password]', '');
   assert.deepEqual(await invalid(), ['phone']);
+  assert.deepEqual(await described('password'), [], `${tag} cleared password still linked to the error`);
   await b.fill('input[name=phone]', '');
   assert.deepEqual(await invalid(), []);
   assert.equal(await b.ev("document.querySelector('.msg--error').hidden"), true);
