@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+
+import { clearTimeout, setTimeout } from 'node:timers';
 import express from 'express';
 import { test } from 'node:test';
 import { createAccountGateway } from '../src/account-gateway.js';
@@ -202,4 +204,65 @@ test('gateway validates internalServiceToken, trustedProxyHops and trustedProxyC
   assert.throws(() => createAccountGateway({ accountServiceUrl: 'http://127.0.0.1:3001', trustedProxyHops: -1 }), /trustedProxyHops/);
   assert.throws(() => createAccountGateway({ accountServiceUrl: 'http://127.0.0.1:3001', trustedProxyHops: '1' }), /trustedProxyHops/);
   assert.throws(() => createAccountGateway({ accountServiceUrl: 'http://127.0.0.1:3001', trustedProxyCidrs: ['bad-cidr'] }), /trustedProxyCidrs/);
+  assert.throws(() => createAccountGateway({ accountServiceUrl: 'http://127.0.0.1:3001', timeoutMs: 0 }), /Invalid identity timeout/);
+  assert.throws(() => createAccountGateway({ accountServiceUrl: 'http://127.0.0.1:3001', timeoutMs: 10001 }), /Invalid identity timeout/);
+  assert.throws(() => createAccountGateway({ accountServiceUrl: 'http://127.0.0.1:3001', timeoutMs: 1.5 }), /Invalid identity timeout/);
+});
+
+test('gateway preserves default 3000ms timeout, aborts delayed upstream at deadline with 503 IDENTITY_UNAVAILABLE, forwards upstream 503 errors, and succeeds with higher budget', { timeout: 15000 }, async (t) => {
+  const upstreamDelayMs = 150;
+  let upstreamAborted = 0;
+
+  let resolveShortClosed;
+  const shortClosed = new Promise((resolve) => { resolveShortClosed = resolve; });
+  const urlDefault = await fixture(t, (req, res) => res.json({ ok: true }));
+  const urlShort = await fixture(t, (req, res) => {
+    // Hold the response until the gateway aborts; avoid competing wall-clock timers.
+    res.on('close', () => {
+      if (!res.writableFinished) upstreamAborted += 1;
+      resolveShortClosed();
+    });
+  }, { timeoutMs: 45 });
+  const urlBudget = await fixture(t, (req, res) => {
+    const timer = setTimeout(() => {
+      if (!res.headersSent) res.status(204).end();
+    }, upstreamDelayMs);
+    res.on('close', () => clearTimeout(timer));
+  }, { timeoutMs: 10000 });
+  const urlUpstreamDbError = await fixture(t, (req, res) => {
+    res.status(503).json({ error: { code: 'SERVICE_UNAVAILABLE' } });
+  }, { timeoutMs: 10000 });
+
+  const timeoutSpy = t.mock.method(globalThis.AbortSignal, 'timeout');
+  const defaultRes = await fetch(urlDefault + '/api/me');
+  assert.equal(defaultRes.status, 200);
+  assert.equal(timeoutSpy.mock.calls.at(-1).arguments[0], 3000);
+
+  const abortedRes = await fetch(urlShort + '/api/auth/verify-email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+
+  assert.equal(abortedRes.status, 503);
+  assert.deepEqual(await abortedRes.json(), { error: { code: 'IDENTITY_UNAVAILABLE' } });
+  assert.equal(timeoutSpy.mock.calls.at(-1).arguments[0], 45);
+  await shortClosed;
+  assert.equal(upstreamAborted, 1);
+
+  const okRes = await fetch(urlBudget + '/api/auth/verify-email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(okRes.status, 204);
+  assert.equal(timeoutSpy.mock.calls.at(-1).arguments[0], 10000);
+
+  const dbErrRes = await fetch(urlUpstreamDbError + '/api/auth/verify-email', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  });
+  assert.equal(dbErrRes.status, 503);
+  assert.deepEqual(await dbErrRes.json(), { error: { code: 'SERVICE_UNAVAILABLE' } });
 });
