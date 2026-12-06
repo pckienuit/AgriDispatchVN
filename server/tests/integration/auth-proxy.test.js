@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { clearTimeout, setTimeout } from 'node:timers';
 import express from 'express';
 import { test } from 'node:test';
 import { createAccountApp } from '../../src/account-app.js';
@@ -15,7 +16,13 @@ const ROOT = process.env.TEST_DATABASE_URL;
 const SERVICE_TOKEN = 'auth-proxy-integration-service-token-0123456789';
 const PASSWORD = 'correct horse battery';
 
-async function setupProxyStack(t, { trustedProxyHops = 1, trustedProxyCidrs = ['127.0.0.0/8'], accountOptions = {} } = {}) {
+async function setupProxyStack(t, {
+  trustedProxyHops = 1,
+  trustedProxyCidrs = ['127.0.0.0/8'],
+  gatewayTimeoutMs = 10000,
+  accountDelayMs = 0,
+  accountOptions = {},
+} = {}) {
   assert.ok(ROOT, 'TEST_DATABASE_URL must be set for auth-proxy integration tests');
   const db = await createDisposableDatabase(ROOT);
   const pool = createPool(db.url, { statementTimeout: 60000 });
@@ -39,13 +46,24 @@ async function setupProxyStack(t, { trustedProxyHops = 1, trustedProxyCidrs = ['
     return `http://127.0.0.1:${server.address().port}`;
   };
 
-  const accountUrl = await listen(createAccountApp({
+  const accountApp = createAccountApp({
     pool,
     internalServiceToken: SERVICE_TOKEN,
     otpEnv: webhook.otpEnv,
     log: (entry) => logs.push(entry),
     ...accountOptions,
-  }));
+  });
+  let accountTargetApp = accountApp;
+  if (accountDelayMs > 0) {
+    accountTargetApp = express();
+    accountTargetApp.use((req, res, next) => {
+      if (req.path !== '/api/auth/verify-email') return next();
+      const timer = setTimeout(next, accountDelayMs);
+      res.on('close', () => clearTimeout(timer));
+    });
+    accountTargetApp.use(accountApp);
+  }
+  const accountUrl = await listen(accountTargetApp);
 
   const gatewayApp = express();
   gatewayApp.use(createRequestContext({ serviceName: 'booking-service', log: (entry) => logs.push(entry) }));
@@ -55,6 +73,7 @@ async function setupProxyStack(t, { trustedProxyHops = 1, trustedProxyCidrs = ['
     internalServiceToken: SERVICE_TOKEN,
     trustedProxyHops,
     trustedProxyCidrs,
+    timeoutMs: gatewayTimeoutMs,
   }));
   gatewayApp.use((req, res) => res.status(404).json({ error: { code: 'NOT_FOUND' } }));
   const gatewayUrl = await listen(gatewayApp);
@@ -317,4 +336,39 @@ test('gateway ignores XFF from untrusted peer CIDR and fail-closed account app r
     email: 'failclosed@example.com',
     password: PASSWORD,
   }, { 'X-Forwarded-For': '203.0.113.99' })).status, 429);
+});
+
+test('proxy harness aborts delayed verify-email with 503 IDENTITY_UNAVAILABLE under short timeout while 10000ms fixture budget completes 204', async (t) => {
+  const timeoutSpy = t.mock.method(globalThis.AbortSignal, 'timeout');
+
+  const shortStack = await setupProxyStack(t, { gatewayTimeoutMs: 45, accountDelayMs: 150 });
+  const shortUser = syntheticIdentity('short_timeout', { password: PASSWORD });
+  const shortReg = await shortStack.post(shortStack.accountUrl, '/api/auth/register', shortUser);
+  assert.equal(shortReg.status, 202);
+  const { pendingId: shortPendingId } = await shortReg.json();
+  const shortOtp = await shortStack.webhook.waitForDelivery({ email: shortUser.email, purpose: 'email_verify' });
+
+  const shortVerify = await shortStack.post(shortStack.gatewayUrl, '/api/auth/verify-email', {
+    pendingId: shortPendingId,
+    email: shortUser.email,
+    otp: shortOtp.otp,
+  });
+  assert.equal(shortVerify.status, 503);
+  assert.deepEqual(await shortVerify.json(), { error: { code: 'IDENTITY_UNAVAILABLE' } });
+  assert.equal(timeoutSpy.mock.calls.at(-1).arguments[0], 45);
+
+  const budgetStack = await setupProxyStack(t, { accountDelayMs: 150 });
+  const budgetUser = syntheticIdentity('budget_timeout', { password: PASSWORD });
+  const budgetReg = await budgetStack.post(budgetStack.gatewayUrl, '/api/auth/register', budgetUser);
+  assert.equal(budgetReg.status, 202);
+  const { pendingId: budgetPendingId } = await budgetReg.json();
+  const budgetOtp = await budgetStack.webhook.waitForDelivery({ email: budgetUser.email, purpose: 'email_verify' });
+
+  const budgetVerify = await budgetStack.post(budgetStack.gatewayUrl, '/api/auth/verify-email', {
+    pendingId: budgetPendingId,
+    email: budgetUser.email,
+    otp: budgetOtp.otp,
+  });
+  assert.equal(budgetVerify.status, 204);
+  assert.equal(timeoutSpy.mock.calls.at(-1).arguments[0], 10000);
 });
