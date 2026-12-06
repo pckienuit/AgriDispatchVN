@@ -57,7 +57,7 @@ function resolveOrigin({ allowedOrigin, publicAppOrigin }) {
   return parsePublicAppOrigin(process.env);
 }
 
-export function createApp({ pool, accountServiceUrl, internalServiceToken, trustedProxyHops = 0, trustedProxyCidrs = null, allowedOrigin, publicAppOrigin, buildSha = 'development', log, evidenceStore = null, servicesCacheMs = 0, depositExpiryHours }) {
+export function createApp({ pool, accountServiceUrl, internalServiceToken, trustedProxyHops = 0, trustedProxyCidrs = null, allowedOrigin, publicAppOrigin, buildSha = 'development', log, evidenceStore = null, servicesCacheMs = 0, depositExpiryHours, isReady = () => true, isAdmitted = isReady }) {
   const resolvedAllowedOrigin = resolveOrigin({ allowedOrigin, publicAppOrigin });
   const app = express();
   app.disable('x-powered-by');
@@ -69,12 +69,14 @@ export function createApp({ pool, accountServiceUrl, internalServiceToken, trust
   app.get('/ready', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     try {
+      if (!isReady()) throw new Error('Pool not ready');
       await pool.query('SELECT 1');
       if (accountServiceUrl) {
         const identity = await fetch(new URL('/ready', accountServiceUrl), { redirect: 'error', signal: AbortSignal.timeout(2000) });
         await identity.body?.cancel();
         if (identity.status !== 200) throw new Error('Identity dependency unavailable');
       }
+      if (!isReady()) throw new Error('Pool not ready');
       res.json({ status: 'ready' });
     } catch {
       res.status(503).json({ status: 'unavailable' });
@@ -110,6 +112,10 @@ export function createApp({ pool, accountServiceUrl, internalServiceToken, trust
       return next();
     });
     app.use(createAccountGateway({ accountServiceUrl, internalServiceToken, trustedProxyHops, trustedProxyCidrs, allowedOrigin: resolvedAllowedOrigin }));
+    app.use('/api', (req, res, next) => {
+      if (isAdmitted()) return next();
+      return res.set('Cache-Control', 'no-store').status(503).json({ error: { code: 'DB_UNAVAILABLE' } });
+    });
     app.use(createCatalogRouter({ pool, authenticate, servicesCacheMs }));
     app.use(createFieldDetailsRouter({ pool, authenticate }));
     app.use(createBookingRouter({ pool, authenticate }));
