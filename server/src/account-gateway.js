@@ -11,8 +11,34 @@ import { sanitizeRequestId } from './observability.js';
 import { crossOriginWrite, isSecure, sessionCookie, SESSION_COOKIE, SESSION_ID } from './auth/session-cookie.js';
 
 const { AbortSignal } = globalThis;
-const routes = new Set(['POST /api/auth/register', 'POST /api/auth/login', 'POST /api/auth/logout', 'GET /api/me', 'HEAD /api/me',
-  'GET /api/auth/sessions', 'POST /api/auth/change-password', 'POST /api/auth/forgot-password', 'POST /api/auth/reset-password']);
+const routes = new Set([
+  'POST /api/auth/register',
+  'POST /api/auth/verify-email',
+  'POST /api/auth/verify-email/resend',
+  'POST /api/auth/login',
+  'POST /api/auth/logout',
+  'GET /api/me',
+  'HEAD /api/me',
+  'GET /api/auth/sessions',
+  'POST /api/auth/change-password',
+  'POST /api/auth/forgot-password',
+  'POST /api/auth/reset-password',
+  'POST /api/auth/reset-password/validate',
+  'POST /api/auth/legacy-email/start',
+  'POST /api/auth/legacy-email/link',
+  'POST /api/auth/legacy-email/verify',
+]);
+const PUBLIC_CSRF_PATHS = new Set([
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/verify-email',
+  '/api/auth/verify-email/resend',
+  '/api/auth/forgot-password',
+  '/api/auth/reset-password',
+  '/api/auth/reset-password/validate',
+  '/api/auth/legacy-email/start',
+  '/api/auth/legacy-email/verify',
+]);
 
 // Same-origin browser adapter, not a generic proxy. No internal endpoint or arbitrary target forwarding.
 export function createAccountGateway({
@@ -20,6 +46,7 @@ export function createAccountGateway({
   internalServiceToken,
   trustedProxyHops = 0,
   trustedProxyCidrs = null,
+  allowedOrigin = null,
   timeoutMs = 3000,
 }) {
   const origin = new URL(accountServiceUrl);
@@ -34,7 +61,7 @@ export function createAccountGateway({
     const sessionDelete = req.method === 'DELETE' && /^\/api\/auth\/sessions\/[^/]+$/.test(req.path);
     if (!routes.has(`${req.method} ${req.path}`)&&!roleList&&!roleWrite&&!sessionDelete) return next();
     res.set('Cache-Control', 'no-store');
-    if ((req.get('Authorization') === undefined || ['/api/auth/login', '/api/auth/register'].includes(req.path)) && crossOriginWrite(req)) {
+    if ((req.get('Authorization') === undefined || PUBLIC_CSRF_PATHS.has(req.path)) && crossOriginWrite(req, { allowedOrigin })) {
       return res.status(403).json({ error: { code: 'CROSS_ORIGIN_REQUEST' } });
     }
     if (sessionDelete && !SESSION_ID.test(req.path.slice('/api/auth/sessions/'.length))) {

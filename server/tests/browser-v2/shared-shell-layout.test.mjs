@@ -18,7 +18,7 @@ try {
   await once(server, 'listening');
   browser = await open({ width: 390, height: 740, mobile: true });
   await browser.go(`http://127.0.0.1:${server.address().port}/v2/`);
-  await browser.waitFor("document.querySelector('link[href=\"css/adaptive.css\"]')?.sheet && document.querySelector('input[name=phone]')");
+  await browser.waitFor("document.querySelector('link[href=\"css/adaptive.css\"]')?.sheet && document.querySelector('input[name=email]')");
   await browser.ev(`(async()=>{
     const {ui}=await import('/v2/kit/ui.js');
     const app=document.querySelector('#app');
@@ -222,22 +222,22 @@ try {
 
   // Same-route rerender restores structural focus, and cross-route navigation does not leak focus
   await browser.ev(`(async()=>{ window.location.hash = '#/chung/C-01'; const { render } = await import('/v2/app/main.js'); await render(false); })()`);
-  await browser.waitFor("document.querySelector('input[name=phone]')");
+  await browser.waitFor("document.querySelector('input[name=email]')");
   const focusRestoreCheck = await browser.ev(`(async()=>{
     const { render } = await import('/v2/app/main.js');
-    const phoneInput = document.querySelector('input[name=phone]');
-    phoneInput.focus();
-    const beforeRerender = document.activeElement === phoneInput;
+    const emailInput = document.querySelector('input[name=email]');
+    emailInput.focus();
+    const beforeRerender = document.activeElement === emailInput;
 
     // Same-route rerender with keepFocus=true
     await render(true);
-    const afterSameRoute = document.activeElement === document.querySelector('input[name=phone]');
+    const afterSameRoute = document.activeElement === document.querySelector('input[name=email]');
 
     // Navigate to another route (cross-route)
     window.location.hash = '#/chung/C-04';
     return { beforeRerender, afterSameRoute };
   })()`);
-  assert.equal(focusRestoreCheck.beforeRerender, true, 'phone input was not focused before rerender');
+  assert.equal(focusRestoreCheck.beforeRerender, true, 'email input was not focused before rerender');
   assert.equal(focusRestoreCheck.afterSameRoute, true, 'focus was not restored on same-route rerender');
 
   await browser.waitFor("document.querySelector('h1')");
@@ -249,7 +249,7 @@ try {
       isMainOrH1: active ? (active.tagName === 'H1' || active.id === 'main') : false,
     };
   })()`);
-  assert.equal(crossRouteCheck.activeName, null, 'focus leaked from C-01 phone input across to C-04');
+  assert.equal(crossRouteCheck.activeName, null, 'focus leaked from C-01 email input across to C-04');
 
   assert.deepEqual(browser.errors, []);
   assert.deepEqual(browser.consoleErrors, []);

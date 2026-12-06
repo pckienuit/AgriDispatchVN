@@ -3,7 +3,7 @@
 // Disposable PostgreSQL (TEST_DATABASE_URL, loopback *_test) + two real services + headless Chromium at 390 and 1440 px.
 // Accounts, requests and predecessor events go over real HTTP. Roles other than coop/farmer are granted by SQL like the other v2 tests.
 import assert from 'node:assert/strict';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -14,6 +14,7 @@ import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 const log = (...args) => console.log('[farmer-edge-roles]', ...args);
@@ -52,9 +53,10 @@ const consoleErrors = [];
 const checks = [];
 let browser;
 let origin;
+let webhook;
+let actorIdx = 0;
 
 const fmtNum = (n, d = 0) => new Intl.NumberFormat('vi-VN', { minimumFractionDigits: d, maximumFractionDigits: d }).format(n);
-const newPhone = () => `09${randomInt(10000000, 100000000)}`;
 const tagOf = () => randomBytes(4).toString('hex');
 
 async function listen(app) {
@@ -92,21 +94,25 @@ async function check(name, fn) {
 }
 
 async function makeActor(name, role) {
-  const phone = newPhone();
-  const reg = await ok('POST', '/api/auth/register', { body: { phone, password: PASSWORD, name } });
-  const id = reg.user.id;
-  if (role) await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES($1,$2) ON CONFLICT DO NOTHING', [id, role]);
-  const login = await ok('POST', '/api/auth/login', { body: { phone, password: PASSWORD } });
-  return { id, phone, token: login.token };
+  const ident = syntheticIdentity(++actorIdx, { prefix: `fer_${role || 'farmer'}` });
+  const s = await createVerifiedSession(origin, {
+    pool,
+    roles: role ? [role] : [],
+    webhook,
+    ...ident,
+    password: PASSWORD,
+    name,
+  });
+  return { id: s.id, email: s.email, phone: s.phone, token: s.token };
 }
 
-async function signInUi(phone) {
+async function signInUi(email) {
   // A deliberate actor switch needs an empty browser cookie jar.
   await browser.send('Network.clearBrowserCookies');
   await browser.go(`${origin}/v2/?signin=${Date.now()}#/chung/C-01`);
   await browser.waitFor(`location.hash.startsWith('#/chung/C-01')`);
-  await browser.waitFor('!!document.querySelector("input[name=phone]")');
-  await browser.fill('input[name=phone]', phone);
+  await browser.waitFor('!!document.querySelector("input[name=email]")');
+  await browser.fill('input[name=email]', email);
   await browser.fill('input[name=password]', PASSWORD);
   await browser.click('form button[type=submit]');
   await browser.waitFor(`location.hash.startsWith('#/nong-dan/F-01')`);
@@ -159,7 +165,7 @@ async function runAt(width) {
   browser = await open({ width, height: width < 760 ? 844 : 900, mobile: width < 760 });
 
   // ---- C-02: coop role request -> PENDING -> admin approves over API -> refresh -> role active.
-  await signInUi(coop.phone);
+  await signInUi(coop.email);
   await browser.hash('#/chung/C-02');
   await browser.waitText('Xin thêm vai trò');
   await check(`${w} C-02 before request: coop offered, no pending badge`, async () => {
@@ -214,7 +220,7 @@ async function runAt(width) {
   });
 
   // ---- F-03: invalid area is blocked inline; valid m2 shows ha/công preview and saves.
-  await signInUi(farmer.phone);
+  await signInUi(farmer.email);
   await browser.hash('#/nong-dan/F-03');
   await browser.waitText('Lưu thửa ruộng');
   const fieldName = `Thửa Edge ${tag}`;
@@ -368,8 +374,9 @@ async function runAt(width) {
 try {
   await migrate(pool);
   await seedCatalog(pool);
+  webhook = await startOtpWebhook();
   const secret = randomBytes(32).toString('base64url');
-  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 } }));
+  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 }, otpEnv: webhook.otpEnv }));
   origin = await listen(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: secret }));
   log('disposable DB + two-service API ready', { db: db.name });
 
@@ -386,6 +393,7 @@ try {
   } finally {
     try {
       await Promise.all(servers.map((server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); })));
+      if (webhook) await webhook.close();
       await pool.end();
     } finally {
       await db.drop();

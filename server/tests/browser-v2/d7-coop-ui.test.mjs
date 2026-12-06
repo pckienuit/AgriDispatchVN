@@ -16,6 +16,7 @@ import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
 import { createAccountApp } from '../../src/account-app.js';
 import { createApp } from '../../src/app.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import * as coopMod from '../../../web/v2/screens/coop.js';
 
 const log = (...args) => console.log('[d7-coop-ui]', ...args);
@@ -66,6 +67,7 @@ const pool = createPool(db.url);
 let accountSrv;
 let appSrv;
 let browser;
+let webhook;
 
 try {
   await migrate(pool);
@@ -95,10 +97,12 @@ try {
     },
   };
 
+  webhook = await startOtpWebhook();
   accountSrv = createAccountApp({
     pool,
     internalServiceToken: secret,
     throttle: { loginIpMax: 1000 },
+    otpEnv: webhook.otpEnv,
   }).listen(0, '127.0.0.1');
   await new Promise((r) => (accountSrv.listening ? r() : accountSrv.once('listening', r)));
   const accountUrl = `http://127.0.0.1:${accountSrv.address().port}`;
@@ -134,15 +138,16 @@ try {
   }
 
   async function createActor(role, idx = 1) {
-    const phone = `090${String(idx).padStart(2, '0')}${String(Math.floor(Math.random() * 90000) + 10000)}`;
-    const reg = await must('POST', '/api/auth/register', {
-      body: { phone, password, name: `${role.toUpperCase()} ${idx}` },
+    const ident = syntheticIdentity(idx, { prefix: `d7c_${role}` });
+    const s = await createVerifiedSession(apiBase, {
+      pool,
+      roles: role === 'farmer' ? [] : [role],
+      webhook,
+      ...ident,
+      password,
+      name: `${role.toUpperCase()} ${idx}`,
     });
-    if (role !== 'farmer') {
-      await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES($1, $2) ON CONFLICT DO NOTHING', [reg.data.user.id, role]);
-    }
-    const login = await must('POST', '/api/auth/login', { body: { phone, password } });
-    return { phone, password, token: login.data.token, user: login.data.user };
+    return { email: s.email, phone: s.phone, password, token: s.token, user: s.user };
   }
 
   const farmer = await createActor('farmer', 1);
@@ -154,7 +159,7 @@ try {
   // Give coop farmer role too only to create a PARTY_CONFLICT booking later
   await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES($1, $2) ON CONFLICT DO NOTHING', [coop.user.id, 'farmer']);
   // Re-login coop so token carries updated roles (coop + farmer); note coop is NOT provider/operator/admin so eligible on normal bookings!
-  const coopRelogin = await must('POST', '/api/auth/login', { body: { phone: coop.phone, password } });
+  const coopRelogin = await must('POST', '/api/auth/login', { body: { email: coop.email, password } });
   coop.token = coopRelogin.data.token;
 
   const svcs = await must('GET', '/api/services?limit=100', { token: farmer.token });
@@ -247,7 +252,8 @@ try {
   ` });
   await browser.go(v2Base);
   await browser.waitFor(`location.hash.startsWith('#/chung/C-01')`);
-  await browser.fill('input[name=phone]', coop.phone);
+  await browser.waitFor(`!!document.querySelector('input[name=email]')`);
+  await browser.fill('input[name=email]', coop.email);
   await browser.fill('input[name=password]', password);
   await browser.click('form button[type=submit]');
   await browser.waitFor(`location.hash.startsWith('#/htx/')`);
@@ -623,8 +629,8 @@ try {
     .data.events.filter((ev) => ev.type === 'RESPONSE_ADDED');
   const asideText = () => browser.ev(`document.querySelector('aside')?.innerText || ''`);
   const loginAs = async (who) => {
-    await browser.waitFor(`!!document.querySelector('input[name=phone]')`);
-    await browser.fill('input[name=phone]', who.phone);
+    await browser.waitFor(`!!document.querySelector('input[name=email]')`);
+    await browser.fill('input[name=email]', who.email);
     await browser.fill('input[name=password]', password);
     await browser.click('form button[type=submit]');
     await browser.waitFor(`location.hash.startsWith('#/${who === farmer ? 'nong-dan' : 'chu-may'}/')`);
@@ -755,6 +761,7 @@ try {
 } finally {
   if (browser) await browser.close();
   await Promise.all([accountSrv, appSrv].filter(Boolean).map((s) => new Promise((r) => { s.close(r); s.closeAllConnections(); })));
+  if (webhook) await webhook.close();
   await pool.end();
   await db.drop();
   log('cleaned up disposable DB and servers', { db: db.name });

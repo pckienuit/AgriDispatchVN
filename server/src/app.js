@@ -6,7 +6,8 @@ import { createFieldDetailsRouter } from './field-details.js';
 import { createAccountAuth } from './service-auth.js';
 import { createBookingRouter } from './booking.js';
 import { createAccountGateway } from './account-gateway.js';
-import { sessionCookie } from './auth/session-cookie.js';
+import { parsePublicAppOrigin } from './auth-otp.js';
+import { crossOriginWrite, sessionCookie } from './auth/session-cookie.js';
 import { createRecruitmentRouter } from './recruitment.js';
 import { createWorkforceRouter } from './workforce.js';
 import { createDispatchRouter } from './dispatch.js';
@@ -26,7 +27,37 @@ import { createPlatformControlsRouter } from './platform-controls.js';
 import { securityHeaders } from './security-headers.js';
 const { AbortSignal } = globalThis;
 
-export function createApp({ pool, accountServiceUrl, internalServiceToken, trustedProxyHops = 0, trustedProxyCidrs = null, buildSha = 'development', log, evidenceStore = null, servicesCacheMs = 0, depositExpiryHours }) {
+const EMAIL_AUTH_PATHS = new Set([
+  '/api/auth/register',
+  '/api/auth/verify-email',
+  '/api/auth/verify-email/resend',
+  '/api/auth/forgot-password',
+  '/api/auth/reset-password',
+  '/api/auth/reset-password/validate',
+  '/api/auth/legacy-email/start',
+  '/api/auth/legacy-email/link',
+  '/api/auth/legacy-email/verify',
+]);
+const PUBLIC_CSRF_PATHS = new Set(['/api/auth/login', ...EMAIL_AUTH_PATHS]);
+PUBLIC_CSRF_PATHS.delete('/api/auth/legacy-email/link');
+
+function resolveOrigin({ allowedOrigin, publicAppOrigin }) {
+  if (allowedOrigin === null || (allowedOrigin === undefined && publicAppOrigin === null)) return null;
+  if (allowedOrigin !== undefined) {
+    const parsed = parsePublicAppOrigin({ PUBLIC_APP_ORIGIN: allowedOrigin, NODE_ENV: process.env.NODE_ENV });
+    if (!parsed) throw new Error('Invalid allowedOrigin configuration');
+    return parsed;
+  }
+  if (publicAppOrigin !== undefined) {
+    const parsed = parsePublicAppOrigin({ PUBLIC_APP_ORIGIN: publicAppOrigin, NODE_ENV: process.env.NODE_ENV });
+    if (!parsed) throw new Error('Invalid publicAppOrigin configuration');
+    return parsed;
+  }
+  return parsePublicAppOrigin(process.env);
+}
+
+export function createApp({ pool, accountServiceUrl, internalServiceToken, trustedProxyHops = 0, trustedProxyCidrs = null, allowedOrigin, publicAppOrigin, buildSha = 'development', log, evidenceStore = null, servicesCacheMs = 0, depositExpiryHours }) {
+  const resolvedAllowedOrigin = resolveOrigin({ allowedOrigin, publicAppOrigin });
   const app = express();
   app.disable('x-powered-by');
   app.use(createRequestContext({serviceName:'booking-service',buildSha,log}));
@@ -56,7 +87,28 @@ export function createApp({ pool, accountServiceUrl, internalServiceToken, trust
   });
   if (accountServiceUrl !== undefined || internalServiceToken !== undefined) {
     const authenticate = createAccountAuth({ accountServiceUrl, internalServiceToken });
-    app.use(createAccountGateway({ accountServiceUrl, internalServiceToken, trustedProxyHops, trustedProxyCidrs }));
+    const production = process.env.NODE_ENV === 'production';
+    app.use((req, res, next) => {
+      if (!req.path.startsWith('/api/')) return next();
+      const isWrite = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+      const hasAuthHeader = req.get('Authorization') !== undefined;
+      const needsCsrf = isWrite && (
+        PUBLIC_CSRF_PATHS.has(req.path) ||
+        (!hasAuthHeader && (req.path.startsWith('/api/auth/') || req.path === '/api/role-requests' || req.path.startsWith('/api/admin/role-requests/') || Boolean(sessionCookie(req.get('Cookie')))))
+      );
+      if (production && !resolvedAllowedOrigin) {
+        if (needsCsrf && (req.get('Origin') !== undefined || ['cross-site', 'same-site'].includes(req.get('Sec-Fetch-Site')))) {
+          return res.set('Cache-Control', 'no-store').status(403).json({ error: { code: 'CROSS_ORIGIN_REQUEST' } });
+        }
+        if (req.method === 'POST' && EMAIL_AUTH_PATHS.has(req.path)) {
+          return res.set('Cache-Control', 'no-store').status(503).json({ error: { code: 'SERVICE_UNAVAILABLE' } });
+        }
+      } else if (resolvedAllowedOrigin && !hasAuthHeader && isWrite && sessionCookie(req.get('Cookie')) && crossOriginWrite(req, { allowedOrigin: resolvedAllowedOrigin })) {
+        return res.set('Cache-Control', 'no-store').status(403).json({ error: { code: 'CROSS_ORIGIN_REQUEST' } });
+      }
+      return next();
+    });
+    app.use(createAccountGateway({ accountServiceUrl, internalServiceToken, trustedProxyHops, trustedProxyCidrs, allowedOrigin: resolvedAllowedOrigin }));
     app.use(createCatalogRouter({ pool, authenticate, servicesCacheMs }));
     app.use(createFieldDetailsRouter({ pool, authenticate }));
     app.use(createBookingRouter({ pool, authenticate }));

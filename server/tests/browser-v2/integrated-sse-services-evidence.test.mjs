@@ -4,7 +4,7 @@
 // 3. Farmer & Coop evidence context hooks: H-04 (INSPECTION write), F-08 (INSPECTION read-only), H-06 (SHIFT read-only),
 //    F-11 (ACCEPTANCE write + disclaimer + dispute freeze), F-13 (DISPUTE shared card), H-08 (preserved labels)
 import assert from 'node:assert/strict';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -18,6 +18,7 @@ import { createLocalEvidenceStore } from '../../src/local-evidence-store.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase, parseDisposableRoot } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 parseDisposableRoot(process.env.TEST_DATABASE_URL);
@@ -41,6 +42,8 @@ const pageErrors = [];
 const consoleErrors = [];
 let browser;
 let origin;
+let webhook;
+let actorIdx = 0;
 
 // Track SSE connections through the real same-origin app server so we can assert
 // reconnect cursor (`lastEventId`) and simulate a real network/stream drop cleanly.
@@ -79,16 +82,16 @@ async function api(method, path, { token, body, headers = {} } = {}) {
 }
 
 async function actor(role, name) {
-  const phone = `09${randomInt(10000000, 100000000)}`;
-  const reg = await api('POST', '/api/auth/register', { body: { phone, password: PASSWORD, name } });
-  assert.equal(reg.status, 201);
-  const id = reg.data.user.id;
-  if (role !== 'farmer') {
-    await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES($1, $2) ON CONFLICT DO NOTHING', [id, role]);
-  }
-  const login = await api('POST', '/api/auth/login', { body: { phone, password: PASSWORD } });
-  assert.equal(login.status, 200);
-  return { id, phone, name, role, token: login.data.token };
+  const ident = syntheticIdentity(++actorIdx, { prefix: `int_${role}` });
+  const s = await createVerifiedSession(origin, {
+    pool,
+    roles: role === 'farmer' ? [] : [role],
+    webhook,
+    ...ident,
+    password: PASSWORD,
+    name,
+  });
+  return { id: s.id, email: s.email, phone: s.phone, name, role, token: s.token };
 }
 
 async function signIn(who, slug, width = 1440) {
@@ -100,8 +103,8 @@ async function signIn(who, slug, width = 1440) {
   browser = await open({ width, height: width < 760 ? 844 : 900, mobile: width < 760 });
   await browser.go(`${origin}/v2/`);
   await browser.waitFor("location.hash.startsWith('#/chung/C-01')");
-  await browser.waitFor('!!document.querySelector("input[name=phone]")');
-  await browser.fill('input[name=phone]', who.phone);
+  await browser.waitFor('!!document.querySelector("input[name=email]")');
+  await browser.fill('input[name=email]', who.email);
   await browser.fill('input[name=password]', PASSWORD);
   await browser.click('form button[type=submit]');
   await browser.waitFor(`location.hash.startsWith('#/${slug}/')`);
@@ -146,8 +149,9 @@ try {
   await migrate(pool);
   await seedCatalog(pool);
   const store = createLocalEvidenceStore({ rootDir: evidenceDir });
+  webhook = await startOtpWebhook();
   const secret = randomBytes(32).toString('base64url');
-  const accountListen = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 } }));
+  const accountListen = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 }, otpEnv: webhook.otpEnv }));
   const expressApp = createApp({ pool, accountServiceUrl: accountListen.url, internalServiceToken: secret, evidenceStore: store });
   const appListen = await listen(createServer((req, res) => {
     if (req.url?.startsWith('/api/events/stream')) {
@@ -426,6 +430,7 @@ try {
   } finally {
     try {
       await Promise.all(servers.map((server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); })));
+      if (webhook) await webhook.close();
       await pool.end();
     } finally {
       await db.drop();

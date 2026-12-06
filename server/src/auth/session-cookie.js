@@ -27,11 +27,12 @@ export function cookieOptions(req) {
   return { httpOnly: true, path: '/', sameSite: 'lax', secure: process.env.NODE_ENV === 'production' || isSecure(req) };
 }
 
-export function crossOriginWrite(req, { unsafeRead = false } = {}) {
+export function crossOriginWrite(req, { unsafeRead = false, allowedOrigin = null } = {}) {
   if (!unsafeRead && ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return false;
   if (['cross-site', 'same-site'].includes(req.get('Sec-Fetch-Site'))) return true;
   const origin = req.get('Origin');
   if (origin === undefined) return false;
+  if (allowedOrigin) return origin !== allowedOrigin;
   const host = req.get('Host');
   if (!host) return true;
   try { return origin !== new URL(`${isSecure(req) ? 'https' : 'http'}://${host}`).origin; } catch { return true; }

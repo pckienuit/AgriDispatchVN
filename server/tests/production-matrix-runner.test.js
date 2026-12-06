@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { promisify } from 'node:util';
 import {
   REPO_ROOT,
+  REQUIRED_EMAIL_AUTH_SUITES,
   REQUIRED_EVIDENCE_SAFETY_SUITES,
   REQUIRED_MATRIX_CHECK_IDS,
   REQUIRED_ROLES,
@@ -129,7 +130,7 @@ test('SUITE_SETS.all includes all runnable browser-v2 suites including lane addi
   assert.equal(SUITE_SETS.all.includes('server/tests/browser-v2/production-matrix-cdp.mjs'), false);
 });
 
-test('all modes include mandatory evidence safety integration suites', () => {
+test('all modes include mandatory evidence safety and email auth security suites', () => {
   assert.deepEqual(REQUIRED_EVIDENCE_SAFETY_SUITES, [
     'server/tests/integration/evidence-safety-race.test.js',
     'server/tests/integration/evidence-reconcile-contexts.test.js',
@@ -137,6 +138,12 @@ test('all modes include mandatory evidence safety integration suites', () => {
   ]);
   for (const suite of REQUIRED_EVIDENCE_SAFETY_SUITES) {
     assert.equal(existsSync(join(REPO_ROOT, suite)), true, `missing required evidence safety suite ${suite}`);
+  }
+  assert.deepEqual(REQUIRED_EMAIL_AUTH_SUITES, [
+    'server/tests/integration/email-auth-security.test.js',
+  ]);
+  for (const suite of REQUIRED_EMAIL_AUTH_SUITES) {
+    assert.equal(existsSync(join(REPO_ROOT, suite)), true, `missing required email auth suite ${suite}`);
   }
 });
 

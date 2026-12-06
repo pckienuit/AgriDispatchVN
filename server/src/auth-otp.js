@@ -1,19 +1,91 @@
 import { Buffer } from 'node:buffer';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import { connect as tcpConnect, isIP } from 'node:net';
 import { connect as tlsConnect } from 'node:tls';
 
-export const OTP_TTL_SECONDS = 900;
+export const EMAIL_OTP_TTL_SECONDS = 600;
+export const RESET_TTL_SECONDS = 900;
 export const OTP_MAX_ATTEMPTS = 5;
-export const OTP_FORMAT = /^[A-Za-z0-9_-]{22}$/;
-export function generateOtp() { return randomBytes(16).toString('base64url'); }
+export const EMAIL_OTP_FORMAT = /^\d{6}$/;
+export const RESET_TOKEN_FORMAT = /^[A-Za-z0-9_-]{43}$/;
+
+export function generateEmailOtp() {
+  return String(randomInt(0, 1_000_000)).padStart(6, '0');
+}
+
+export function generateResetToken() {
+  return randomBytes(32).toString('base64url');
+}
 
 const { AbortSignal } = globalThis;
 const DELIVERY_TIMEOUT_MS = 5000;
 const MAILBOX = /^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+const PURPOSES = new Set(['email_verify', 'legacy_email_bind', 'password_reset']);
+const hasControlOrCrlf = (value) => typeof value !== 'string' || /[\r\n\0]/.test(value);
 const deliveryFailed = () => new Error('OTP delivery failed');
+
+export function parsePublicAppOrigin(env = process.env) {
+  const raw = env?.PUBLIC_APP_ORIGIN;
+  if (typeof raw !== 'string' || !raw || /[\r\n\0]/.test(raw)) return null;
+  let url;
+  try { url = new URL(raw); } catch { return null; }
+  const production = env?.NODE_ENV === 'production';
+  if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+  if (url.protocol !== 'https:' && (production || url.protocol !== 'http:' || !LOOPBACK.has(url.hostname))) return null;
+  return url.origin;
+}
+
+export function buildResetUrl(origin, resetToken) {
+  return `${origin}/v2/#/chung/C-01?buoc=dat-lai-mat-khau&token=${resetToken}`;
+}
+
+function buildTypedPayload(message) {
+  if (!message || typeof message !== 'object' || !PURPOSES.has(message.purpose)) throw deliveryFailed();
+  const { purpose, email } = message;
+  if (typeof email !== 'string' || email.length > 254 || hasControlOrCrlf(email) || !MAILBOX.test(email)) throw deliveryFailed();
+  if (purpose === 'password_reset') {
+    const { resetToken, resetUrl, expiresInSeconds = RESET_TTL_SECONDS } = message;
+    if (!RESET_TOKEN_FORMAT.test(resetToken ?? '') || typeof resetUrl !== 'string' || hasControlOrCrlf(resetUrl)) throw deliveryFailed();
+    return { purpose, channel: 'email', email, resetToken, resetUrl, expiresInSeconds };
+  }
+  const { otp, expiresInSeconds = EMAIL_OTP_TTL_SECONDS } = message;
+  if (!EMAIL_OTP_FORMAT.test(otp ?? '')) throw deliveryFailed();
+  return { purpose, channel: 'email', email, otp, expiresInSeconds };
+}
+
+function buildEmailContent(payload) {
+  const minutes = Math.max(1, Math.round(payload.expiresInSeconds / 60));
+  if (payload.purpose === 'email_verify') {
+    return {
+      subject: 'AgriDispatch - Xac minh email dang ky',
+      lines: [
+        'Ma xac minh dang ky tai khoan AgriDispatch cua ban:',
+        `OTP: ${payload.otp}`,
+        `Ma co hieu luc trong ${minutes} phut. Khong chia se ma nay voi bat ky ai.`,
+      ],
+    };
+  }
+  if (payload.purpose === 'legacy_email_bind') {
+    return {
+      subject: 'AgriDispatch - Xac minh lien ket email tai khoan',
+      lines: [
+        'Ma xac minh lien ket email cho tai khoan AgriDispatch hien huu:',
+        `OTP: ${payload.otp}`,
+        `Ma co hieu luc trong ${minutes} phut. Neu khong phai ban yeu cau, hay bo qua email nay.`,
+      ],
+    };
+  }
+  return {
+    subject: 'AgriDispatch - Dat lai mat khau',
+    lines: [
+      'Su dung lien ket sau de dat lai mat khau tai khoan AgriDispatch:',
+      `Reset URL: ${payload.resetUrl}`,
+      `Lien ket co hieu luc trong ${minutes} phut va chi dung mot lan.`,
+    ],
+  };
+}
 
 // Missing or unsafe config disables issuing codes; never fall back to stdout or cleartext in production.
 export function createOtpDelivery(env = process.env) {
@@ -24,8 +96,9 @@ export function createOtpDelivery(env = process.env) {
     if (url.username || url.password || url.hash || (url.protocol !== 'https:' &&
       (production || url.protocol !== 'http:' || !LOOPBACK.has(url.hostname)))) return null;
     const secret = env.OTP_WEBHOOK_SECRET;
-    return async (identifier, _email, otp) => {
-      const body = JSON.stringify({ identifier, channel: identifier.includes('@') ? 'email' : 'phone', otp, expiresInSeconds: OTP_TTL_SECONDS });
+    return async (message) => {
+      const payload = buildTypedPayload(message);
+      const body = JSON.stringify(payload);
       const headers = { 'Content-Type': 'application/json' };
       if (secret) headers['X-OTP-Signature'] = `sha256=${createHmac('sha256', secret).update(body).digest('hex')}`;
       const response = await fetch(url, { method: 'POST', headers, body, redirect: 'error', signal: AbortSignal.timeout(DELIVERY_TIMEOUT_MS) });
@@ -41,9 +114,9 @@ export function createOtpDelivery(env = process.env) {
       !from || from.length > 254 || !MAILBOX.test(from) || Boolean(user) !== Boolean(pass) ||
       [user, pass].some((part) => part && (part.length > 512 || /\p{Cc}/u.test(part))) ||
       !['implicit', 'starttls', 'plain'].includes(mode) || (mode === 'plain' && (production || !LOOPBACK.has(host)))) return null;
-    return async (_identifier, email, otp) => {
-      if (!email || !MAILBOX.test(email)) throw deliveryFailed();
-      await sendSmtp({ host, port, from, user, pass, mode }, email, otp);
+    return async (message) => {
+      const payload = buildTypedPayload(message);
+      await sendSmtp({ host, port, from, user, pass, mode }, payload);
     };
   }
   return null;
@@ -84,7 +157,7 @@ function readReply(socket, expected, message) {
   });
 }
 
-async function sendSmtp({ host, port, from, user, pass, mode }, to, otp) {
+async function sendSmtp({ host, port, from, user, pass, mode }, payload) {
   const tlsOptions = { servername: isIP(host) ? undefined : host, rejectUnauthorized: true, minVersion: 'TLSv1.2' };
   // Keep late errors (including after QUIT) from escaping when no reply is pending.
   const own = (socket) => socket.on('error', () => {});
@@ -92,6 +165,8 @@ async function sendSmtp({ host, port, from, user, pass, mode }, to, otp) {
   const timer = setTimeout(() => socket.destroy(), DELIVERY_TIMEOUT_MS);
   const base64 = (text) => Buffer.from(text).toString('base64');
   const reply = (expected, message) => readReply(socket, expected, message);
+  const { subject, lines: bodyLines } = buildEmailContent(payload);
+  const stuffedBody = bodyLines.map((line) => (line.startsWith('.') ? `.${line}` : line));
   try {
     await reply([220]);
     let { lines } = await reply([250], 'EHLO agridispatch');
@@ -114,10 +189,22 @@ async function sendSmtp({ host, port, from, user, pass, mode }, to, otp) {
       } else throw deliveryFailed();
     }
     await reply([250], `MAIL FROM:<${from}>`);
-    await reply([250, 251], `RCPT TO:<${to}>`);
+    await reply([250, 251], `RCPT TO:<${payload.email}>`);
     await reply([354], 'DATA');
-    await reply([250], [ `From: <${from}>`, `To: <${to}>`, 'Subject: AgriDispatch password reset',
-      'Content-Type: text/plain; charset=utf-8', '', `OTP: ${otp}`, 'This code expires in 15 minutes.', '.' ].join('\r\n'));
+    const fromDomain = from.slice(from.lastIndexOf('@') + 1);
+    const messageId = `<${randomBytes(16).toString('hex')}@${fromDomain}>`;
+    await reply([250], [
+      `Date: ${new Date().toUTCString()}`,
+      `Message-ID: ${messageId}`,
+      `From: <${from}>`,
+      `To: <${payload.email}>`,
+      `Subject: ${subject}`,
+      'Auto-Submitted: auto-generated',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      ...stuffedBody,
+      '.',
+    ].join('\r\n'));
     socket.end('QUIT\r\n');
   } finally {
     clearTimeout(timer);

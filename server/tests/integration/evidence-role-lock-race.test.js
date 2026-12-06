@@ -13,6 +13,7 @@ import { migrate } from '../../scripts/migrate.js';
 import { reconcileEvidence } from '../../scripts/reconcile-evidence.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase, parseDisposableRoot } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 
 parseDisposableRoot(process.env.TEST_DATABASE_URL);
 
@@ -70,24 +71,10 @@ async function listen(t, app) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function registerAndLogin(accountUrl, adminPool, email, name, roles = []) {
-  const reg = await fetch(`${accountUrl}/api/auth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, name, password: PASSWORD }),
-  });
-  assert.equal(reg.status, 201);
-  const { user } = await reg.json();
-  for (const role of roles) {
-    await adminPool.query('INSERT INTO account.user_roles(user_id, role) VALUES($1, $2) ON CONFLICT DO NOTHING', [user.id, role]);
-  }
-  const login = await fetch(`${accountUrl}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: PASSWORD }),
-  });
-  assert.equal(login.status, 200);
-  return { id: user.id, token: (await login.json()).token };
+async function registerAndLogin(accountUrl, adminPool, webhook, email, name, roles = []) {
+  const idInput = syntheticIdentity(name, { prefix: 'evrlr', password: PASSWORD });
+  const session = await createVerifiedSession(accountUrl, { ...idInput, email, name, pool: adminPool, roles, webhook });
+  return { id: session.id, token: session.token };
 }
 
 async function makePng(r, g, b) {
@@ -189,14 +176,16 @@ async function setupRuntimeEnv(t) {
   const bookPool = createCommitHookPool(rawBookPool);
 
   const store = new MemoryStore();
-  const accountUrl = await listen(t, createAccountApp({ pool: accPool, internalServiceToken: INTERNAL_SECRET }));
+  const webhook = await startOtpWebhook();
+  t.after(() => webhook.close());
+  const accountUrl = await listen(t, createAccountApp({ pool: accPool, internalServiceToken: INTERNAL_SECRET, otpEnv: webhook.otpEnv }));
   const origin = await listen(t, createApp({ pool: bookPool, accountServiceUrl: accountUrl, internalServiceToken: INTERNAL_SECRET, evidenceStore: store }));
 
-  const farmer = await registerAndLogin(accountUrl, accPool, 'race-farmer@example.test', 'Farmer', ['farmer']);
-  const coop = await registerAndLogin(accountUrl, accPool, 'race-coop@example.test', 'Coop', ['coop']);
-  const provider = await registerAndLogin(accountUrl, accPool, 'race-provider@example.test', 'Provider', ['provider']);
-  const operator = await registerAndLogin(accountUrl, accPool, 'race-operator@example.test', 'Operator', ['operator']);
-  const admin = await registerAndLogin(accountUrl, accPool, 'race-admin@example.test', 'Admin', ['admin']);
+  const farmer = await registerAndLogin(accountUrl, accPool, webhook, 'race-farmer@example.test', 'Farmer', ['farmer']);
+  const coop = await registerAndLogin(accountUrl, accPool, webhook, 'race-coop@example.test', 'Coop', ['coop']);
+  const provider = await registerAndLogin(accountUrl, accPool, webhook, 'race-provider@example.test', 'Provider', ['provider']);
+  const operator = await registerAndLogin(accountUrl, accPool, webhook, 'race-operator@example.test', 'Operator', ['operator']);
+  const admin = await registerAndLogin(accountUrl, accPool, webhook, 'race-admin@example.test', 'Admin', ['admin']);
 
   return { db, migPool, accPool, rawBookPool, bookPool, roles, store, accountUrl, origin, farmer, coop, provider, operator, admin };
 }

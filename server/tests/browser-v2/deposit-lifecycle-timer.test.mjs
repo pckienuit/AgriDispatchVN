@@ -2,7 +2,7 @@
 // Navigating from F-09 to C-04 while GET /api/bookings/:id/deposit is still pending must NOT start
 // a detached countdown interval after the late GET response arrives.
 import assert from 'node:assert/strict';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createAccountApp } from '../../src/account-app.js';
 import { createApp } from '../../src/app.js';
@@ -10,6 +10,7 @@ import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase, parseDisposableRoot } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 parseDisposableRoot(process.env.TEST_DATABASE_URL);
@@ -25,6 +26,8 @@ const pool = createPool(db.url);
 const servers = [];
 let browser;
 let origin;
+let webhook;
+let actorIdx = 0;
 
 async function listen(app) {
   const server = app.listen(0, '127.0.0.1');
@@ -45,19 +48,23 @@ async function api(method, path, { token, body, headers = {} } = {}) {
 }
 
 async function actor(role, name) {
-  const phone = `09${randomInt(10000000, 100000000)}`;
-  const { user } = await api('POST', '/api/auth/register', { body: { phone, password: PASSWORD, name } });
-  if (role !== 'farmer') {
-    await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES ($1, $2) ON CONFLICT DO NOTHING', [user.id, role]);
-  }
-  const { token } = await api('POST', '/api/auth/login', { body: { phone, password: PASSWORD } });
-  return { id: user.id, phone, token };
+  const ident = syntheticIdentity(++actorIdx, { prefix: `timer_${role}` });
+  const s = await createVerifiedSession(origin, {
+    pool,
+    roles: role === 'farmer' ? [] : [role],
+    webhook,
+    ...ident,
+    password: PASSWORD,
+    name,
+  });
+  return { id: s.id, email: s.email, phone: s.phone, token: s.token };
 }
 
 try {
   await migrate(pool);
   await seedCatalog(pool);
-  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 } }));
+  webhook = await startOtpWebhook();
+  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 }, otpEnv: webhook.otpEnv }));
   origin = await listen(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: secret }));
 
   const farmer = await actor('farmer', 'Nông dân timer');
@@ -120,8 +127,8 @@ try {
   });
 
   await browser.go(`${origin}/v2/#/chung/C-01`);
-  await browser.waitFor('!!document.querySelector("input[name=phone]")');
-  await browser.fill('input[name=phone]', farmer.phone);
+  await browser.waitFor('!!document.querySelector("input[name=email]")');
+  await browser.fill('input[name=email]', farmer.email);
   await browser.fill('input[name=password]', PASSWORD);
   await browser.click('form button[type=submit]');
   await browser.waitFor('location.hash.startsWith("#/nong-dan/")');
@@ -190,6 +197,7 @@ try {
   } finally {
     try {
       await Promise.all(servers.map((server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); })));
+      if (webhook) await webhook.close();
       await pool.end();
     } finally {
       await db.drop();

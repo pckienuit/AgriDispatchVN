@@ -39,12 +39,25 @@ function checkLimits(kind, options) {
 
 // ---- Credentials file -------------------------------------------------------------------------------------------
 
-const newAccount = (label) => ({
-  label,
-  email: `cl12-bench-${label}-${randomBytes(4).toString('hex')}@${EMAIL_DOMAIN}`,
-  password: randomBytes(18).toString('base64url'),
-  registered: false,
-});
+let phoneSeq = 0;
+const nextBenchPhone = () => {
+  phoneSeq += 1;
+  const tail = String((Date.now() % 10000000) * 10 + (phoneSeq % 90)).padStart(8, '0').slice(-8);
+  return `09${tail}`;
+};
+
+const newAccount = (label) => {
+  const cleanLabel = label.toLowerCase().replace(/[^a-z0-9_]/g, '_');
+  const tag = randomBytes(3).toString('hex');
+  return {
+    label,
+    username: `cl12_${cleanLabel}_${tag}`.slice(0, 30),
+    email: `cl12-bench-${label}-${randomBytes(4).toString('hex')}@${EMAIL_DOMAIN}`,
+    phone: nextBenchPhone(),
+    password: randomBytes(18).toString('base64url'),
+    registered: false,
+  };
+};
 
 export function createCredentials(origin, operators) {
   return {
@@ -109,17 +122,46 @@ export function clearSessions() {
 // ---- setup / status ---------------------------------------------------------------------------------------------
 
 // Registers missing accounts and files role requests. Stops cleanly on 429 so it can be rerun after the window.
-export async function setupAccounts({ origin, creds, save, log = () => {} }) {
+export async function setupAccounts({ origin, creds, save, log = () => {}, verifyEmail = null }) {
   const deadline = new globalThis.AbortController();
   const all = [creds.farmer, creds.provider, ...creds.operators];
   for (const account of all) {
     if (account.registered) continue;
-    const result = await requestBookingHttp(deadline, { method: 'POST', url: `${origin}/api/auth/register`, body: { email: account.email, password: account.password, name: `Tài khoản tổng hợp CL-12 ${account.label}` }, timeoutMs: SETUP_TIMEOUT_MS });
+    const result = await requestBookingHttp(deadline, {
+      method: 'POST',
+      url: `${origin}/api/auth/register`,
+      body: {
+        username: account.username,
+        email: account.email,
+        phone: account.phone,
+        password: account.password,
+        name: `Tài khoản tổng hợp CL-12 ${account.label}`,
+      },
+      timeoutMs: SETUP_TIMEOUT_MS,
+    });
     if (result.status === 429) {
       await save();
       return { done: false, reason: 'REGISTER_RATE_LIMITED' };
     }
-    if (result.status !== 201 && result.status !== 409) throw Object.assign(new Error('register failed'), { code: `REGISTER_${result.status ?? result.error}` });
+    if (result.status === 202) {
+      const pendingId = parseJson(result.text)?.pendingId;
+      if (typeof verifyEmail === 'function') {
+        const otp = await verifyEmail({ email: account.email, pendingId });
+        const verified = await requestBookingHttp(deadline, {
+          method: 'POST',
+          url: `${origin}/api/auth/verify-email`,
+          body: { pendingId, email: account.email, otp },
+          timeoutMs: SETUP_TIMEOUT_MS,
+        });
+        if (verified.status !== 204) throw Object.assign(new Error('verify failed'), { code: `VERIFY_${verified.status ?? verified.error}` });
+      } else {
+        account.pendingId = pendingId;
+        await save();
+        return { done: false, reason: 'EMAIL_VERIFICATION_REQUIRED' };
+      }
+    } else if (result.status !== 201 && result.status !== 409) {
+      throw Object.assign(new Error('register failed'), { code: `REGISTER_${result.status ?? result.error}` });
+    }
     account.registered = true;
     await save();
     log(`${account.label}: đã đăng ký`);

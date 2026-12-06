@@ -10,7 +10,7 @@
 // Disposable PostgreSQL 17 (TEST_DATABASE_URL, loopback *_test) + two real loopback services + headless Chromium.
 // Records `blocked` (never `skip` as PASS) for any unmerged UI hook and exits nonzero if any required check fails/blocks.
 import assert from 'node:assert/strict';
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { URL } from 'node:url';
@@ -28,6 +28,7 @@ import { crc16CcittFalse } from '../../src/vietqr-emvco.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { openMatrixBrowser } from './production-matrix-cdp.mjs';
 
 const log = (...args) => console.log('[production-matrix]', ...args);
@@ -171,21 +172,25 @@ async function runCheck(id, name, { required = true } = {}, fn) {
   }
 }
 
+let webhook;
+
 async function makeActor(role, idx, name) {
-  const phone = `09${String(idx).padStart(2, '0')}${String(randomInt(100000, 999999))}`;
-  const { user } = await api('POST', '/api/auth/register', { body: { phone, password: PASSWORDS[0], name } });
-  if (role !== 'farmer') {
-    await pool.query('INSERT INTO account.user_roles (user_id, role) VALUES ($1, $2) ON CONFLICT DO NOTHING', [user.id, role]);
-  }
-  const { token } = await api('POST', '/api/auth/login', { body: { phone, password: PASSWORDS[0] } });
-  return { id: user.id, phone, role, name, token, password: PASSWORDS[0] };
+  const session = await createVerifiedSession(origin, {
+    pool,
+    roles: role === 'farmer' ? [] : [role],
+    webhook,
+    ...syntheticIdentity(idx, { prefix: `mx_${role}` }),
+    password: PASSWORDS[0],
+    name,
+  });
+  return { id: session.id, email: session.email, phone: session.phone, role, name, token: session.token, password: PASSWORDS[0] };
 }
 
 async function signInUi(who, expectedSlug) {
   await browser.send('Network.clearBrowserCookies');
   await browser.go(`${origin}/v2/?signin=${Date.now()}#/chung/C-01`);
-  await browser.waitFor("location.hash.startsWith('#/chung/C-01') && !!document.querySelector('input[name=phone]')");
-  await browser.fill('input[name=phone]', who.phone);
+  await browser.waitFor("location.hash.startsWith('#/chung/C-01') && !!document.querySelector('input[name=email]')");
+  await browser.fill('input[name=email]', who.email);
   await browser.fill('input[name=password]', who.password);
   await browser.click('form button[type=submit]');
   await browser.waitFor(`location.hash.startsWith(${JSON.stringify(`#/${expectedSlug}/`)})`, 12000);
@@ -269,19 +274,14 @@ try {
   await writeFile(samplePngPath, samplePng);
 
   const store = createLocalEvidenceStore({ rootDir: evidenceDir });
-  const webhookCodes = [];
-  const webhook = await listen(createServer((req, res) => {
-    let body = '';
-    req.on('data', (c) => { body += c; });
-    req.on('end', () => { webhookCodes.push(JSON.parse(body)); res.writeHead(204).end(); });
-  }));
+  webhook = await startOtpWebhook();
 
   const secret = randomBytes(32).toString('base64url');
   const accountUrl = await listen(createAccountApp({
     pool,
     internalServiceToken: secret,
     throttle: { loginIpMax: 1000, loginEmailMax: 1000 },
-    otpEnv: { OTP_DELIVERY_MODE: 'webhook', OTP_WEBHOOK_URL: webhook },
+    otpEnv: webhook.otpEnv,
   }));
   const bookingApp = createApp({
     pool,
@@ -353,19 +353,19 @@ try {
   browser = await openGuardedMatrixBrowser({ width: 390, height: 844, mobile: true, colorScheme: 'light' });
   await runCheck('auth-password-geometry-reload', 'C-01 password field geometry, F5 reload persistence, C-02 password change & revoke', { required: true }, async () => {
     await browser.go(`${origin}/v2/#/chung/C-01`);
-    await browser.waitFor("!!document.querySelector('input[name=phone]')");
+    await browser.waitFor("!!document.querySelector('input[name=email]')");
     const box = await browser.ev(`(() => {
       const r = (el) => { const x = el.getBoundingClientRect(); return { l: x.left, r: x.right, t: x.top, b: x.bottom, w: x.width, h: x.height }; };
       const toggle = document.querySelector('.password-toggle');
       const t = r(toggle);
       return {
-        phone: r(document.querySelector('input[name=phone]')),
+        email: r(document.querySelector('input[name=email]')),
         pass: r(document.querySelector('input[name=password]')),
         toggle: t,
         onTop: document.elementFromPoint(t.l + t.w / 2, t.t + t.h / 2) === toggle,
       };
     })()`);
-    assert.ok(Math.abs(box.pass.l - box.phone.l) < 1 && Math.abs(box.pass.w - box.phone.w) < 1, `password width/left mismatch: ${JSON.stringify(box)}`);
+    assert.ok(Math.abs(box.pass.l - box.email.l) < 1 && Math.abs(box.pass.w - box.email.w) < 1, `password width/left mismatch: ${JSON.stringify(box)}`);
     assert.ok(box.toggle.l >= box.pass.l && box.toggle.r <= box.pass.r && box.toggle.t >= box.pass.t && box.toggle.b <= box.pass.b, `toggle outside password input: ${JSON.stringify(box)}`);
     assert.ok(box.toggle.w >= 44 && box.toggle.h >= 44, `toggle < 44px: ${JSON.stringify(box.toggle)}`);
     assert.equal(box.onTop, true, 'toggle covered by another element');
@@ -378,7 +378,7 @@ try {
     await capture('c01-password-geometry-390', { role: 'chung', viewport: '390x844', theme: 'light' });
 
     // Sign in and verify F5 reload keeps session
-    await browser.fill('input[name=phone]', farmer.phone);
+    await browser.fill('input[name=email]', farmer.email);
     await browser.fill('input[name=password]', farmer.password);
     await browser.click('form button[type=submit]');
     await browser.waitFor("location.hash.startsWith('#/nong-dan/')");
@@ -390,7 +390,7 @@ try {
     await browser.settled();
 
     // Second device token before password change
-    const otherRes = await api('POST', '/api/auth/login', { body: { phone: farmer.phone, password: farmer.password } });
+    const otherRes = await api('POST', '/api/auth/login', { body: { email: farmer.email, password: farmer.password } });
     await browser.hash('#/nong-dan/C-02');
     await browser.waitText('Đổi mật khẩu');
     await browser.fill('input[name=currentPassword]', farmer.password);
@@ -399,8 +399,8 @@ try {
     await browser.waitText('Đã đổi mật khẩu và đăng xuất các thiết bị khác');
 
     assert.equal((await rawApi('GET', '/api/me', { token: otherRes.token })).status, 401, 'other device token still alive');
-    assert.equal((await rawApi('POST', '/api/auth/login', { body: { phone: farmer.phone, password: PASSWORDS[0] } })).status, 401, 'old password still works');
-    const freshLogin = await api('POST', '/api/auth/login', { body: { phone: farmer.phone, password: PASSWORDS[1] } });
+    assert.equal((await rawApi('POST', '/api/auth/login', { body: { email: farmer.email, password: PASSWORDS[0] } })).status, 401, 'old password still works');
+    const freshLogin = await api('POST', '/api/auth/login', { body: { email: farmer.email, password: PASSWORDS[1] } });
     farmer.password = PASSWORDS[1];
     farmer.token = freshLogin.token;
 
@@ -1016,6 +1016,7 @@ try {
   } finally {
     try {
       await Promise.all(servers.map((s) => new Promise((resolveStop) => { s.close(resolveStop); s.closeAllConnections?.(); })));
+      if (webhook) await webhook.close();
       await pool.end();
     } finally {
       await db.drop();

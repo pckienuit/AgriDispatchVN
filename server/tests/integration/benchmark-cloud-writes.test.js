@@ -10,15 +10,18 @@ import {
   accountStatus, clearSessions, createCredentials, runCloudBookingBenchmark, runCloudRecruitmentBenchmark, setupAccounts,
 } from '../../scripts/benchmark-cloud-writes.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook } from '../helpers/email-auth-fixture.js';
 
 // Full API path against real local services: register, role requests, admin approval through the gateway, both cases.
 test('API write tool sets up accounts, waits for admin approval and measures both write cases', async (t) => {
   const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
   const pool = createPool(db.url);
+  const webhook = await startOtpWebhook();
   const servers = [];
   t.after(async () => {
     clearSessions();
     for (const server of servers) await new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); });
+    await webhook.close();
     await pool.end();
     await db.drop();
   });
@@ -32,16 +35,17 @@ test('API write tool sets up accounts, waits for admin approval and measures bot
     return `http://127.0.0.1:${server.address().port}`;
   };
   // Staging-like throttle (small on purpose) so the resumable setup path is exercised.
-  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { registerIpMax: 4 }, log: () => {} }));
+  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { registerIpMax: 4 }, otpEnv: webhook.otpEnv, log: () => {} }));
   const origin = await listen(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: secret, log: () => {} }));
 
+  const verifyEmail = async ({ email }) => (await webhook.waitForDelivery({ email, purpose: 'email_verify' })).otp;
   const creds = createCredentials(origin, 4);
   let saves = 0;
-  const first = await setupAccounts({ origin, creds, save: async () => { saves += 1; } });
+  const first = await setupAccounts({ origin, creds, save: async () => { saves += 1; }, verifyEmail });
   assert.deepEqual(first, { done: false, reason: 'REGISTER_RATE_LIMITED' });
   assert.equal([creds.farmer, creds.provider, ...creds.operators].filter((a) => a.registered).length, 4);
   await pool.query('DELETE FROM account.rate_limits'); // the throttle window ends
-  assert.deepEqual(await setupAccounts({ origin, creds, save: async () => { saves += 1; } }), { done: true });
+  assert.deepEqual(await setupAccounts({ origin, creds, save: async () => { saves += 1; }, verifyEmail }), { done: true });
   assert.ok(saves >= 6);
 
   const before = await accountStatus({ origin, creds });
@@ -52,12 +56,16 @@ test('API write tool sets up accounts, waits for admin approval and measures bot
   });
 
   // Admin approves through the public gateway, exactly as on staging.
-  const adminEmail = 'cl12-admin@bench.example.test';
   const call = (path, body, token, method = 'POST') => fetch(origin + path, { method, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
   await pool.query('DELETE FROM account.rate_limits');
-  const admin = await (await call('/api/auth/register', { email: adminEmail, password: 'synthetic-admin-passphrase', name: 'Admin tổng hợp' })).json();
-  await pool.query("INSERT INTO account.user_roles (user_id, role) VALUES ($1, 'admin')", [admin.user.id]); // test fixture, like bootstrap-admin
-  const adminToken = (await (await call('/api/auth/login', { email: adminEmail, password: 'synthetic-admin-passphrase' })).json()).token;
+  const adminSession = await createVerifiedSession(origin, {
+    pool,
+    roles: ['admin'],
+    webhook,
+    prefix: 'cl12_admin',
+    name: 'Admin tổng hợp',
+  });
+  const adminToken = adminSession.token;
   const listed = await call('/api/admin/role-requests?limit=20', null, adminToken, 'GET');
   const listedBody = await listed.json();
   assert.equal(listed.status, 200, JSON.stringify(listedBody));

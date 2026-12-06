@@ -12,6 +12,7 @@ import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 
 const secret = 'integration-service-credential-0123456789abcdef';
 
@@ -39,7 +40,9 @@ test('combined migrations and catalog use real account HTTP identity, then fail 
     await once(server, 'listening');
     return { server, url: `http://127.0.0.1:${server.address().port}` };
   };
-  const account = await listen(createAccountApp({ pool, internalServiceToken: secret, buildSha, log: entry => logs.push(entry) }));
+  const webhook = await startOtpWebhook();
+  t.after(() => webhook.close());
+  const account = await listen(createAccountApp({ pool, internalServiceToken: secret, buildSha, otpEnv: webhook.otpEnv, log: entry => logs.push(entry) }));
   const objects=new Map();
   let failStorage=false;
   let holdUpload=null;
@@ -68,10 +71,9 @@ test('combined migrations and catalog use real account HTTP identity, then fail 
     method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body),
   });
-  const input = { email: 'integration@example.com', name: 'Synthetic Farmer', password: 'integration-only-passphrase' };
-  assert.equal((await post(account.url, '/api/auth/register', input)).status, 201);
-  const login = await post(account.url, '/api/auth/login', { email: input.email, password: input.password });
-  const session = await login.json();
+  const input = syntheticIdentity('int1', { prefix: 'int', domain: 'example.com', password: 'integration-only-passphrase' });
+  input.name = 'Synthetic Farmer';
+  const session = await createVerifiedSession(account.url, { ...input, webhook });
   const services = await fetch(booking.url + '/api/services');
   assert.equal(services.status, 200);
   assert.equal((await services.json()).items.length, 3);
@@ -106,16 +108,15 @@ test('combined migrations and catalog use real account HTTP identity, then fail 
   const gatewaySession = await gatewayLogin.json();
   assert.equal((await fetch(booking.url + '/api/me', { headers: { Authorization: `Bearer ${gatewaySession.token}` } })).status, 200);
   assert.equal((await post(booking.url, '/api/machines', { name: 'Máy demo', type: 'harvester' }, session.token)).status, 403);
-  const other = { ...input, email: 'other-integration@example.com' };
-  assert.equal((await post(account.url, '/api/auth/register', other)).status, 201);
-  const second = await (await post(account.url, '/api/auth/login', { email: other.email, password: other.password })).json();
+  const other = syntheticIdentity('other', { prefix: 'oth', domain: 'example.com', password: input.password });
+  const second = await createVerifiedSession(account.url, { ...other, webhook });
   const theirs = await fetch(booking.url + '/api/fields', { headers: { Authorization: `Bearer ${second.token}` } });
   assert.deepEqual((await theirs.json()).items, []);
-  const coopAccount = await post(booking.url, '/api/auth/register', { email: 'synthetic-coop@example.com', password: input.password, name: 'HTX mô phỏng' });
-  assert.equal(coopAccount.status, 201);
-  const coopId = (await coopAccount.json()).user.id;
-  await pool.query("INSERT INTO account.user_roles(user_id,role) VALUES($1,'coop')", [coopId]);
-  const coopSession = await (await post(booking.url, '/api/auth/login', { email: 'synthetic-coop@example.com', password: input.password })).json();
+  const coopInput = syntheticIdentity('coop', { prefix: 'coop', domain: 'example.com', password: input.password });
+  coopInput.email = 'synthetic-coop@example.com';
+  coopInput.name = 'HTX mô phỏng';
+  const coopSession = await createVerifiedSession(booking.url, { ...coopInput, pool, roles: ['coop'], webhook });
+  const coopId = coopSession.id;
   const coordinatorRead = (path, token) => fetch(booking.url + path, { headers: { Authorization: 'Bearer ' + token } });
   const directory = await coordinatorRead('/api/coordinators', session.token);
   assert.equal(directory.status, 200);
@@ -136,13 +137,16 @@ test('combined migrations and catalog use real account HTTP identity, then fail 
   assert.equal((await (await coordinatorRead(assignmentPath, session.token)).json()).canAssign, false);
   const packageId = (await grouped.json()).package.id;
   const createRole = async (label, role) => {
-    const email = `synthetic-${label}@example.com`;
-    const reg = await post(booking.url, '/api/auth/register', { email, password: input.password, name: `Synthetic ${label}` });
-    assert.equal(reg.status, 201);
-    const user = (await reg.json()).user;
-    await pool.query('INSERT INTO account.user_roles(user_id,role) VALUES($1,$2)', [user.id, role]);
-    const auth = await (await post(booking.url, '/api/auth/login', { email, password: input.password })).json();
-    return { id: user.id, token: auth.token };
+    const idInput = syntheticIdentity(label, { prefix: 'srv', domain: 'example.com', password: input.password });
+    const created = await createVerifiedSession(booking.url, {
+      ...idInput,
+      email: `synthetic-${label}@example.com`,
+      name: `Synthetic ${label}`,
+      pool,
+      roles: [role],
+      webhook,
+    });
+    return { id: created.id, token: created.token };
   };
   const provider = await createRole('provider', 'provider');
   const operator = await createRole('operator', 'operator');

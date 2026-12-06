@@ -11,6 +11,7 @@ import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 
 const secret = 'synthetic-dev55-integration-service-secret';
 const password = 'synthetic-dev55-test-password';
@@ -25,13 +26,14 @@ async function listen(app, cleanup) {
 test('private Blob evidence and durable SSE enforce participant scope through HTTP and PG17', { timeout: 30000 }, async t => {
   const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
   const pool = createPool(db.url);
-  const cleanup = [db.drop, () => pool.end()];
+  const webhook = await startOtpWebhook();
+  const cleanup = [db.drop, () => pool.end(), () => webhook.close()];
   t.after(async () => {
     for (const dispose of cleanup.reverse()) await dispose();
   });
   await migrate(pool);
   await seedCatalog(pool);
-  const account = await listen(createAccountApp({ pool, internalServiceToken: secret, log() {} }), cleanup);
+  const account = await listen(createAccountApp({ pool, internalServiceToken: secret, otpEnv: webhook.otpEnv, log() {} }), cleanup);
   const auth = token => ({ Authorization: `Bearer ${token}` });
   const request = (base, path, token, body, headers) => fetch(base + path, {
     method: body === undefined ? 'GET' : 'POST',
@@ -45,14 +47,16 @@ test('private Blob evidence and durable SSE enforce participant scope through HT
     return JSON.parse(text);
   };
   async function actor(name, role) {
-    const email = `dev55-${name}@example.test`;
-    const { user } = await json(request(account, '/api/auth/register', null, { email, name, password }), 201);
-    if (role !== 'farmer') await pool.query('INSERT INTO account.user_roles (user_id, role) VALUES ($1,$2)', [user.id, role]);
-    const login = await request(account, '/api/auth/login', null, { email, password });
-    const setCookie = login.headers.get('set-cookie');
-    assert.match(setCookie, /HttpOnly/i);
-    const { token } = await json(login, 200);
-    return { id: user.id, token, cookie: setCookie.split(';')[0] };
+    const idInput = syntheticIdentity(name, { prefix: 'dev55', password });
+    const session = await createVerifiedSession(account, {
+      ...idInput,
+      name,
+      pool,
+      roles: role !== 'farmer' ? [role] : [],
+      webhook,
+    });
+    assert.ok(session.cookie, 'login must set HttpOnly session cookie');
+    return { id: session.id, token: session.token, cookie: session.cookie };
   }
   const [farmer, coop, provider, operator, admin, outsider] = await Promise.all([
     actor('owner', 'farmer'), actor('coop', 'coop'), actor('provider', 'provider'), actor('operator', 'operator'),

@@ -13,11 +13,13 @@ import { createAccountApp } from '../../src/account-app.js';
 import { createApp } from '../../src/app.js';
 import { createPool } from '../../src/db.js';
 import { createLocalEvidenceStore } from '../../src/local-evidence-store.js';
-import { bootstrapDatabase } from '../../scripts/bootstrap-db.js';
+import { ACCOUNT_TABLES, DISPATCH_TABLES } from '../../scripts/bootstrap-db.js';
+import { hashPassword } from '../../src/auth/password.js';
 import { migrate } from '../../scripts/migrate.js';
 import { reconcileEvidence } from '../../scripts/reconcile-evidence.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase, parseDisposableRoot } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 
 parseDisposableRoot(process.env.TEST_DATABASE_URL);
 
@@ -48,24 +50,65 @@ async function listen(t, app) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function registerAndLogin(accountUrl, pool, email, name, roles = []) {
-  const reg = await fetch(`${accountUrl}/api/auth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, name, password: PASSWORD }),
-  });
-  assert.equal(reg.status, 201);
-  const { user } = await reg.json();
+async function bootstrapPre033Roles(pool, { dbName, roles, passwords }) {
+  const qAcc = `"${roles.account}"`;
+  const qBook = `"${roles.booking}"`;
+  const qDb = `"${dbName.replace(/"/g, '""')}"`;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`CREATE ROLE ${qAcc} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${passwords.account}'`);
+    await client.query(`CREATE ROLE ${qBook} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${passwords.booking}'`);
+    await client.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+    await client.query(`REVOKE ALL ON DATABASE ${qDb} FROM ${qAcc}, ${qBook}`);
+    await client.query(`GRANT CONNECT ON DATABASE ${qDb} TO ${qAcc}, ${qBook}`);
+    await client.query(`REVOKE ALL ON SCHEMA public, account, dispatch FROM ${qAcc}, ${qBook}`);
+    await client.query('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA account, dispatch FROM PUBLIC');
+    await client.query(`GRANT USAGE ON SCHEMA account TO ${qAcc}`);
+    for (const table of ACCOUNT_TABLES) {
+      if (table === 'pending_registrations' || table === 'email_verification_challenges') continue;
+      await client.query(`REVOKE ALL ON TABLE account."${table}" FROM ${qAcc}, ${qBook}`);
+      await client.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE account."${table}" TO ${qAcc}`);
+    }
+    await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA account TO ${qAcc}`);
+    await client.query(`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA account TO ${qAcc}`);
+    await client.query(`GRANT USAGE ON SCHEMA dispatch TO ${qBook}`);
+    for (const table of DISPATCH_TABLES) {
+      await client.query(`REVOKE ALL ON TABLE dispatch."${table}" FROM ${qAcc}, ${qBook}`);
+      const privileges = ['provider_bank_accounts', 'deposit_holds', 'user_notifications'].includes(table) ? 'SELECT, INSERT, UPDATE' : 'SELECT, INSERT, UPDATE, DELETE';
+      await client.query(`GRANT ${privileges} ON TABLE dispatch."${table}" TO ${qBook}`);
+    }
+    await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA dispatch TO ${qBook}`);
+    await client.query(`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA dispatch TO ${qBook}`);
+    await client.query(`GRANT USAGE ON SCHEMA account TO ${qBook}`);
+    await client.query(`GRANT SELECT (id, name) ON TABLE account.users TO ${qBook}`);
+    await client.query(`GRANT SELECT ON TABLE account.user_roles TO ${qBook}`);
+    await client.query(`REVOKE ALL ON TABLE public.schema_migrations FROM ${qAcc}, ${qBook}`);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function seedPre033User(pool, email, name, roles = []) {
+  const pwHash = await hashPassword(PASSWORD);
+  const { rows: [user] } = await pool.query(
+    'INSERT INTO account.users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id',
+    [email, name, pwHash],
+  );
   for (const role of roles) {
     await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES($1, $2) ON CONFLICT DO NOTHING', [user.id, role]);
   }
-  const login = await fetch(`${accountUrl}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: PASSWORD }),
-  });
-  assert.equal(login.status, 200);
-  return { id: user.id, token: (await login.json()).token };
+  const token = randomBytes(32).toString('base64url');
+  const tokenHash = createHash('sha256').update(token).digest('hex');
+  await pool.query(
+    "INSERT INTO account.sessions (token_hash, user_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')",
+    [tokenHash, user.id],
+  );
+  return { id: user.id, token };
 }
 
 async function apiJson(origin, method, urlPath, token, body) {
@@ -167,7 +210,7 @@ test('030->031->032 upgrade with seeded pre-031 evidence runs under least-privil
   const appliedPre = await migrate(migPool, pre031Dir);
   assert.equal(appliedPre.includes('031_evidence_contexts.sql'), false);
   await seedCatalog(migPool);
-  await bootstrapDatabase(migPool, { roles, passwords });
+  await bootstrapPre033Roles(migPool, { dbName: db.name, roles, passwords });
 
   const accPool = createPool(roleUrl(db.url, roles.account, passwords.account));
   const bookPool = createPool(roleUrl(db.url, roles.booking, passwords.booking));
@@ -193,17 +236,15 @@ test('030->031->032 upgrade with seeded pre-031 evidence runs under least-privil
   assert.equal((await bookPool.query('SELECT current_user')).rows[0].current_user, roles.booking);
 
   const store = createLocalEvidenceStore({ rootDir: evidenceDir });
-  const accountUrl = await listen(t, createAccountApp({ pool: accPool, internalServiceToken: INTERNAL_SECRET }));
-  const origin = await listen(t, createApp({ pool: bookPool, accountServiceUrl: accountUrl, internalServiceToken: INTERNAL_SECRET, evidenceStore: store }));
 
-  const farmer = await registerAndLogin(accountUrl, migPool, 'upg-farmer@example.test', 'Farmer', ['farmer']);
-  const coopOwner = await registerAndLogin(accountUrl, migPool, 'upg-coop-owner@example.test', 'Coop Owner', ['coop']);
-  const coop = await registerAndLogin(accountUrl, migPool, 'upg-coop@example.test', 'Coop', ['coop']);
-  const provider = await registerAndLogin(accountUrl, migPool, 'upg-provider@example.test', 'Provider', ['provider']);
-  const operator = await registerAndLogin(accountUrl, migPool, 'upg-operator@example.test', 'Operator', ['operator']);
-  const admin1 = await registerAndLogin(accountUrl, migPool, 'upg-admin1@example.test', 'Admin 1', ['admin']);
-  const admin2 = await registerAndLogin(accountUrl, migPool, 'upg-admin2@example.test', 'Admin 2', ['admin']);
-  const outsider = await registerAndLogin(accountUrl, migPool, 'upg-outsider@example.test', 'Outsider', ['farmer', 'coop', 'provider', 'operator']);
+  const farmer = await seedPre033User(migPool, 'upg-farmer@example.test', 'Farmer', ['farmer']);
+  const coopOwner = await seedPre033User(migPool, 'upg-coop-owner@example.test', 'Coop Owner', ['farmer', 'coop']);
+  const coop = await seedPre033User(migPool, 'upg-coop@example.test', 'Coop', ['coop']);
+  const provider = await seedPre033User(migPool, 'upg-provider@example.test', 'Provider', ['provider']);
+  const operator = await seedPre033User(migPool, 'upg-operator@example.test', 'Operator', ['operator']);
+  const admin1 = await seedPre033User(migPool, 'upg-admin1@example.test', 'Admin 1', ['admin']);
+  const admin2 = await seedPre033User(migPool, 'upg-admin2@example.test', 'Admin 2', ['admin']);
+  const outsider = await seedPre033User(migPool, 'upg-outsider@example.test', 'Outsider', ['farmer', 'coop', 'provider', 'operator']);
 
   const pngPre = await sharp({ create: { width: 48, height: 32, channels: 3, background: { r: 15, g: 140, b: 60 } } }).png().toBuffer();
   const pngPrePending = await sharp({ create: { width: 48, height: 32, channels: 3, background: { r: 20, g: 120, b: 90 } } }).png().toBuffer();
@@ -244,12 +285,10 @@ test('030->031->032 upgrade with seeded pre-031 evidence runs under least-privil
   await migPool.query("UPDATE dispatch.bookings SET state = 'GROUPED' WHERE id = $1", [oldBookingId]);
   await migPool.query("UPDATE dispatch.bookings SET state = 'ASSIGNED' WHERE id = $1", [oldBookingId]);
 
-  const oldDisputeRes = await apiJson(origin, 'POST', `/api/bookings/${oldBookingId}/disputes`, farmer.token, {
-    reason: 'QUALITY',
-    details: 'Ảnh bằng chứng khiếu nại trước khi nâng cấp 031.',
-  });
-  assert.equal(oldDisputeRes.status, 201);
-  const oldDisputeId = oldDisputeRes.data.dispute.id;
+  const oldDisputeId = (await bookPool.query(
+    "INSERT INTO dispatch.disputes(booking_id, claimant_id, respondent_id, reason, status) VALUES($1, $2, $3, 'QUALITY', 'OPEN') RETURNING id",
+    [oldBookingId, farmer.id, provider.id],
+  )).rows[0].id;
 
   // Seed pre-031 evidence row using the 013 INSERT shape (no context_type column exists yet),
   // executed under booking_runtime so the 013 trigger + runtime ACLs are exercised.
@@ -275,9 +314,12 @@ test('030->031->032 upgrade with seeded pre-031 evidence runs under least-privil
   );
   await store.put(prePendingKey, pngPrePending, 'image/png');
 
-  // Upgrade 030 -> 031 -> 032 using the non-superuser migrator WITHOUT re-running bootstrapDatabase.
+  // Upgrade 030 -> 031 -> 032 -> 033 using the non-superuser migrator WITHOUT re-running bootstrapDatabase.
   const appliedUpgrade = await migrate(migPool, MIGRATIONS_DIR);
-  assert.deepEqual(appliedUpgrade, ['031_evidence_contexts.sql', '032_user_roles_lock.sql']);
+  assert.deepEqual(appliedUpgrade, ['031_evidence_contexts.sql', '032_user_roles_lock.sql', '033_email_verified_auth.sql']);
+
+  const accountUrl = await listen(t, createAccountApp({ pool: accPool, internalServiceToken: INTERNAL_SECRET }));
+  const origin = await listen(t, createApp({ pool: bookPool, accountServiceUrl: accountUrl, internalServiceToken: INTERNAL_SECRET, evidenceStore: store }));
 
   // Verify schema_migrations checksums for 013, 030, 031, 032.
   const { rows: migRows } = await migPool.query(
@@ -556,11 +598,18 @@ test('non-inline thumbnail mode (EVIDENCE_INLINE_THUMBNAILS=false) handles THUMB
   const store = createLocalEvidenceStore({ rootDir, thumbnailer: null });
   assert.equal(Boolean(store.inlineThumbnails), false);
 
-  const accountUrl = await listen(t, createAccountApp({ pool, internalServiceToken: INTERNAL_SECRET }));
+  const webhook = await startOtpWebhook();
+  t.after(() => webhook.close());
+  const accountUrl = await listen(t, createAccountApp({ pool, internalServiceToken: INTERNAL_SECRET, otpEnv: webhook.otpEnv }));
   const origin = await listen(t, createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: INTERNAL_SECRET, evidenceStore: store }));
 
-  const farmer = await registerAndLogin(accountUrl, pool, 'ni-farmer@example.test', 'Farmer', ['farmer']);
-  const coop = await registerAndLogin(accountUrl, pool, 'ni-coop@example.test', 'Coop', ['coop']);
+  const registerAndLogin = async (email, name, roles = []) => {
+    const idInput = syntheticIdentity(name, { prefix: 'evni', password: PASSWORD });
+    const session = await createVerifiedSession(accountUrl, { ...idInput, email, name, pool, roles, webhook });
+    return { id: session.id, token: session.token };
+  };
+  const farmer = await registerAndLogin('ni-farmer@example.test', 'Farmer', ['farmer']);
+  const coop = await registerAndLogin('ni-coop@example.test', 'Coop', ['coop']);
   const fieldId = (await pool.query(
     "INSERT INTO dispatch.fields(owner_id, name, locality, area_m2) VALUES($1, 'Thửa ni', 'An Giang', 10000) RETURNING id",
     [farmer.id],

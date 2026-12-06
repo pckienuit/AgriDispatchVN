@@ -14,8 +14,8 @@ async function browserFixture(t) {
 }
 
 async function signIn(b, credentials) {
-  await b.waitFor('!!document.querySelector("input[name=phone]")');
-  await b.fill('input[name=phone]', credentials.phone);
+  await b.waitFor('!!document.querySelector("input[name=email]")');
+  await b.fill('input[name=email]', credentials.email);
   await b.fill('input[name=password]', credentials.password);
   await b.click('form button[type=submit]');
 }
@@ -31,9 +31,9 @@ test('TC-16 mật khẩu sai giữ ở C-01, nhập lại đúng quay về F-02'
     await b.go(`${f.origin}/v2/#/nong-dan/F-02`);
     await b.waitFor("location.hash === '#/chung/C-01?tiep=%2Fnong-dan%2FF-02'");
     await signIn(b, { ...farmer.credentials, password: 'WrongBtth5!123' });
-    await b.waitText('Số điện thoại hoặc mật khẩu không đúng.');
+    await b.waitText('Email hoặc mật khẩu không đúng.');
     assert.match(await b.ev('location.hash'), /^#\/chung\/C-01/);
-    assert.deepEqual(await f.rows('SELECT user_id FROM account.sessions'), [{ user_id: farmer.id }]); // Registration already created a session.
+    assert.deepEqual(await f.rows('SELECT user_id FROM account.sessions'), []);
     await signIn(b, farmer.credentials);
     await b.waitFor("location.hash === '#/nong-dan/F-02'");
     await b.waitText('Thửa ruộng');
@@ -43,7 +43,7 @@ test('TC-16 mật khẩu sai giữ ở C-01, nhập lại đúng quay về F-02'
     await b.hash('#/htx/H-01');
     await b.waitText('Tài khoản chưa có quyền xem nội dung này');
     assert.deepEqual(await f.rows('SELECT user_id, revoked_at FROM account.sessions'), [
-      { user_id: farmer.id, revoked_at: null }, { user_id: farmer.id, revoked_at: null },
+      { user_id: farmer.id, revoked_at: null },
     ]);
     assert.deepEqual(b.errors, []);
   } finally { await b.close(); }

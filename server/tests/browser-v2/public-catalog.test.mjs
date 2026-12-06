@@ -13,13 +13,14 @@ import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, registerVerifiedUser, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 const log = (...args) => console.log('[public-catalog]', ...args);
 const SHOTS = process.env.PUBLIC_CATALOG_SHOTS || (await mkdtemp(join(tmpdir(), 'agri-public-catalog-shots-')));
-const PASSWORD = 'TestPass!12345';
-const PHONE = '0914000002';
-const PROVIDER_PHONE = '0914000003';
+const CUSTOMER = syntheticIdentity(1, { prefix: 'c05_cust' });
+const PROVIDER = syntheticIdentity(2, { prefix: 'c05_prov' });
+const PASSWORD = CUSTOMER.password;
 const REAL_NAME = 'Gặt lúa thử nghiệm có giá thật';
 // What C-05 must show per service: icon from machineType (or the seed code), chip only from the API dataLabel.
 const EXPECTED = [
@@ -34,6 +35,7 @@ const servers = [];
 const pageErrors = [];
 let browser;
 let origin;
+let webhook;
 
 async function listen(app) {
   const server = app.listen(0, '127.0.0.1');
@@ -99,8 +101,8 @@ async function runFlow(width, { empty }) {
   await b.clickText('Đăng nhập');
   await b.waitFor("location.hash.startsWith('#/chung/C-01')");
   assert.ok((await hash()).includes('tiep='), `${tag} return target lost`);
-  await b.waitFor('!!document.querySelector("input[name=phone]")');
-  await b.fill('input[name=phone]', PHONE);
+  await b.waitFor('!!document.querySelector("input[name=email]")');
+  await b.fill('input[name=email]', CUSTOMER.email);
   await b.fill('input[name=password]', PASSWORD);
   await b.click('form button[type=submit]');
   await b.waitFor(`location.hash === ${JSON.stringify(detailHash)}`);
@@ -136,25 +138,17 @@ async function runFlow(width, { empty }) {
 
 try {
   await migrate(pool);
+  webhook = await startOtpWebhook();
   const secret = randomBytes(32).toString('base64url');
-  const account = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 } }));
+  const account = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 }, otpEnv: webhook.otpEnv }));
   const booking = await listen(createApp({ pool, accountServiceUrl: account.url, internalServiceToken: secret }));
   origin = booking.url;
-  const reg = await fetch(`${origin}/api/auth/register`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: PHONE, password: PASSWORD, name: 'Thử khách C-05' }),
-  });
-  assert.equal(reg.status, 201, 'register');
+  await registerVerifiedUser(origin, { webhook, ...CUSTOMER, name: 'Thử khách C-05' });
 
   for (const width of [390, 1440]) await runFlow(width, { empty: true });
   await seedCatalog(pool);
   // One service created through the API gets the server's real-labelled tag; the client never decides it.
-  const provider = await fetch(`${origin}/api/auth/register`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: PROVIDER_PHONE, password: PASSWORD, name: 'Thử chủ máy C-05' }),
-  }).then((r) => r.json());
-  await pool.query("INSERT INTO account.user_roles(user_id, role) VALUES ($1, 'provider') ON CONFLICT DO NOTHING", [provider.user.id]);
-  const { token } = await fetch(`${origin}/api/auth/login`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: PROVIDER_PHONE, password: PASSWORD }),
-  }).then((r) => r.json());
+  const { token } = await createVerifiedSession(origin, { pool, roles: ['provider'], webhook, ...PROVIDER, password: PASSWORD, name: 'Thử chủ máy C-05' });
   const created = await fetch(`${origin}/api/services`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ name: REAL_NAME, unit: 'ha', pricePerHaVnd: '1500000', machineType: 'harvester' }),
@@ -185,6 +179,7 @@ try {
   } finally {
     try {
       await Promise.all(servers.map((server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); })));
+      if (webhook) await webhook.close();
       await pool.end();
     } finally {
       await db.drop();

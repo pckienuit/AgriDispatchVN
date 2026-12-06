@@ -12,6 +12,7 @@ import { createAccountApp } from '../src/account-app.js';
 import { createApp } from '../src/app.js';
 import { createPool } from '../src/db.js';
 import { createDisposableDatabase } from '../tests/helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../tests/helpers/email-auth-fixture.js';
 import { migrate } from './migrate.js';
 import { nearestRank, writeOutputs } from './benchmark-http.js';
 import {
@@ -100,8 +101,7 @@ export async function runRecruitmentBenchmark(input = {}) {
   const started = performance.now();
   const deadline = new globalThis.AbortController();
   const deadlineTimer = globalThis.setTimeout(() => deadline.abort(), HARNESS_DEADLINE_MS);
-  const runId = randomBytes(6).toString('hex');
-  const state = { child: null, pool: null, servers: [] };
+  const state = { child: null, pool: null, servers: [], webhook: null };
   const rows = [];
   const counts = { setup: 0, probe: 0 };
   let stage = 'create-database';
@@ -109,7 +109,6 @@ export async function runRecruitmentBenchmark(input = {}) {
   let observed = null;
 
   const call = (options) => requestBookingHttp(deadline, options);
-  const unexpected = (code) => Object.assign(new Error('unexpected response'), { code });
   const runPool = async (tasks, work) => {
     let next = 0;
     const worker = async () => {
@@ -131,8 +130,9 @@ export async function runRecruitmentBenchmark(input = {}) {
     await seedCatalog(state.pool);
 
     stage = 'start-services';
+    state.webhook = await startOtpWebhook();
     const internalServiceToken = randomBytes(32).toString('base64url');
-    const accountServer = await listen(createAccountApp({ pool: state.pool, internalServiceToken, throttle: HARNESS_THROTTLE }));
+    const accountServer = await listen(createAccountApp({ pool: state.pool, internalServiceToken, throttle: HARNESS_THROTTLE, otpEnv: state.webhook.otpEnv }));
     state.servers.push(accountServer);
     const accountUrl = originOf(accountServer);
     const bookingServer = await listen(createApp({ pool: state.pool, accountServiceUrl: accountUrl, internalServiceToken }));
@@ -143,18 +143,18 @@ export async function runRecruitmentBenchmark(input = {}) {
       counts.setup += 1;
       return call({ ...options, timeoutMs: SETUP_TIMEOUT_MS });
     };
+    const unexpected = (code) => Object.assign(new Error('unexpected response'), { code });
     const session = async (label, role) => {
-      const email = `cl12-${runId}-${label}@bench.example.test`;
-      const password = randomBytes(18).toString('base64url');
-      const registered = await setupCall({ method: 'POST', url: `${accountUrl}/api/auth/register`, body: { email, password, name: `Tài khoản tổng hợp ${label}` } });
-      const userId = parseJson(registered.text)?.user?.id;
-      if (registered.status !== 201 || !userId) throw unexpected(`REGISTER_${registered.status}`);
-      // Trusted setup grant, same as the integration fixture. Clients never choose their own role.
-      await state.pool.query('INSERT INTO account.user_roles (user_id, role) VALUES ($1, $2)', [userId, role]);
-      const login = await setupCall({ method: 'POST', url: `${accountUrl}/api/auth/login`, body: { email, password } });
-      const token = parseJson(login.text)?.token;
-      if (login.status !== 200 || typeof token !== 'string') throw unexpected(`LOGIN_${login.status}`);
-      return { userId, token };
+      counts.setup += 3;
+      const identity = syntheticIdentity(label, { prefix: 'cl12' });
+      const verified = await createVerifiedSession(accountUrl, {
+        pool: state.pool,
+        roles: [role],
+        webhook: state.webhook,
+        ...identity,
+        name: `Tài khoản tổng hợp ${label}`,
+      });
+      return { userId: verified.id, token: verified.token };
     };
 
     stage = 'register';

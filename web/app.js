@@ -753,6 +753,13 @@ if (isBrowser) {
     return ({ BOOKING_REQUESTED: 'Đã gửi yêu cầu', COORDINATOR_ASSIGNED: 'Đã ủy quyền điều phối', BOOKING_GROUPED: 'Đã gom đơn', BOOKING_ASSIGNED: 'Đã phân công', BOOKING_UNGROUPED: 'Đã đưa đơn khỏi gói' })[type] ?? type;
   }
 
+  function authErrorMessage(error) {
+    if (error instanceof ApiError && error.code === 'EMAIL_NOT_VERIFIED') {
+      return 'Email chưa được xác minh. Vui lòng xác minh email hoặc chuyển đổi tài khoản cũ trên giao diện v2.';
+    }
+    return messageForError(error);
+  }
+
   function renderLogin() {
     if (session.token) {
       location.hash = ui.returnHash || '#services';
@@ -766,7 +773,12 @@ if (isBrowser) {
       el('div', { class: 'field' }, [el('label', { for: 'login-email', text: 'Email' }), emailInput]),
       el('div', { class: 'field' }, [el('label', { for: 'login-password', text: 'Mật khẩu' }), passwordInput]),
       errorSlot,
-      el('div', { class: 'actions' }, [submit, el('a', { class: 'btn secondary', href: '#register', text: 'Đăng ký tài khoản nông dân' })]),
+      el('div', { class: 'actions' }, [
+        submit,
+        el('a', { class: 'btn secondary', href: '/v2/#/chung/C-01?buoc=dang-ky', text: 'Đăng ký tại v2' }),
+        el('a', { class: 'btn secondary', href: '/v2/#/chung/C-01?buoc=quen-mat-khau', text: 'Quên mật khẩu' }),
+        el('a', { class: 'btn secondary', href: '/v2/#/chung/C-01?buoc=chuyen-doi', text: 'Chuyển tài khoản cũ' }),
+      ]),
     ]);
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -788,51 +800,25 @@ if (isBrowser) {
         ui.returnHash = '#services';
       } catch (error) {
         submit.disabled = false;
-        errorSlot.replaceChildren(errorBlock(error));
-        announce(messageForError(error));
+        const msg = authErrorMessage(error);
+        errorSlot.replaceChildren(el('div', { class: 'alert error', role: 'alert' }, [el('p', { text: msg })]));
+        announce(msg);
       }
     });
-    main.replaceChildren(setMainHeading('Đăng nhập'), el('p', { class: 'lead', text: 'Đăng nhập để tạo thửa ruộng và gửi yêu cầu dịch vụ.' }), form);
+    main.replaceChildren(setMainHeading('Đăng nhập'), el('p', { class: 'lead', text: 'Đăng nhập bằng email đã xác minh để quản lý thửa ruộng và đơn dịch vụ.' }), form);
     focusMain();
   }
 
   function renderRegister() {
-    const errorSlot = el('div', { 'aria-live': 'polite' });
-    const nameInput = el('input', { id: 'reg-name', name: 'name', required: true, autocomplete: 'name' });
-    const emailInput = el('input', { id: 'reg-email', name: 'email', type: 'email', required: true, autocomplete: 'email' });
-    const passwordInput = el('input', { id: 'reg-password', name: 'password', type: 'password', required: true, autocomplete: 'new-password', 'aria-describedby': 'reg-password-hint' });
-    const submit = el('button', { type: 'submit', class: 'btn primary', text: 'Tạo tài khoản' });
-    const form = el('form', { class: 'form', novalidate: true, 'aria-label': 'Đăng ký' }, [
-      el('div', { class: 'field' }, [el('label', { for: 'reg-name', text: 'Họ tên' }), nameInput]),
-      el('div', { class: 'field' }, [el('label', { for: 'reg-email', text: 'Email' }), emailInput]),
-      el('div', { class: 'field' }, [
-        el('label', { for: 'reg-password', text: 'Mật khẩu' }),
-        el('p', { id: 'reg-password-hint', class: 'hint', text: 'Ít nhất 12 ký tự, tối đa 128 byte.' }),
-        passwordInput,
+    main.replaceChildren(
+      setMainHeading('Đăng ký qua giao diện v2'),
+      el('p', { class: 'lead', text: 'Đăng ký tài khoản mới yêu cầu tên người dùng, số điện thoại liên lạc và xác minh OTP qua email trên giao diện v2.' }),
+      el('div', { class: 'actions' }, [
+        el('a', { class: 'btn primary', href: '/v2/#/chung/C-01?buoc=dang-ky', text: 'Đăng ký và xác minh email tại v2' }),
+        el('a', { class: 'btn secondary', href: '/v2/#/chung/C-01?buoc=chuyen-doi', text: 'Chuyển tài khoản cũ' }),
+        el('a', { class: 'btn secondary', href: '#login', text: 'Quay lại đăng nhập' }),
       ]),
-      errorSlot,
-      el('div', { class: 'actions' }, [submit]),
-    ]);
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      if (submit.disabled) return;
-      const { errors, payload } = validateRegistration({ email: emailInput.value, password: passwordInput.value, name: nameInput.value });
-      showSimpleErrors(form, errors, errorSlot, { name: 'reg-name', email: 'reg-email', password: 'reg-password' });
-      if (!payload) return;
-      submit.disabled = true;
-      announce('Đang tạo tài khoản…');
-      try {
-        await api.request('POST', '/api/auth/register', { body: payload });
-        passwordInput.value = '';
-        announce('Đã tạo tài khoản. Vui lòng đăng nhập.');
-        location.hash = '#login';
-      } catch (error) {
-        submit.disabled = false;
-        errorSlot.replaceChildren(errorBlock(error));
-        announce(messageForError(error));
-      }
-    });
-    main.replaceChildren(setMainHeading('Đăng ký tài khoản nông dân'), el('p', { class: 'lead', text: 'Tài khoản mới chỉ có vai trò nông dân. Các vai trò khác do quản trị viên phê duyệt.' }), form);
+    );
     focusMain();
   }
 

@@ -81,10 +81,19 @@ test('web files contain no em dash or en dash', async () => {
 test('frontend calls only same-origin contract paths', async () => {
   const text = await read('app.js');
   const paths = new Set([...text.matchAll(/['"`](\/api\/[a-z/]+)/g)].map((m) => m[1].replace(/\/$/, '')));
-  const allowed = ['/api/auth/login', '/api/auth/register', '/api/auth/logout', '/api/me', '/api/services', '/api/fields', '/api/bookings', '/api/coordinators'];
+  const allowed = ['/api/auth/login', '/api/auth/logout', '/api/me', '/api/services', '/api/fields', '/api/bookings', '/api/coordinators'];
   assert.ok(paths.size >= 6, `found only ${[...paths].join(', ')}`);
   for (const path of paths) assert.ok(allowed.includes(path), `unexpected path ${path}`);
   assert.equal(paths.has('/api/config'), false);
+});
+
+test('legacy app routes registration, password reset, and legacy migration to v2 C-01 without dead register posts', async () => {
+  const text = await read('app.js');
+  assert.doesNotMatch(text, /\/api\/auth\/register/);
+  assert.match(text, /\/v2\/#\/chung\/C-01\?buoc=dang-ky/);
+  assert.match(text, /\/v2\/#\/chung\/C-01\?buoc=quen-mat-khau/);
+  assert.match(text, /\/v2\/#\/chung\/C-01\?buoc=chuyen-doi/);
+  assert.match(text, /EMAIL_NOT_VERIFIED/);
 });
 
 test('styles keep the accent palette, 18px body text, 56px primary buttons, focus and reduced motion', async () => {
