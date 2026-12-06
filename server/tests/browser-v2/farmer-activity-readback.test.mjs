@@ -45,11 +45,11 @@ const expectedDateTime = (iso) => {
   dateFmt.formatToParts(new Date(iso)).forEach((x) => { p[x.type] = x.value; });
   return `${p.hour}:${p.minute} ngày ${p.day}/${p.month}`;
 };
-// Mirrors toV2Href in web/v2/screens/common.js for role nong-dan: booking -> F-07, dispute -> F-13.
-const expectedV2Href = (feedHref) => {
-  const m = /^#(booking|dispute)\/([0-9a-f-]{36})$/.exec(feedHref || '');
-  if (!m) return null;
-  return m[1] === 'booking' ? `#/nong-dan/F-07?id=${m[2]}` : `#/nong-dan/F-13?id=${m[2]}`;
+// Mirrors ROLE_TARGETS in web/v2/app/notification-stream.js for role nong-dan: booking -> F-07, dispute -> F-13.
+const expectedV2Href = (item) => {
+  if (item.entityType === 'booking') return `#/nong-dan/F-07?id=${item.entityId}`;
+  if (item.entityType === 'dispute') return `#/nong-dan/F-13?id=${item.entityId}`;
+  return null;
 };
 const newPhone = () => `09${randomInt(10000000, 100000000)}`;
 const tagOf = () => randomBytes(4).toString('hex');
@@ -82,7 +82,7 @@ async function check(name, fn) {
     checks.push({ name, ok: true });
     log('PASS', name);
   } catch (error) {
-    const detail = 'actual' in error ? `${JSON.stringify(error.actual)} !== ${JSON.stringify(error.expected)}` : String(error.message).split('\n')[0];
+    const detail = String(error.message || (('actual' in error) ? `${JSON.stringify(error.actual)} !== ${JSON.stringify(error.expected)}` : error)).split('\n')[0];
     checks.push({ name, ok: false, error: detail.slice(0, 300) });
     log('FAIL', name, '::', detail.slice(0, 300));
   }
@@ -142,14 +142,26 @@ const mainText = () => browser.ev(`document.querySelector('#main')?.innerText ||
 const mainLinks = () => browser.ev(`[...document.querySelectorAll('#main a')].map((a) => ({ text: a.textContent.trim(), href: a.getAttribute('href') }))`);
 const waitLink = (href, text) => browser.waitFor(`[...document.querySelectorAll('#main a')].some((a) => a.getAttribute('href') === ${JSON.stringify(href)} && a.textContent.includes(${JSON.stringify(text)}))`);
 const hasLink = async (href, text) => (await mainLinks()).some((l) => l.href === href && l.text.includes(text));
-const uiItems = () => browser.ev(`[...document.querySelectorAll('#main ul.list > li')].map((li) => ({
-  title: li.querySelector('.item__title')?.textContent.trim() ?? null,
-  meta: li.querySelector('.small.muted')?.textContent.trim() ?? null,
-  href: li.querySelector('a')?.getAttribute('href') ?? null,
+// C-03 is the real notification panel: one row per /api/notifications item, keyed by notification id.
+const uiItems = () => browser.ev(`[...document.querySelectorAll('#main .notif-item')].map((row) => ({
+  id: row.getAttribute('data-notif-id'),
+  title: row.querySelector('.notif-item__title')?.textContent.trim() ?? null,
+  text: row.innerText,
+  meta: [...row.querySelectorAll('.small.muted')].map((x) => x.textContent.trim()).find((t) => t.includes('Mã #')) ?? null,
+  href: row.querySelector('a.btn')?.getAttribute('href') ?? null,
 }))`);
-const pager = () => browser.ev(`[...document.querySelectorAll('#main a.btn')].map((a) => ({ text: a.textContent.trim(), href: a.getAttribute('href') }))`);
-const clickPager = (label) => browser.ev(`(() => { const a = [...document.querySelectorAll('#main a.btn')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}); if (!a) throw new Error('no pager ' + ${JSON.stringify(label)}); a.click(); })()`);
-const waitItems = (n) => browser.waitFor(`document.querySelectorAll('#main ul.list > li').length === ${n}`);
+const pager = () => browser.ev(`[...document.querySelectorAll('#main .notif-pager a.btn')].map((a) => ({ text: a.textContent.trim(), href: a.getAttribute('href') }))`);
+const clickPager = (label) => browser.ev(`(() => { const a = [...document.querySelectorAll('#main .notif-pager a.btn')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}); if (!a) throw new Error('no pager ' + ${JSON.stringify(label)}); a.click(); })()`);
+const waitItems = async (n) => {
+  for (let i = 0; i < 80; i++) {
+    const state = await browser.ev(`({ n: document.querySelectorAll('#main .notif-item').length, hash: location.hash })`);
+    if (state.n === n) return;
+    await browser.sleep(100);
+  }
+  const state = await browser.ev(`({ n: document.querySelectorAll('#main .notif-item').length, hash: location.hash, text: document.querySelector('#main')?.innerText.slice(0, 200) })`);
+  throw new Error(`expected ${n} notification rows, got ${JSON.stringify(state)}`);
+};
+const notifPage = async (token, offset) => (await ok('GET', `/api/notifications?limit=20&offset=${offset}`, { token })).items;
 const submitFormOf = (selector) => browser.ev(`document.querySelector(${JSON.stringify(selector)}).form.requestSubmit()`);
 const assertLayout = async (label) => {
   const layout = await browser.layout();
@@ -158,7 +170,12 @@ const assertLayout = async (label) => {
 const expectItems = (uiList, apiItems) => {
   assert.equal(uiList.length, apiItems.length, 'item count');
   apiItems.forEach((it, i) => {
-    assert.deepEqual(uiList[i], { title: it.text, meta: expectedDateTime(it.createdAt), href: expectedV2Href(it.href) }, `item ${i}`);
+    const row = uiList[i];
+    assert.equal(row.id, it.id, `item ${i} notification id`);
+    assert.ok(row.title, `item ${i} event label missing`);
+    assert.ok(row.text.includes(it.title), `item ${i} notification title not rendered: ${JSON.stringify(row.text.slice(0, 120))}`);
+    assert.equal(row.meta, `${expectedDateTime(it.createdAt)} · Mã #${it.id}`, `item ${i} meta`);
+    assert.equal(row.href, expectedV2Href(it), `item ${i} target link`);
   });
 };
 
@@ -195,7 +212,7 @@ async function runAt(width) {
 
   await check(`${w} C-03 empty: no items and no pager`, async () => {
     await browser.hash('#/nong-dan/C-03');
-    await browser.waitText('Chưa có hoạt động');
+    await browser.waitText('Chưa có thông báo mới');
     assert.equal((await uiItems()).length, 0, 'items shown with no events');
     assert.equal((await pager()).length, 0, 'pager shown with no events');
   });
@@ -295,7 +312,7 @@ async function runAt(width) {
   await check(`${w} C-03 page 1: 20 items match API, only "Cũ hơn" pager`, async () => {
     await browser.hash('#/nong-dan/C-03');
     await waitItems(20);
-    const apiPage0 = (await ok('GET', '/api/activity?limit=20&offset=0', { token: farmer.token })).items;
+    const apiPage0 = await notifPage(farmer.token, 0);
     expectItems(await uiItems(), apiPage0);
     assert.deepEqual(await pager(), [{ text: 'Cũ hơn', href: '#/nong-dan/C-03?tu=20' }]);
   });
@@ -307,27 +324,60 @@ async function runAt(width) {
   await check(`${w} C-03 "Cũ hơn" -> page 2: 5 items match API, only "Mới hơn" pager`, async () => {
     await clickPager('Cũ hơn');
     await browser.waitFor(`location.hash === '#/nong-dan/C-03?tu=20'`);
-    await waitItems(TOTAL_EVENTS - 20);
-    const apiPage1 = (await ok('GET', '/api/activity?limit=20&offset=20', { token: farmer.token })).items;
+    // The notification feed also carries the two package transitions, so the tail size comes from the API, not a guess.
+    const notifTotal = (await ok('GET', '/api/notifications?limit=100&offset=0', { token: farmer.token })).items.length;
+    await waitItems(notifTotal - 20);
+    const apiPage1 = await notifPage(farmer.token, 20);
     expectItems(await uiItems(), apiPage1);
     assert.deepEqual(await pager(), [{ text: 'Mới hơn', href: '#/nong-dan/C-03' }]);
   });
   await browser.shot(join(SHOTS, `${width}-c03-page2.png`));
   await assertLayout(`${w} C-03 page 2`);
 
-  await check(`${w} C-03 pages cover ${TOTAL_EVENTS} unique events equal to DB count`, async () => {
-    const p0 = (await ok('GET', '/api/activity?limit=20&offset=0', { token: farmer.token })).items;
-    const p1 = (await ok('GET', '/api/activity?limit=20&offset=20', { token: farmer.token })).items;
+  await check(`${w} C-03 pages cover every notification once, including the ${TOTAL_EVENTS} booking/dispute events`, async () => {
+    const p0 = await notifPage(farmer.token, 0);
+    const p1 = await notifPage(farmer.token, 20);
+    const all = (await ok('GET', '/api/notifications?limit=100&offset=0', { token: farmer.token })).items;
     const ids = [...p0, ...p1].map((it) => it.id);
-    assert.equal(new Set(ids).size, TOTAL_EVENTS, 'duplicate or missing feed ids across pages');
-    assert.equal(p1.length, TOTAL_EVENTS - 20);
+    assert.equal(new Set(ids).size, all.length, 'duplicate or missing feed ids across pages');
+    assert.deepEqual(ids, all.map((it) => it.id), 'page 1 + page 2 must be the whole feed in order');
+    assert.equal(all.filter((it) => it.entityType === 'booking' || it.entityType === 'dispute').length, TOTAL_EVENTS);
   });
 
   await check(`${w} C-03 "Mới hơn" returns to page 1`, async () => {
     await clickPager('Mới hơn');
     await browser.waitFor(`location.hash === '#/nong-dan/C-03'`);
     await waitItems(20);
-    expectItems(await uiItems(), (await ok('GET', '/api/activity?limit=20&offset=0', { token: farmer.token })).items);
+    expectItems(await uiItems(), await notifPage(farmer.token, 0));
+  });
+
+  // A live event redraws the list; keyboard focus must stay on the same item action, not fall back to body.
+  await check(`${w} C-03 keeps focus on the same item action when a live event arrives`, async () => {
+    await browser.hash('#/nong-dan/C-03');
+    await waitItems(20);
+    const firstId = (await uiItems())[0].id;
+    const focused = await browser.ev(`(() => {
+      const a = document.querySelectorAll('#main .notif-item a.btn')[2];
+      a.focus();
+      return { id: a.closest('[data-notif-id]').getAttribute('data-notif-id'), label: a.textContent.trim() };
+    })()`);
+    const { items: svcList } = await ok('GET', '/api/services?limit=100', { token: farmer.token });
+    const svcId = svcList.find((s) => s.code === 'harvest-combine').id;
+    const start = new Date(Date.now() + 80 * DAY);
+    const created = await api('POST', '/api/bookings', {
+      token: farmer.token,
+      headers: { 'Idempotency-Key': `activity-${tag}-focus` },
+      body: { fieldId: field.id, serviceId: svcId, startAt: start.toISOString(), endAt: new Date(start.getTime() + 12 * HOUR).toISOString() },
+    });
+    assert.ok(created.status >= 200 && created.status < 300, `live booking -> ${created.status} ${JSON.stringify(created.data)}`);
+    await browser.waitFor(`document.querySelector('#main .notif-item')?.getAttribute('data-notif-id') !== ${JSON.stringify(firstId)}`);
+    const after = await browser.ev(`(() => {
+      const a = document.activeElement;
+      return { id: a?.closest?.('[data-notif-id]')?.getAttribute('data-notif-id') ?? null, label: (a?.textContent || '').trim(), tag: a?.tagName };
+    })()`);
+    assert.equal(after.tag, 'A', `focus left the item action: ${JSON.stringify(after)}`);
+    assert.deepEqual({ id: after.id, label: after.label }, focused, 'focus not restored on same notification action');
+    await assertLayout(`${w} C-03 after live event`);
   });
 
   // 5. Role-mapped targets: booking item -> F-07, dispute item -> F-13. Each must open the target cleanly.

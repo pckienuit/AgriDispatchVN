@@ -242,9 +242,12 @@ const doc = root.document;
     var id = o.id || ('f' + Math.random().toString(36).slice(2, 8)), input = o.input;
     if (input && input.setAttribute && !input.id && !o.noId) input.id = id;
     if (input && input.setAttribute && o.error && !o.noId) input.setAttribute('aria-invalid', 'true');
+    // noId: the input sits inside a wrapper (o.input) and already carries id; find it there to link the hint.
+    var target = input && input.setAttribute ? (o.noId ? input.querySelector('[id="' + id + '"]') : input) : null;
+    if (o.hint && target) target.setAttribute('aria-describedby', id + '-hint');
     return h('div', { class: 'field' + (o.error ? ' field--invalid' : '') },
       h('label', { class: 'field__label', for: id }, o.label, o.required ? ' (bắt buộc)' : ''),
-      o.hint ? h('div', { class: 'field__hint' }, o.hint) : null, input,
+      o.hint ? h('div', { class: 'field__hint', id: id + '-hint' }, o.hint) : null, input,
       o.error ? h('div', { class: 'field__error', role: 'alert' }, o.error) : null);
   };
   ui.input = function (o) { o = o || {}; return h('input', { class: 'input' + (o.mono ? ' input--mono' : ''), type: o.type || 'text', name: o.name, value: o.value, placeholder: o.placeholder, inputmode: o.inputmode, autocomplete: o.autocomplete || 'off', maxlength: o.maxlength, min: o.min, max: o.max, step: o.step, readOnly: o.readOnly, disabled: o.disabled, on: o.on }); };
@@ -946,6 +949,7 @@ const doc = root.document;
     var backNode = o.back && !o.isRoot
       ? ui.button({ href: o.back.href, kind: 'ghost', icon: 'arrow-left', ariaLabel: o.back.label || 'Quay lại' })
       : null;
+    var notifNode = o.notif !== undefined ? o.notif : (ui._notifSlot ? ui._notifSlot(o) : null);
     var appCls = 'frame app app--desk role-' + (o.size || 'desk') + (o.action ? ' app--has-action' : '') + (showNarrowTab ? ' app--has-tab' : '');
     var wrapClass = 'wrap' + (o.focused ? ' wrap--focused' : '');
     var appNode = h('div', { class: appCls },
@@ -956,6 +960,7 @@ const doc = root.document;
         navList.length ? h('nav', { class: 'nav', 'aria-label': 'Điều hướng chính' }, navList.map(function (n) {
           return h('a', { href: n.href, 'aria-current': n.current ? 'page' : null }, n.label);
         })) : null,
+        notifNode ? h('div', { class: 'topbar__notif' }, notifNode) : null,
         o.who ? h('div', { class: 'topbar__who' }, o.who) : null)),
       o.offline ? ui.offlineBar(o.offline) : null,
       o.title ? h('div', { class: wrapClass + ' mbar' }, backNode, h('h1', { tabindex: '-1' }, o.title)) : null,
@@ -964,6 +969,26 @@ const doc = root.document;
       tabBuilt.scrim);
     ui.bindReserve(appNode);
     return appNode;
+  };
+  ui._notifSlot = null;
+  ui.setNotificationSlot = function (fn) {
+    ui._notifSlot = typeof fn === 'function' ? fn : null;
+  };
+  ui.unreadBell = function (o) {
+    o = o || {};
+    var count = Number.isInteger(o.count) && o.count > 0 ? o.count : 0;
+    var text = count > 99 ? '99+' : String(count);
+    var aria = count > 0 ? 'Thông báo, ' + count + ' chưa đọc' : 'Thông báo';
+    var badge = h('span', { class: 'notif-badge', hidden: count === 0, data: { unread: String(count) } }, text);
+    return h(o.href ? 'a' : 'button', {
+      class: 'btn btn--ghost shell-notif',
+      href: o.href || null,
+      type: o.href ? null : 'button',
+      'aria-label': aria,
+      title: aria,
+      'aria-current': o.current ? 'page' : null,
+      on: o.onClick ? { click: o.onClick } : null
+    }, ui.icon('bell'), badge);
   };
   ui.offlineBar = function () { return h('div', { class: 'offline-bar', role: 'status' }, ui.icon('wifi-slash'), 'Mất kết nối mạng. Thao tác chưa được gửi; thử lại khi có mạng.'); };
 

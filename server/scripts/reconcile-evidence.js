@@ -6,9 +6,13 @@ import { readConfig } from '../src/config.js';
 import { createPool } from '../src/db.js';
 import { inspectEvidenceImage } from '../src/evidence-image.js';
 import { configuredBlobStore } from '../src/blob-store.js';
+import { inspectContextAccess, liveActor, lockContext, targetIdForEvidenceRow } from '../src/evidence-contexts.js';
 
 // Trusted maintenance only. Not exposed through HTTP. Reconciles PENDING evidence left by a crash between
-// the storage PUT and the finalizing commit. Lock order matches normal finalization: case, then evidence.
+// the storage PUT and the finalizing commit, for all four contexts (DISPUTE, INSPECTION, SHIFT, ACCEPTANCE).
+// Reconcile/HTTP eligibility acquires account.lock_user_roles(user_id) after the case locks and before reading
+// account.user_roles, serializing with role mutations through COMMIT without write privileges on user_roles.
+// Lock order matches normal finalization: context row (package then booking for booking-based contexts), user role lock, then evidence.
 // ponytail: sequential rows, no concurrency, no storage retry. Ceiling: one slow blob delays the batch.
 // Upgrade: bounded worker pool with per-row timeouts when backlogs exceed the cap.
 // ponytail: blob_version stays NULL because BlobStore.get does not return a version id.
@@ -30,8 +34,9 @@ function checkOptions({ limit = 20, minAgeMs = MIN_AGE_MS } = {}) {
 
 async function candidates(pool, { limit, minAgeMs }) {
   const { rows } = await pool.query(
-    `SELECT id, dispute_id, uploader_id, content_type, byte_size, width, height, sha256, object_key FROM dispatch.evidence
-     WHERE status='PENDING' AND ${AGE_SQL} ORDER BY created_at, id LIMIT $1`,
+    `SELECT id, context_type, dispute_id, booking_id, shift_id, uploader_id, content_type, byte_size, width, height, sha256, object_key
+       FROM dispatch.evidence
+      WHERE status='PENDING' AND ${AGE_SQL} ORDER BY created_at, id LIMIT $1`,
     [limit, minAgeMs],
   );
   return rows;
@@ -58,17 +63,22 @@ async function inspectObject(store, row) {
 
 // Returns 'uploaded' | 'failed' | 'skipped'. Throws on any DB error, including an unknown COMMIT outcome.
 async function settle(pool, row, object, minAgeMs) {
+  const contextType = row.context_type || 'DISPUTE';
+  const targetId = targetIdForEvidenceRow({ ...row, context_type: contextType });
   const db = await pool.connect();
   let broken = false;
   try {
     await db.query('BEGIN');
-    const dispute = (await db.query('SELECT status FROM dispatch.disputes WHERE id=$1 FOR UPDATE', [row.dispute_id])).rows[0];
+    // Case locks first, roles second: a revocation committed while this run waited for the locks must fail closed.
+    await lockContext(db, contextType, targetId);
+    const actor = await liveActor(db, row.uploader_id);
+    const { row: contextRow, scope } = await inspectContextAccess(db, contextType, targetId, actor);
     const evidence = (await db.query(`SELECT status, ${AGE_SQL} AS old FROM dispatch.evidence WHERE id=$1 FOR UPDATE`, [row.id, minAgeMs])).rows[0];
-    if (!dispute || !evidence || evidence.status !== 'PENDING' || !evidence.old) {
+    if (!contextRow || !evidence || evidence.status !== 'PENDING' || !evidence.old) {
       await db.query('ROLLBACK');
       return 'skipped';
     }
-    const upload = object.state === 'valid' && dispute.status === 'OPEN';
+    const upload = object.state === 'valid' && scope.canUpload;
     if (upload) {
       await db.query("UPDATE dispatch.evidence SET status='UPLOADED', etag=$2, uploaded_at=clock_timestamp() WHERE id=$1 AND status='PENDING'", [row.id, object.etag]);
     } else {

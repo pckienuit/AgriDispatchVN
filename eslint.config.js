@@ -1,7 +1,7 @@
 import js from '@eslint/js';
 
 export default [
-  { ignores: ['node_modules/**', 'coverage/**'] },
+  { ignores: ['node_modules/**', 'coverage/**', 'web/v2/vendor/**'] },
   js.configs.recommended,
   {
     files: ['**/*.js'],

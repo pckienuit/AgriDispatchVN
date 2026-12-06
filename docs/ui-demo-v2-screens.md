@@ -12,7 +12,7 @@ Nguồn demo: agri-rent-demo.vercel.app (khớp commit 0ff353c). Sản phẩm: A
 | C-06 | chung |  | Chi tiết dịch vụ công khai | DEV-14 | 3 | Có API, port giao diện | #services/:id | Không có trong 52 màn demo. Khách bấm đặt thì sang C-01 rồi quay lại đây. |
 | F-01 | nong-dan | Có | Trang chính | FR-21 | 6 | Có nền, mở rộng API/DB | Không có | Cần API tổng hợp đơn đang chạy và việc cần làm. |
 | F-02 | nong-dan | Có | Danh sách thửa ruộng | MOD-01 | 2 | Có API, port giao diện | #fields | Thửa hiện chỉ có tên, địa phương, m². |
-| F-03 | nong-dan | Có | Thêm thửa | FR-05, FR-06, FR-07 | 6 | Có nền, mở rộng API/DB | #fields (form m²) | Cần lưu ranh thửa, kiểm tự cắt/chồng lấn, nhập nhanh, nhờ HTX vẽ. |
+| F-03 | nong-dan | Có | Thêm thửa | FR-05, FR-06, FR-07 | 6 | Có nền, mở rộng API/DB | #fields (form m²) | Đã vẽ và sửa ranh trên bản đồ (Leaflet, DEV-23), kiểm tự cắt, mở lại bằng `F-03?id=`. Còn thiếu: kiểm chồng lấn, nhờ HTX vẽ. |
 | F-04 | nong-dan |  | Đường vào và đất ruộng | FR-08 | 3 | Có nền, mở rộng API/DB | Không có | Thuộc tính đường vào, cầu, đất lún. |
 | F-05 | nong-dan | Có | Đặt dịch vụ | FR-09, FR-10 | 3 | Có nền, mở rộng API/DB | #request/:id | Thiếu giống lúa, ngày sạ, ngày gặt dự kiến, cửa thời vụ. |
 | F-06 | nong-dan | Có | Bảng giá trước khi xác nhận | FR-11 | 3 | Có nền, mở rộng API/DB | Giá/ha x diện tích | Phụ phí sình lầy, lúa đổ chưa có; mức phí là giả định. |
@@ -44,8 +44,8 @@ Nguồn demo: agri-rent-demo.vercel.app (khớp commit 0ff353c). Sản phẩm: A
 | O-07 | tho-lai |  | Hoàn thành và nhận tiền công | AC-OP-08 | 2 | Có nền, mở rộng API/DB | Không có | Ghi nhận hoàn thành và nhận tiền công. |
 | O-08 | tho-lai |  | Hồ sơ kỹ năng | AC-OP-01, AC-OP-09 | 2 | Có nền, mở rộng API/DB | Không có | Hồ sơ kỹ năng tự khai và đã xác minh. |
 | H-01 | htx |  | Tổng quan địa bàn | FR-04 | 2 | Chưa có, cần Kiên quyết | Không có | Địa bàn HTX chưa có trong DB. |
-| H-02 | htx | Có | Hàng chờ đơn | FR-09, FR-06 | 3 | Có API, port giao diện | #dispatch (đơn được ủy quyền) |  |
-| H-03 | htx | Có | Bàn gom cụm | FR-13, FR-14, FR-15 | 5 | Có nền, mở rộng API/DB | #dispatch (gom tay theo danh sách) | Cần bản đồ, ranh thửa, gợi ý gom có nhãn giả định. |
+| H-02 | htx | Có | Hàng chờ đơn | FR-09, FR-06 | 3 | Có API, port giao diện | #dispatch (đơn được ủy quyền) | Bản đồ tâm thửa theo bộ lọc (DEV-23); chỉ hiện thửa có ranh, có đồng ý vị trí và thuộc xã được giao. |
+| H-03 | htx | Có | Bàn gom cụm | FR-13, FR-14, FR-15 | 5 | Có nền, mở rộng API/DB | #dispatch (gom tay theo danh sách) | Bản đồ tâm thửa và gợi ý cụm theo km từ `/api/coop/cluster-suggestions` (DEV-23); HTX chọn cụm rồi tự tạo gói. Chưa vẽ ranh lên bản đồ HTX. |
 | H-04 | htx | Có | Thẩm định thực địa | FR-08, FR-12 | 3 | Chưa có, cần Kiên quyết | Không có | Bước HTX thẩm định thực địa trước khi bắt đầu ca. |
 | H-05 | htx | Có | Chào việc | FR-16 | 2 | Có nền, mở rộng API/DB | Gói mở cho mọi chủ máy | Demo có vòng chào việc và mở rộng bán kính. |
 | H-06 | htx |  | Giám sát hiện trường | FR-21 | 2 | Có API, port giao diện | #shifts (chỉ xem) | Không có vị trí máy. |

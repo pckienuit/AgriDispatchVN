@@ -40,12 +40,20 @@ code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .btn-row { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
 .auth-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-1); }
 .auth-links .btn { padding-inline: var(--sp-2); font-size: var(--fs-sm); text-decoration: underline; }
+.password-wrap { position: relative; }
+.password-wrap .input { padding-right: calc(var(--ctl-h-sm) + var(--sp-6)); }
+.password-wrap .input::-ms-reveal, .password-wrap .input::-ms-clear { display: none; }
+.password-toggle { position: absolute; top: 2px; right: 2px; bottom: 2px; min-height: 0; min-width: var(--ctl-h-sm); padding-inline: var(--sp-3); }
+.session-row { flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); }
+.session-row__side { flex: none; align-items: flex-start; }
 .list.account-roles a.item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--sp-1) var(--sp-2); }
 .account-roles a.item > .grow { grid-column: 1 / -1; grid-row: 2; overflow-wrap: anywhere; }
 .account-roles a.item > .badge { justify-self: start; }
 .seg.account-theme { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .seg.account-theme button { min-height: var(--touch); padding-inline: var(--sp-2); }
 .service-catalog :is(.item__title, h2) { text-wrap: pretty; }
+.service-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); }
+.service-title { display: inline-flex; align-items: center; gap: var(--sp-2); }
 .catalog-price { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-2) var(--sp-4); margin: 0; padding-block: var(--sp-3); border-block: 1px solid var(--line); }
 .catalog-price dd { margin: 0; font-weight: 600; }
 .catalog-price__amount { font-size: var(--t-24); font-variant-numeric: tabular-nums; }
@@ -174,6 +182,12 @@ body { min-height: 100dvh; display: flex; flex-direction: column; }
 .nav a:hover { background: var(--surface-2); color: var(--ink); }
 .topbar__who { margin-inline-start: auto; color: var(--ink-2); font-size: var(--fs-sm); min-width: 0; }
 .topbar__who .row { width: auto; min-width: 0; }
+/* 390px: back + bell + account sit on the brand row. The brand text ellipsizes instead of wrapping the header to 105px. */
+@media (max-width: 760px) {
+  .app--desk .topbar .topbar__in { flex-wrap: nowrap; gap: 4px var(--sp-2); }
+  .app--desk .topbar .brand { min-width: 0; flex: 0 1 auto; }
+  .app--desk .topbar .brand > span { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .shell-account, .topbar__back .btn { min-width: 44px; min-height: 44px; padding-inline: 8px; }
 .shell-account .ph { font-size: 24px; }
 .wrap { width: 100%; max-width: 1120px; min-width: 0; margin-inline: auto; padding: 24px var(--sp-4) var(--sp-6); }
@@ -268,3 +282,19 @@ body { min-height: 100dvh; display: flex; flex-direction: column; }
 .summary-line { max-width: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-1) 0; }
 .summary-line__sep { display: inline-block; margin: 0 .6em; }
 .summary-line strong { font-weight: 600; }
+
+/* Thông báo thời gian thực trên topbar và màn hình C-03 */
+.topbar__notif { flex: none; display: inline-flex; align-items: center; margin-inline-start: auto; }
+@media (min-width: 761px) { .nav + .topbar__notif { margin-inline-start: 0; } }
+.topbar__notif + .topbar__who { margin-inline-start: 0; }
+.shell-notif { position: relative; min-width: 44px; min-height: 44px; padding-inline: 8px; }
+.shell-notif .ph { font-size: 24px; }
+.notif-badge { position: absolute; top: 4px; right: 2px; display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; border: 2px solid var(--bg); background: var(--fb-danger-ink); color: var(--ink-inverse); font-size: 11px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.notif-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); }
+.notif-item { display: flex; flex-direction: column; gap: var(--sp-2); width: 100%; }
+.notif-item--unread { border-left: 4px solid var(--accent); padding-left: var(--sp-3); }
+.notif-item__top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--sp-2); }
+.notif-item__title { font-weight: 600; overflow-wrap: anywhere; min-width: 0; flex: 1 1 200px; }
+.notif-item__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.notif-item__actions .btn { min-height: 44px; }
+.bank-account-toggle { min-height: 44px; padding-block: 10px; cursor: pointer; scroll-margin-block: 80px; }

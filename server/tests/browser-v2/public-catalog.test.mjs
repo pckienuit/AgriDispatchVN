@@ -19,6 +19,15 @@ const log = (...args) => console.log('[public-catalog]', ...args);
 const SHOTS = process.env.PUBLIC_CATALOG_SHOTS || (await mkdtemp(join(tmpdir(), 'agri-public-catalog-shots-')));
 const PASSWORD = 'TestPass!12345';
 const PHONE = '0914000002';
+const PROVIDER_PHONE = '0914000003';
+const REAL_NAME = 'Gặt lúa thử nghiệm có giá thật';
+// What C-05 must show per service: icon from machineType (or the seed code), chip only from the API dataLabel.
+const EXPECTED = [
+  ['Cày, xới đất bằng máy kéo (giả lập)', 'ph-tractor', 'Giá mô phỏng'],
+  ['Gặt lúa bằng máy gặt đập liên hợp (giả lập)', 'ph-plant', 'Giá mô phỏng'],
+  ['Phun thuốc bằng drone (giả lập)', 'ph-drone', 'Giá mô phỏng'],
+  [REAL_NAME, 'ph-plant', 'Giá thật'],
+];
 const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
 const pool = createPool(db.url);
 const servers = [];
@@ -71,7 +80,9 @@ async function runFlow(width, { empty }) {
   await b.go(`${origin}/v2/#/chung/C-05`);
   await b.waitFor("!!document.querySelector('a.item')");
   assert.match(await hash(), /^#\/chung\/C-05/, `${tag} catalog redirected a guest`);
-  assert.equal(await b.ev("document.body.innerText.includes('Giá mô phỏng')"), true, `${tag} catalog hides the synthetic price label`);
+  const shown = await b.ev(`[...document.querySelectorAll('a.item')].map((a) => [a.querySelector('.item__title').textContent,
+    [...a.querySelector('.ph').classList].find((c) => c.startsWith('ph-')), a.querySelector('.badge')?.textContent])`);
+  assert.deepEqual([...shown].sort(), [...EXPECTED].sort(), `${tag} catalog icons or price chips`);
   await layoutOk(`c05-guest-${tag}`);
   await b.shot(join(SHOTS, `c05-guest-${width}.png`));
 
@@ -104,6 +115,16 @@ async function runFlow(width, { empty }) {
   await b.waitFor("location.hash.startsWith('#/nong-dan/F-05')");
   assert.match(await hash(), /service=/, `${tag} order link lost the service`);
 
+  // The real-labelled service keeps its chip and icon on the detail card.
+  await b.hash('#/chung/C-05');
+  await b.waitFor("!!document.querySelector('a.item')");
+  await b.ev(`[...document.querySelectorAll('a.item')].find((a) => a.querySelector('.item__title').textContent === ${JSON.stringify(REAL_NAME)}).click()`);
+  await b.waitText('Nguồn giá');
+  assert.deepEqual(await b.ev("[document.querySelector('.catalog-price .badge').textContent, !!document.querySelector('.service-title .ph-plant')]"),
+    ['Giá thật', true], `${tag} detail chip or icon`);
+  await layoutOk(`c06-real-${tag}`);
+  await b.shot(join(SHOTS, `c06-real-${width}.png`));
+
   // Unknown and malformed ids show the not-found state, not a crash.
   await b.hash('#/chung/C-06?id=00000000-0000-4000-8000-000000000000');
   await b.waitText('Không tìm thấy dịch vụ');
@@ -126,6 +147,19 @@ try {
 
   for (const width of [390, 1440]) await runFlow(width, { empty: true });
   await seedCatalog(pool);
+  // One service created through the API gets the server's real-labelled tag; the client never decides it.
+  const provider = await fetch(`${origin}/api/auth/register`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: PROVIDER_PHONE, password: PASSWORD, name: 'Thử chủ máy C-05' }),
+  }).then((r) => r.json());
+  await pool.query("INSERT INTO account.user_roles(user_id, role) VALUES ($1, 'provider') ON CONFLICT DO NOTHING", [provider.user.id]);
+  const { token } = await fetch(`${origin}/api/auth/login`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone: PROVIDER_PHONE, password: PASSWORD }),
+  }).then((r) => r.json());
+  const created = await fetch(`${origin}/api/services`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ name: REAL_NAME, unit: 'ha', pricePerHaVnd: '1500000', machineType: 'harvester' }),
+  });
+  assert.equal(created.status, 201, 'create real-labelled service');
   for (const width of [390, 1440]) await runFlow(width, { empty: false });
 
   // API down: the catalog says so in Vietnamese and offers a retry instead of a blank page.

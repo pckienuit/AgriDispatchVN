@@ -12,7 +12,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     services:
       postgres:
         image: postgres:17-alpine
@@ -50,7 +50,18 @@ jobs:
           "$chrome" --version
           printf 'CHROMIUM_BIN=%s\n' "$chrome" >> "$GITHUB_ENV"
       - run: npm run test:btth5
-      - run: npm run test:browser:v2
+      - name: Aggregate production matrix gate (all browser-v2 suites + fail-closed report)
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: npm run test:production-matrix -- --mode all --out "${{ runner.temp }}/agri-production-matrix-results"
+      - name: Upload production matrix report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-matrix-${{ github.sha }}
+          path: ${{ runner.temp }}/agri-production-matrix-results
+          if-no-files-found: warn
+          retention-days: 14
       - run: docker build -f infra/Dockerfile -t agridispatch-vn:ci .
       - run: docker build --target test -f infra/Dockerfile -t agridispatch-vn:test .
       - run: docker build -f infra/Function.Dockerfile -t agridispatch-thumbnail:ci .

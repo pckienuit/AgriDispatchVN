@@ -199,8 +199,18 @@ test('HTX suggestions use spherical diameters, enforce scope and never write boo
   assert.deepEqual(new Set(short.data.items[0].members.map((m) => m.bookingId)), new Set([a, b]));
   assert.deepEqual((await call('GET', `${clustersPath}?minAreaHa=4`, 'coop')).data.items, []);
   assert.deepEqual((await call('GET', clustersPath, 'otherCoop')).data.items, []);
+  // H-02 map: the queue exposes a centroid only under the same consent and territory gate.
+  const queue = async () => {
+    const res = await call('GET', '/api/dispatch/bookings?limit=100', 'coop');
+    assert.equal(res.cache, 'no-store');
+    return new Map(res.data.items.map((i) => [i.id, i.centroid]));
+  };
+  const located = await queue();
+  assert.deepEqual(located.get(a), first.members.find((m) => m.bookingId === a).centroid);
+  assert.equal([...located.values()].filter((c) => c === null).length, 1, 'only the field without a boundary has no centroid');
   await pool.query('UPDATE dispatch.commune_territories SET removed_at=now(), removed_by=$1 WHERE coop_id=$2', [people.admin.id, people.coop.id]);
   assert.deepEqual((await call('GET', clustersPath, 'coop')).data.items, []);
+  assert.ok([...(await queue()).values()].every((c) => c === null), 'no centroid once the territory is removed');
   assert.deepEqual(await snapshot(), before);
 });
 

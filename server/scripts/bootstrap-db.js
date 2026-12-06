@@ -304,10 +304,15 @@ export async function bootstrapDatabase(pool, { roles = DEFAULT_ROLES, passwords
 
     // Cross-schema reads in dispatch/disputes/evidence/postponement/remedies:
     // - account.users: id and name only (never email or password_hash).
-    // - account.user_roles: SELECT for EXISTS / role checks and trigger guards.
+    // - account.user_roles: SELECT for EXISTS / role checks and trigger guards, plus lock_user_roles(uuid)
+    //   so cross-schema finalization can serialize with role mutations through COMMIT without write grants.
     await client.query(`GRANT USAGE ON SCHEMA account TO ${qBook}`);
     await client.query(`GRANT SELECT (id, name) ON TABLE account.users TO ${qBook}`);
     await client.query(`GRANT SELECT ON TABLE account.user_roles TO ${qBook}`);
+    const roleLockFn = await client.query("SELECT to_regprocedure('account.lock_user_roles(uuid)') AS reg");
+    if (roleLockFn.rows[0]?.reg) {
+      await client.query(`GRANT EXECUTE ON FUNCTION account.lock_user_roles(uuid) TO ${qBook}`);
+    }
 
     // Ensure future tables/sequences/functions created by this migrator do not silently grant wide access.
     const qMigrator = `"${migrator.replace(/"/g, '""')}"`;

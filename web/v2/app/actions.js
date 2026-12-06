@@ -18,9 +18,14 @@ const V2_MESSAGES = {
   FORBIDDEN: 'Tài khoản này không có quyền làm thao tác này.',
   INVALID_STATE: 'Trạng thái đã đổi. Tải lại để xem tình hình mới nhất.',
   VERSION_CONFLICT: 'Nội dung vừa được người khác cập nhật. Tải lại rồi thử lại.',
+  INVALID_REQUEST: 'Thông tin chưa hợp lệ. Kiểm tra lại rồi gửi.',
+  INVALID_OTP: 'Mã không đúng, đã hết hạn, đã dùng hoặc đã hết lượt thử. Bấm Gửi lại mã để nhận mã mới.',
 };
 
 export function errorText(error) {
+  if (error instanceof ApiError && error.code === 'RATE_LIMITED' && error.retryAfter > 0) {
+    return `Bạn thử quá nhiều lần. Thử lại sau khoảng ${Math.ceil(error.retryAfter / 60)} phút.`;
+  }
   if (error instanceof ApiError && Object.hasOwn(V2_MESSAGES, error.code)) return V2_MESSAGES[error.code];
   return messageForError(error);
 }

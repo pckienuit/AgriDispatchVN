@@ -39,7 +39,35 @@ const expiryLabel = (value) => {
   return Number.isFinite(ms) ? ['Hạn cọc', ui.fmt.dateTime(ms)] : null;
 };
 
-function vietqrCard(ctx, id) {
+const leftText = (ms) => {
+  const s = Math.floor(ms / 1000);
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  return hh ? `${hh} giờ ${mm} phút` : `${mm} phút ${s % 60} giây`;
+};
+
+// Counts down to the server's expiresAt. At zero the QR and report form hide locally and the farmer reloads to read
+// the server state; no automatic reload, so a device clock that disagrees with the server cannot cause a loop.
+function deadline(ctx, expiresAt, onExpire) {
+  if (ctx?.stale?.()) return null;
+  const end = Date.parse(expiresAt);
+  if (!Number.isFinite(end)) return null;
+  let fired = false;
+  // The timer span does not wrap, so the long deadline date stays outside it for 390 px screens.
+  const when = h('span', null, ` (hạn ${ui.fmt.dateTime(end)})`);
+  return h('span', null, ui.countdown(() => end - Date.now(), '', (ms) => {
+    if (ctx?.stale?.()) return '';
+    if (ms > 0) return `Còn ${leftText(ms)}`;
+    if (!fired) {
+      fired = true;
+      when.textContent = ` lúc ${ui.fmt.dateTime(end)}`;
+      globalThis.queueMicrotask(() => { if (!ctx?.stale?.()) onExpire?.(); });
+    }
+    return 'Đã hết hạn';
+  }), when);
+}
+
+function vietqrCard(ctx, id, onExpire) {
   const result = h('div', { class: 'stack-sm', 'aria-live': 'polite' });
   const issue = apiButton({
     label: 'Hiện mã VietQR',
@@ -55,8 +83,9 @@ function vietqrCard(ctx, id) {
         ui.kv([
           ['Ngân hàng', vietqr.bankName || vietqr.bankBin], ['Chủ tài khoản', vietqr.accountHolder],
           ['Số tài khoản', vietqr.accountNumber], ['Số tiền', money(vietqr.amountVnd)],
-          ['Nội dung chuyển khoản', vietqr.description], expiryLabel(expiresAt),
+          ['Nội dung chuyển khoản', vietqr.description], ['Hạn cọc', deadline(ctx, expiresAt, onExpire) ?? 'Chưa rõ'],
         ]),
+        vietqr.notice ? h('p', { class: 'small muted' }, vietqr.notice) : null,
       );
       issue.hidden = true;
     },
@@ -72,12 +101,14 @@ export async function farmerDepositScreen(ctx) {
   try {
     view = await get(ctx, depositPath(id));
   } catch (error) {
+    if (ctx.stale()) return h('div');
     if (error instanceof ApiError && error.status === 404) {
-      if (!ctx.stale()) ui.clearToasts();
+      ui.clearToasts();
       return ui.empty({ title: 'Không tìm thấy đơn', text: 'Đơn không tồn tại hoặc không thuộc tài khoản này.', action: back });
     }
     throw error;
   }
+  if (ctx.stale()) return h('div');
   const { snapshot, permissions, htxCallConfirmation, deposit } = view;
   const form = permissions.canReport ? apiForm({
     fields: [ui.field({ label: 'Mã tham chiếu', input: ui.input({ name: 'reference', maxlength: 64 }), hint: '4-64 ký tự: chữ không dấu, số, dấu chấm, gạch ngang hoặc gạch dưới.' })],
@@ -89,23 +120,107 @@ export async function farmerDepositScreen(ctx) {
     },
     onDone: () => ctx.rerender(),
   }) : null;
+  const expiredBox = h('div', { class: 'stack-sm', hidden: true });
+  const qrCard = form ? vietqrCard(ctx, id, expire) : null;
+  const reportCard = form ? ui.card({ title: 'Báo chuyển cọc', body: form }) : null;
+  function expire() {
+    if (ctx.stale()) return;
+    if (qrCard) qrCard.hidden = true;
+    if (reportCard) reportCard.hidden = true;
+    expiredBox.replaceChildren(
+      ui.note({ tone: 'warn', text: 'Đã đến hạn chuyển cọc. Không chuyển theo mã cũ; tải lại để xem trạng thái máy chủ ghi nhận.' }),
+      ui.button({ label: 'Tải lại trạng thái cọc', kind: 'secondary', icon: 'arrows-clockwise', onClick: () => ctx.rerender() }));
+    expiredBox.hidden = false;
+  }
+  const running = view.expiresAt && deposit?.status !== 'CONFIRMED' && permissions.blockReason !== 'DEPOSIT_EXPIRED';
   return h('div', { class: 'stack' },
-    ui.screenHead({ title: 'Cọc ngoài hệ thống', actions: [back] }),
+    h('div', { class: 'row row--between' }, h('span', { class: 'small muted' }, 'Theo dõi hạn và báo chuyển cọc'), back),
     ui.note({ tone: 'info', text: 'Ứng dụng chỉ ghi nhận xác nhận của hai bên. Không giữ tiền, không kiểm tra giao dịch ngân hàng.' }),
     ui.card({ title: 'Tình trạng cọc', body: h('div', { class: 'stack-sm' },
       status(view),
       ui.kv([
         ['Mức cọc giả định', `${snapshot.depositRatePercent}% (${money(snapshot.expectedDepositVnd)})`],
         deposit ? ['Số tiền đã báo', money(deposit.amountVnd)] : null,
-        expiryLabel(view.expiresAt),
+        running ? ['Hạn cọc', deadline(ctx, view.expiresAt, expire)] : expiryLabel(view.expiresAt),
         htxCallConfirmation?.confirmed ? ['Cuộc gọi', 'HTX đã xác nhận'] : null,
       ]),
       deposit?.status === 'CONFIRMED' ? h('p', { class: 'muted' }, 'Khoản cọc đã xác nhận được trừ khi quyết toán.') : null,
-      permissions.blockReason && !deposit?.confirmedAt ? h('p', { class: 'muted' }, blocked[permissions.blockReason] || 'Hiện chưa thể ghi nhận cọc.') : null,
+      permissions.blockReason && !deposit?.confirmedAt
+        ? ui.note({ tone: 'warn', text: `${blocked[permissions.blockReason] || 'Hiện chưa thể ghi nhận cọc.'}${deposit ? '' : ' Chưa hiện mã VietQR và chưa nhận báo chuyển cọc.'}` }) : null,
       !form && !deposit && !permissions.blockReason ? h('p', { class: 'muted' }, 'Tài khoản này không thể báo chuyển cọc cho đơn.') : null,
+      expiredBox,
     ) }),
-    form ? vietqrCard(ctx, id) : null,
-    form ? ui.card({ title: 'Báo chuyển cọc', body: form }) : null);
+    qrCard,
+    reportCard);
+}
+
+const BANK_PATH = '/api/provider/bank-account';
+// Same rules as the API (docs/api-contracts/dev-25-30-vietqr-rules.md); the server stays the authority.
+export function bankAccountInput(values) {
+  const text = (name) => String(values.get(name) ?? '').trim();
+  const input = { bankBin: text('bankBin'), bankName: text('bankName'), accountNumber: text('accountNumber'), accountHolder: text('accountHolder') };
+  if (!/^\d{6}$/.test(input.bankBin)) return { error: 'Mã BIN ngân hàng gồm đúng 6 chữ số.' };
+  if (!/^[A-Za-z0-9]{4,34}$/.test(input.accountNumber)) return { error: 'Số tài khoản gồm 4 đến 34 chữ hoặc số, không dấu cách.' };
+  for (const [key, label] of [['bankName', 'Tên ngân hàng'], ['accountHolder', 'Tên chủ tài khoản']]) {
+    if (!input[key] || [...input[key]].length > 120 || /\p{Cc}/u.test(input[key])) return { error: `${label} cần từ 1 đến 120 ký tự.` };
+  }
+  return { input };
+}
+
+// P-07: where the provider sets the account that F-09 turns into a VietQR. Returns null-free card in every state.
+export async function bankAccountCard(ctx) {
+  const title = 'Tài khoản nhận cọc';
+  let account;
+  try {
+    account = (await get(ctx, BANK_PATH)).bankAccount;
+  } catch (error) {
+    if (ctx.stale()) return h('div');
+    return ui.card({ title, body: loadError(ctx, error) });
+  }
+  if (ctx.stale()) return h('div');
+  const field = (name, label, attrs, hint) => ui.field({ label, hint, required: true,
+    input: ui.input({ name, value: account?.[name] ?? '', autocomplete: 'off', ...attrs }) });
+  const form = apiForm({
+    fields: [
+      field('bankBin', 'Mã BIN ngân hàng', { inputmode: 'numeric', maxlength: 6 }, '6 chữ số theo danh sách ngân hàng NAPAS, ví dụ 970436.'),
+      field('bankName', 'Tên ngân hàng', { maxlength: 120 }),
+      field('accountNumber', 'Số tài khoản', { maxlength: 34 }, 'Chỉ chữ không dấu và số.'),
+      field('accountHolder', 'Tên chủ tài khoản', { maxlength: 120 }),
+    ],
+    submitLabel: account ? 'Lưu thay đổi tài khoản' : 'Lưu tài khoản nhận cọc',
+    submitKind: 'secondary',
+    async run(values) {
+      const { input, error } = bankAccountInput(values);
+      if (error) throw new Error(error);
+      return ctx.api.request('PUT', BANK_PATH, { auth: true, body: input });
+    },
+    onDone() {
+      ctx.toast('Đã lưu tài khoản nhận cọc', 'ok');
+      ctx.rerender();
+    },
+  });
+  return ui.card({
+    title,
+    subtitle: 'Nông dân quét mã VietQR sinh từ tài khoản này để chuyển cọc trực tiếp cho bạn. Ứng dụng không giữ tiền và không đối chiếu với ngân hàng.',
+    body: h('div', { class: 'stack-sm' },
+      account
+        ? ui.kv([['Đang dùng', `${account.bankName} · ${account.accountNumber} · ${account.accountHolder}`], ['Cập nhật', ui.fmt.dateTime(Date.parse(account.updatedAt))]])
+        : ui.note({ tone: 'warn', text: 'Chưa có tài khoản nhận cọc nên nông dân chưa thể lấy mã VietQR.' }),
+      h('details', { open: !account },
+        h('summary', { class: 'bank-account-toggle' }, account ? 'Sửa tài khoản nhận cọc' : 'Nhập tài khoản nhận cọc'),
+        form)),
+  });
+}
+
+// P-01 reminder only; the form itself lives in P-07. A failed read stays silent so the feed still loads.
+export async function bankAccountReminder(ctx) {
+  try {
+    if ((await get(ctx, BANK_PATH)).bankAccount) return null;
+  } catch {
+    return null;
+  }
+  return ui.note({ tone: 'warn', text: 'Bạn chưa khai báo tài khoản nhận cọc, nông dân chưa thể lấy mã VietQR cho các gói bạn nhận.',
+    action: ui.button({ label: 'Khai báo tài khoản', kind: 'secondary', size: 'sm', href: ctx.url('chu-may', 'P-07') }) });
 }
 
 export async function coopDepositCallCard(ctx, packageId) {
@@ -113,8 +228,10 @@ export async function coopDepositCallCard(ctx, packageId) {
   try {
     view = await get(ctx, callPath(packageId));
   } catch (error) {
+    if (ctx.stale()) return h('div');
     return ui.card({ title: 'Cuộc gọi xác nhận cọc', body: loadError(ctx, error) });
   }
+  if (ctx.stale()) return h('div');
   return ui.card({ title: 'Cuộc gọi xác nhận cọc', body: view.confirmed
     ? h('p', null, 'HTX đã xác nhận cuộc gọi')
     : view.canConfirm
@@ -148,6 +265,7 @@ export async function providerDepositList(ctx, bookingIds) {
         onDone: () => ctx.rerender(),
       }) : null);
   }));
+  if (ctx.stale()) return h('div');
   return ui.card({
     title: 'Cọc ngoài hệ thống',
     subtitle: 'Bản ghi của hai bên, không phải xác nhận từ ngân hàng.',

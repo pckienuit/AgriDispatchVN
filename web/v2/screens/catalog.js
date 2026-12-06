@@ -3,10 +3,19 @@
 import { ApiError } from '../../api.js';
 import { ui } from '../kit/ui.js';
 import { url } from '../app/routes.js';
+import { SERVICE_MACHINE_TYPE } from './provider.js';
 
 const h = ui.h;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PRICE_LABEL = { synthetic: 'Giá mô phỏng', 'real-labelled': 'Giá đã gắn nhãn dữ liệu thật' };
+// Chip text comes only from the API dataLabel; a missing or unknown label never reads as a real price.
+const PRICE_CHIP = { synthetic: ['Giá mô phỏng', 'outline', 'flask'], 'real-labelled': ['Giá thật', 'ok', 'seal-check'] };
+const UNLABELLED = ['Chưa có nhãn giá', 'idle', 'question'];
+export const priceChip = (dataLabel) => PRICE_CHIP[dataLabel] || UNLABELLED;
+
+// Seed services may have no machineType; their fixed code still names the machine. Anything else gets a generic icon.
+const MACHINE_ICON = { drone: 'drone', harvester: 'plant', tractor: 'tractor' };
+export const serviceIcon = (service) => MACHINE_ICON[service?.machineType || SERVICE_MACHINE_TYPE[service?.code]] || 'wrench';
+const chip = (service) => ui.badge(...priceChip(service.dataLabel));
 
 function price(service) {
   const n = Number(service.pricePerHaVnd);
@@ -38,8 +47,8 @@ async function catalog(ctx) {
   if (!items.length) return ui.empty({ icon: 'tractor', title: 'Chưa có dịch vụ nào đang mở', text: 'Danh mục sẽ hiện ở đây khi có dịch vụ được mở.' });
   const list = ui.list(items.map((s) => ui.listItem({
     title: s.name,
-    meta: `${price(s)}${PRICE_LABEL[s.dataLabel] ? `. ${PRICE_LABEL[s.dataLabel]}` : ''}`,
-    icon: 'tractor',
+    meta: h('span', { class: 'service-meta' }, price(s), chip(s)),
+    icon: serviceIcon(s),
     href: url('chung', 'C-06', { id: s.id }),
   })));
   list.classList.add('list--grid');
@@ -73,10 +82,11 @@ async function detail(ctx) {
   else if (ctx.user?.roles?.includes('farmer')) order = ui.button({ label: 'Đặt dịch vụ này', kind: 'primary', size: 'lg', block: true, icon: 'tractor', href: url('nong-dan', 'F-05', { service: service.id }) });
   else order = ui.banner({ tone: 'info', title: 'Đặt dịch vụ cần vai trò nông dân', text: 'Xin thêm vai trò ở mục Tài khoản.', action: ui.button({ label: 'Tài khoản và vai trò', href: url('chung', 'C-02') }) });
   return h('div', { class: 'stack service-catalog' },
-    ui.card({ title: service.name, body: h('div', { class: 'stack-sm' },
+    ui.card({ title: h('span', { class: 'service-title' }, ui.icon(serviceIcon(service)), service.name), body: h('div', { class: 'stack-sm' },
+      service.description ? h('p', null, service.description) : null,
       h('dl', { class: 'catalog-price' },
         h('div', null, h('dt', { class: 'small muted' }, 'Đơn giá'), h('dd', { class: 'catalog-price__amount' }, price(service))),
-        h('div', null, h('dt', { class: 'small muted' }, 'Nguồn giá'), h('dd', null, PRICE_LABEL[service.dataLabel] || 'Chưa ghi nhãn'))),
+        h('div', null, h('dt', { class: 'small muted' }, 'Nguồn giá'), h('dd', null, chip(service)))),
       h('p', { class: 'small muted' }, 'Nền tảng không giữ hay chuyển tiền. Việc đặt dịch vụ chỉ tạo đơn, chưa thỏa thuận giá hay điều máy.')) }),
     order);
 }
