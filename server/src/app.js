@@ -18,6 +18,7 @@ import { createDisputeRouter } from './disputes.js';
 import { createRemedyRouter } from './remedies.js';
 import { createActivityRouter } from './activity.js';
 import { createRequestContext } from './observability.js';
+import { isDbUnavailableError } from './db.js';
 import { createPostponementRouter } from './postponement.js';
 import { createEvidenceRouter } from './evidence.js';
 import { createRealtimeRouter } from './realtime-events.js';
@@ -140,6 +141,7 @@ export function createApp({ pool, accountServiceUrl, internalServiceToken, trust
     if (error.type === 'entity.too.large') return res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE' } });
     if (error.status >= 400 && error.status < 500) return res.status(error.status).json({ error: { code: 'INVALID_REQUEST' } });
     console.error('Request failed', { name: error.name, code: error.code });
+    if (isDbUnavailableError(error)) return res.status(503).json({ error: { code: 'DB_UNAVAILABLE' } });
     res.status(500).json({ error: { code: 'INTERNAL_ERROR' } });
   });
   return app;
