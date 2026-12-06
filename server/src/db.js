@@ -1,5 +1,28 @@
 import pg from 'pg';
 
+const POOL_TIMEOUT_MESSAGES = new Set([
+  'timeout exceeded when trying to connect',
+  'Connection terminated due to connection timeout',
+]);
+const DB_UNAVAILABLE_CODE = /^(08|57P01|53300|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH)/;
+
+export function normalizePoolError(error) {
+  if (
+    error instanceof Error
+    && error.name === 'Error'
+    && error.code === undefined
+    && POOL_TIMEOUT_MESSAGES.has(error.message)
+  ) {
+    return Object.assign(new Error('Database connection timeout', { cause: error }), { code: 'ETIMEDOUT' });
+  }
+  return error;
+}
+
+export function isDbUnavailableError(error) {
+  const code = typeof error?.code === 'string' ? error.code : '';
+  return DB_UNAVAILABLE_CODE.test(code);
+}
+
 export function databaseOptions(databaseUrl) {
   const invalid = () => new TypeError('Invalid database connection configuration');
   let url;
@@ -26,5 +49,22 @@ export function createPool(databaseUrl, { statementTimeout = 5000 } = {}) {
     query_timeout: statementTimeout + 1000,
   });
   pool.on('error', (error) => console.error('Idle database connection failed', { name: error.name, code: error.code }));
+  const rawConnect = pool.connect.bind(pool);
+  pool.connect = (cb) => {
+    if (typeof cb === 'function') {
+      return rawConnect((err, client, done) => cb(err ? normalizePoolError(err) : err, client, done));
+    }
+    return rawConnect().catch((err) => { throw normalizePoolError(err); });
+  };
+  const rawQuery = pool.query.bind(pool);
+  pool.query = (text, values, cb) => {
+    if (typeof values === 'function') {
+      return rawQuery(text, (err, res) => values(err ? normalizePoolError(err) : err, res));
+    }
+    if (typeof cb === 'function') {
+      return rawQuery(text, values, (err, res) => cb(err ? normalizePoolError(err) : err, res));
+    }
+    return rawQuery(text, values).catch((err) => { throw normalizePoolError(err); });
+  };
   return pool;
 }
