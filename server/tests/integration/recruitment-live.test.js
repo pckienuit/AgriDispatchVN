@@ -6,6 +6,7 @@ import { createApp } from '../../src/app.js';
 import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 
 test('real account roles protect recruitment and concurrent HTTP accepts consume one slot', async (t) => {
   const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
@@ -21,20 +22,25 @@ test('real account roles protect recruitment and concurrent HTTP accepts consume
     const server = app.listen(0, '127.0.0.1'); servers.push(server); await once(server, 'listening');
     return `http://127.0.0.1:${server.address().port}`;
   };
-  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret }));
+  const webhook = await startOtpWebhook();
+  t.after(() => webhook.close());
+  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, otpEnv: webhook.otpEnv }));
   const url = await listen(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: secret }));
   const post = async (path, body, token) => {
     const response = await fetch(url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() };
   };
   const session = async (name, role) => {
-    const email = name + '@example.com'; const password = 'synthetic-test-passphrase';
-    const registered = await post('/api/auth/register', { email, name, password });
-    assert.equal(registered.status, 201);
-    // Test fixture only: a trusted admin grant, never a client-provided role.
-    if (role !== 'farmer') await pool.query('INSERT INTO account.user_roles(user_id,role) VALUES($1,$2)', [registered.body.user.id, role]);
-    const login = await post('/api/auth/login', { email, password });
-    assert.equal(login.status, 200); return login.body.token;
+    const idInput = syntheticIdentity(name, { prefix: 'recr', password: 'synthetic-test-passphrase' });
+    const created = await createVerifiedSession(url, {
+      ...idInput,
+      email: `${name}@example.com`,
+      name,
+      pool,
+      roles: role === 'farmer' ? [] : [role],
+      webhook,
+    });
+    return created.token;
   };
   const provider = await session('synthetic-provider', 'provider');
   const operators = await Promise.all([session('synthetic-operator-a', 'operator'), session('synthetic-operator-b', 'operator')]);

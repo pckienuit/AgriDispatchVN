@@ -2,7 +2,7 @@
 // Restore the same-origin HttpOnly session in parallel with public routes.
 import { createApiClient } from '../../api.js';
 import { ui } from '../kit/ui.js';
-import { ROLES, codeAllowedInRole, homeSlugFor, navFor, parseHash, url } from './routes.js';
+import { ROLES, codeAllowedInRole, consumeResetTokenFromLocation, homeSlugFor, navFor, parseHash, url } from './routes.js';
 import { errorText } from './actions.js';
 import { createNotificationController, installTopbarHook } from './notification-stream.js';
 import { registry } from './registry.js';
@@ -19,6 +19,19 @@ const isPublic = (route) => route.role?.slug === 'chung' && PUBLIC.has(route.cod
 const session = { user: null, timer: null };
 let sessionRevision = 0;
 let restoring = null;
+let pendingResetToken = null;
+
+function consumeResetToken() {
+  const token = consumeResetTokenFromLocation(loc, globalThis.history);
+  if (token) pendingResetToken = token;
+}
+
+function clearLocalSession() {
+  sessionRevision++;
+  session.user = null;
+  globalThis.clearTimeout(session.timer);
+  notif.resetAll();
+}
 const api = createApiClient({
   useSessionCookie: true,
   onUnauthorized: () => {
@@ -88,7 +101,7 @@ function homeHash() {
   return first ? first.href : url('chung', 'C-02');
 }
 
-function frame(route, screen, body, action) {
+function frame(route, screen, body, action, titleOverride) {
   const role = route.role;
   const code = screen?.code;
   const nav = navFor(role.slug, code, built);
@@ -97,7 +110,7 @@ function frame(route, screen, body, action) {
   const back = screen?.back ?? (nav.length
     ? (isRoot ? null : { href: (current || nav[0]).href })
     : (session.user && code !== 'C-02' ? { href: homeHash(), label: 'Về trang chính' } : null));
-  const title = role.frame === 'mobile' ? screen?.title || 'Không tìm thấy' : null;
+  const title = role.frame === 'mobile' ? titleOverride || screen?.title || 'Không tìm thấy' : null;
   const who = session.user && code !== 'C-02' ? h('a', {
     class: 'btn btn--ghost shell-account', href: url(role.slug, 'C-02'), 'aria-label': 'Tài khoản', title: session.user.name,
   }, ui.icon('user')) : null;
@@ -116,6 +129,7 @@ let lastHash = null;
 
 function makeCtx(route, screen, mySeq) {
   let actionNode = null;
+  let titleOverride = null;
   const hash = loc.hash;
   const ctx = {
     code: screen.code,
@@ -127,13 +141,29 @@ function makeCtx(route, screen, mySeq) {
     user: session.user,
     built,
     notif,
-    session: { signIn, signOut, logout, refreshUser, homeHash, isSignedIn: () => Boolean(session.user) },
+    session: { signIn, signOut, clearLocalSession, logout, refreshUser, homeHash, isSignedIn: () => Boolean(session.user) },
+    authReset: {
+      hasToken: () => Boolean(pendingResetToken),
+      getToken: () => pendingResetToken,
+      clearToken: () => { pendingResetToken = null; },
+    },
     url,
     go: (targetHash) => { if (mySeq === seq) loc.hash = targetHash; },
     rerender: () => { if (mySeq === seq) render(true); },
     stale: () => mySeq !== seq || loc.hash !== hash,
     toast: ui.toast,
     mounted: false,
+    setTitle(title) {
+      const nextTitle = typeof title === 'string' && title.trim() ? title.trim() : null;
+      if (nextTitle === titleOverride) return;
+      titleOverride = nextTitle;
+      if (ctx.stale() || !ctx.mounted) return;
+      const heading = mount.querySelector('.mbar h1');
+      if (heading && route.role.frame === 'mobile') {
+        heading.textContent = titleOverride || screen.title || 'Không tìm thấy';
+      }
+    },
+    getTitle: () => titleOverride,
     setAction(node) {
       const old = actionNode;
       actionNode = node || null;
@@ -278,6 +308,9 @@ async function render(keepFocus) {
     loc.replace(url('chung', 'C-01', { tiep: hash.slice(1) }));
     return;
   }
+  if (route.code !== 'C-01' || route.params?.buoc !== 'dat-lai-mat-khau') {
+    pendingResetToken = null;
+  }
   if (route.role.apiRole && !session.user?.roles?.includes(route.role.apiRole)) {
     ui.closeOverlays();
     ui.dispose();
@@ -302,7 +335,7 @@ async function render(keepFocus) {
       if (!keepFocus) {
         // Take only the loading frame's timers and listeners aside, so timers the screen starts while loading survive.
         const t = ui._timers.length, c = ui._cleanups.length;
-        paint(frame(route, screen, ui.loading('Đang tải dữ liệu từ máy chủ'), null), focusMain, null, { loading: true });
+        paint(frame(route, screen, ui.loading('Đang tải dữ liệu từ máy chủ'), null, ctx.getTitle()), focusMain, null, { loading: true });
         const timers = ui._timers.splice(t), cleanups = ui._cleanups.splice(c);
         disposeLoading = () => {
           timers.forEach((id) => { globalThis.clearInterval(id); globalThis.clearTimeout(id); });
@@ -320,7 +353,7 @@ async function render(keepFocus) {
     disposeLoading?.();
   }
   if (ctx.stale()) return;
-  paint(frame(route, screen, body, ctx.getAction()), focusMain, restoreKey);
+  paint(frame(route, screen, body, ctx.getAction(), ctx.getTitle()), focusMain, restoreKey);
   currentRouteKey = routeKey;
   ctx.mounted = true;
 }
@@ -342,8 +375,12 @@ async function restoreSession() {
 }
 
 async function start() {
+  consumeResetToken();
   const publicEntry = isPublic(parseHash(loc.hash));
-  const onHashChange = () => render(false);
+  const onHashChange = () => {
+    consumeResetToken();
+    render(false);
+  };
   restoring = restoreSession().finally(() => { restoring = null; });
   if (publicEntry) {
     globalThis.addEventListener('hashchange', onHashChange);

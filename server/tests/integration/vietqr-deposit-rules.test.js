@@ -16,6 +16,7 @@ import { migrate } from '../../scripts/migrate.js';
 import { bootstrapDatabase } from '../../scripts/bootstrap-db.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { postJson, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 
 const [farmer, coop, provider, otherProvider, operator] = Array.from({ length: 5 }, () => randomUUID());
 const roles = { [farmer]: 'farmer', [coop]: 'coop', [provider]: 'provider', [otherProvider]: 'provider', [operator]: 'operator' };
@@ -187,10 +188,26 @@ test('cookie-authenticated VietQR rejects forbidden request contexts without ope
     await once(service, 'listening');
     return `http://127.0.0.1:${service.address().port}`;
   }
-  const accountServiceUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, log() {} }));
+  const webhook = await startOtpWebhook();
+  t.after(() => webhook.close());
+  const accountServiceUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, otpEnv: webhook.otpEnv, log() {} }));
   const base = await listen(createApp({ pool, accountServiceUrl, internalServiceToken: secret, log() {} }));
   const credentials = { email: `${farmer}@example.test`, password: 'synthetic-vietqr-cookie-password' };
   await pool.query('UPDATE account.users SET password_hash = $2 WHERE id = $1', [farmer, await hashPassword(credentials.password)]);
+  const legacyId = syntheticIdentity('vqr', { prefix: 'vqr_f' });
+  const afterStart = webhook.deliveries.length;
+  const startRes = await postJson(`${base}/api/auth/legacy-email/start`, {
+    legacyIdentifier: credentials.email,
+    password: credentials.password,
+    email: credentials.email,
+    username: legacyId.username,
+    phone: legacyId.phone,
+  });
+  assert.equal(startRes.status, 202);
+  const { challengeId } = startRes.json;
+  const bindMsg = await webhook.waitForDelivery({ email: credentials.email, purpose: 'legacy_email_bind', afterIndex: afterStart });
+  const verifyRes = await postJson(`${base}/api/auth/legacy-email/verify`, { challengeId, email: credentials.email, otp: bindMsg.otp });
+  assert.equal(verifyRes.status, 204);
   const login = await fetch(`${base}/api/auth/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Prefer: 'session-cookie' },
     body: JSON.stringify(credentials),

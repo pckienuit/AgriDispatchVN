@@ -9,25 +9,27 @@ import { createServer } from 'node:http';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { URL } from 'node:url';
 import { createAccountApp } from '../../src/account-app.js';
 import { createApp } from '../../src/app.js';
 import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { registerVerifiedUser, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 const log = (...args) => console.log('[auth-account]', ...args);
 const SHOTS = process.env.AUTH_ACCOUNT_SHOTS || (await mkdtemp(join(tmpdir(), 'agri-auth-account-shots-')));
-const PHONE = '0914000011';
+const IDENTITY = syntheticIdentity(1, { prefix: 'auth_acct' });
+const EMAIL = IDENTITY.email;
 const NAME = 'Thử tài khoản C-02';
 const PASSWORDS = ['TestPass!12345', 'NewPass!Reset-01', 'NewPass!Change-02'];
-const CODE_SENT = 'Nếu tài khoản tồn tại và nhận được mã, hãy kiểm tra kênh đã đăng ký.';
-// INVALID_OTP copy from web/v2/app/actions.js V2_MESSAGES: the attempt cap is "hết lượt thử", not a fixed count.
-const BAD_CODE = 'Mã không đúng, đã hết hạn, đã dùng hoặc đã hết lượt thử. Bấm Gửi lại mã để nhận mã mới.';
+const RESET_SENT = 'Nếu email đã được đăng ký và xác minh, hệ thống sẽ gửi liên kết đặt lại mật khẩu một lần qua email (hết hạn sau 15 phút). Hãy kiểm tra hộp thư hoặc thử lại nếu chưa nhận được.';
+const INVALID_RESET_LINK = 'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn';
 const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
 const pool = createPool(db.url);
 const servers = [];
-const codes = [];
+let webhook;
 let browser;
 let origin;
 
@@ -49,7 +51,7 @@ async function api(method, path, { token, body } = {}) {
 
 // Sign in from Node as a second device. Returns the Bearer token, or null if the password is refused.
 async function device(password) {
-  const { status, data } = await api('POST', '/api/auth/login', { body: { phone: PHONE, password } });
+  const { status, data } = await api('POST', '/api/auth/login', { body: { email: EMAIL, password } });
   return status === 200 ? data.token : null;
 }
 
@@ -75,18 +77,12 @@ async function shot(name, selector) {
 // aria-describedby of an input, as the text of each element it points at.
 const described = (name) => browser.ev(`(() => { const ids = document.querySelector('input[name=${name}]').getAttribute('aria-describedby'); return ids ? ids.split(' ').map((id) => document.getElementById(id)?.textContent ?? 'MISSING ' + id) : []; })()`);
 const invalid = () => browser.ev("[...document.querySelectorAll('input[aria-invalid=true]')].map((e) => e.name)");
-async function nextCode(count) {
-  for (let i = 0; i < 50 && codes.length < count; i++) await browser.sleep(100);
-  assert.equal(codes.length, count, 'reset code not delivered');
-  assert.match(codes.at(-1).otp, /^[A-Za-z0-9_-]{22}$/);
-  return codes.at(-1);
-}
 const toastText = () => browser.ev("document.getElementById('toasts')?.textContent || ''");
 
 async function signInUi(password) {
   await browser.hash('#/chung/C-01?tiep=%2Fchung%2FC-02');
-  await browser.waitFor('!!document.querySelector("input[name=phone]")');
-  await browser.fill('input[name=phone]', PHONE);
+  await browser.waitFor('!!document.querySelector("input[name=email]")');
+  await browser.fill('input[name=email]', EMAIL);
   await browser.fill('input[name=password]', password);
   await browser.click('form button[type=submit]');
   await browser.waitFor("location.hash.startsWith('#/chung/C-02')");
@@ -96,59 +92,64 @@ async function signInUi(password) {
 async function forgotAndReset() {
   const b = browser;
   await b.go(`${origin}/v2/#/chung/C-01`);
-  await b.waitFor("!!document.querySelector('input[name=phone]')");
+  await b.waitFor("!!document.querySelector('input[name=email]')");
   await b.clickText('Quên mật khẩu?', 'a');
   await b.waitText('Quên mật khẩu');
   assert.match(await b.ev('location.hash'), /buoc=quen-mat-khau/);
 
-  // Empty and malformed identifiers stay in the browser, linked to the field.
+  // Empty and malformed emails stay in the browser, linked to the field.
+  const deliveriesBefore = webhook.deliveries.length;
   await b.click('form button[type=submit]');
-  await b.waitText('Nhập số điện thoại hoặc email.');
-  assert.deepEqual(await described('identifier'), ['Nhập đúng số điện thoại hoặc email đã dùng khi đăng ký.', 'Nhập số điện thoại hoặc email.']);
-  await b.fill('input[name=identifier]', '12345');
-  assert.deepEqual(await described('identifier'), ['Nhập đúng số điện thoại hoặc email đã dùng khi đăng ký.'], 'fixed field still linked to the error');
+  await b.waitText('Nhập email.');
+  assert.deepEqual(await described('email'), ['Chỉ gửi liên kết tới email đã xác minh. Số điện thoại không dùng để khôi phục mật khẩu.', 'Nhập email.']);
+  await b.fill('input[name=email]', 'not-an-email');
+  assert.deepEqual(await described('email'), ['Chỉ gửi liên kết tới email đã xác minh. Số điện thoại không dùng để khôi phục mật khẩu.'], 'fixed field still linked to the error');
   await b.click('form button[type=submit]');
-  await b.waitText('Số điện thoại hoặc email không hợp lệ.');
-  assert.equal(codes.length, 0, 'malformed identifier reached the API');
+  await b.waitText('Email không hợp lệ.');
+  assert.equal(webhook.deliveries.length, deliveriesBefore, 'malformed email reached the API');
   await layoutOk('forgot-390');
   await shot('c01-forgot-390');
 
-  // Request a code: neutral wording, the phone never goes into the URL.
-  await b.fill('input[name=identifier]', PHONE);
+  // Request a reset link: neutral wording, the email never goes into the URL.
+  const beforeFirst = webhook.deliveries.length;
+  await b.fill('input[name=email]', EMAIL);
   await b.click('form button[type=submit]');
-  await b.waitText(CODE_SENT);
-  const first = await nextCode(1);
-  assert.ok(!(await b.ev('location.hash')).includes(PHONE.slice(1)), 'phone number leaked into the URL');
+  await b.waitText(RESET_SENT);
+  const first = await webhook.waitForDelivery({ email: EMAIL, purpose: 'password_reset', afterIndex: beforeFirst });
+  const firstHash = new URL(first.resetUrl).hash;
+  assert.match(firstHash, /^#\/chung\/C-01\?buoc=dat-lai-mat-khau&token=[A-Za-z0-9_-]{43}$/);
+  assert.ok(!(await b.ev('location.hash')).includes(EMAIL), 'email leaked into the URL');
   await layoutOk('reset-390');
   await shot('c01-reset-390');
 
   const oldDevice = await device(PASSWORDS[0]);
   assert.ok(oldDevice, 'old password should still work before reset');
 
-  // Wrong code: refused, code field marked and linked, password unchanged.
-  await b.fill('input[name=otp]', 'A'.repeat(22));
-  await b.fill('input[name=newPassword]', PASSWORDS[1]);
-  await b.click('form button[type=submit]');
-  await b.waitText(BAD_CODE);
-  assert.deepEqual(await invalid(), ['otp']);
-  assert.ok((await described('otp')).includes(BAD_CODE), 'wrong-code error not linked to the code field');
-  assert.equal(await b.ev("document.body.innerText.includes('Đã đặt lại mật khẩu')"), false, 'success shown for a wrong code');
+  // Wrong token link: refused, password unchanged.
+  await b.go(`${origin}/v2/#/chung/C-01?buoc=dat-lai-mat-khau&token=${'A'.repeat(43)}`);
+  await b.waitText(INVALID_RESET_LINK);
+  assert.equal(await b.ev("document.body.innerText.includes('Đã đặt lại mật khẩu')"), false, 'success shown for a wrong token');
   await shot('c01-reset-wrong-code-390');
 
-  // Expired code: the real code after its deadline is refused the same way.
+  // Expired token link: the real link after its deadline is refused the same way.
   await pool.query("UPDATE account.password_reset_tokens SET expires_at = now() - interval '1 second'");
-  await b.fill('input[name=otp]', first.otp);
-  await b.click('form button[type=submit]');
-  await b.waitFor(`document.querySelector('#reset-error') && !document.querySelector('#reset-error').hidden && document.querySelector('#reset-error').textContent === ${JSON.stringify(BAD_CODE)}`);
-  assert.equal(await passwordWorks(PASSWORDS[1]), false, 'expired code changed the password');
-  assert.equal(await passwordWorks(PASSWORDS[0]), true, 'expired code broke the old password');
+  await b.go(`${origin}/v2/${firstHash}`);
+  await b.waitText(INVALID_RESET_LINK);
+  assert.equal(await passwordWorks(PASSWORDS[1]), false, 'expired link changed the password');
+  assert.equal(await passwordWorks(PASSWORDS[0]), true, 'expired link broke the old password');
   await shot('c01-reset-expired-390');
 
-  // Resend replaces the code; the new one resets the password and signs every old session out.
-  await b.clickText('Gửi lại mã', 'button');
-  const second = await nextCode(2);
-  assert.notEqual(second.otp, first.otp);
-  await b.fill('input[name=otp]', second.otp);
+  // Request a fresh reset link; the new one resets the password and signs every old session out.
+  await b.clickText('Yêu cầu liên kết đặt lại mới', 'a');
+  await b.waitFor("!!document.querySelector('input[name=email]')");
+  const beforeSecond = webhook.deliveries.length;
+  await b.fill('input[name=email]', EMAIL);
+  await b.click('form button[type=submit]');
+  await b.waitText(RESET_SENT);
+  const second = await webhook.waitForDelivery({ email: EMAIL, purpose: 'password_reset', afterIndex: beforeSecond });
+  assert.notEqual(second.resetToken, first.resetToken);
+  await b.go(`${origin}/v2/${new URL(second.resetUrl).hash}`);
+  await b.waitFor("!!document.querySelector('input[name=newPassword]')");
   await b.fill('input[name=newPassword]', 'short');
   await b.click('form button[type=submit]');
   await b.waitText('Mật khẩu mới cần ít nhất 12 byte UTF-8.');
@@ -161,7 +162,7 @@ async function forgotAndReset() {
   await layoutOk('reset-done-390');
   await shot('c01-reset-done-390');
   await b.clickText('Đăng nhập', 'a');
-  await b.waitFor("location.hash.startsWith('#/chung/C-01') && !location.hash.includes('quen-mat-khau')");
+  await b.waitFor("location.hash.startsWith('#/chung/C-01') && !location.hash.includes('dat-lai-mat-khau')");
 }
 
 async function sessionsAndChange() {
@@ -238,24 +239,20 @@ async function sessionsAndChange() {
 
 try {
   await migrate(pool);
-  const webhook = await listen(createServer((req, res) => {
-    let body = '';
-    req.on('data', (chunk) => { body += chunk; });
-    req.on('end', () => { codes.push(JSON.parse(body)); res.writeHead(204).end(); });
-  }));
+  webhook = await startOtpWebhook({ publicAppOrigin: 'https://app.agridispatch.example' });
   const secret = randomBytes(32).toString('base64url');
   // The test signs in from Node many times to check which password works; lift the per-account login limit for that.
   const accountUrl = await listen(createServer(createAccountApp({
     pool, internalServiceToken: secret, throttle: { loginIpMax: 1000, loginEmailMax: 1000 },
-    otpEnv: { OTP_DELIVERY_MODE: 'webhook', OTP_WEBHOOK_URL: webhook },
+    otpEnv: { ...webhook.otpEnv, PUBLIC_APP_ORIGIN: 'https://app.agridispatch.example' },
   })));
   origin = await listen(createServer(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: secret })));
-  assert.equal((await api('POST', '/api/auth/register', { body: { phone: PHONE, password: PASSWORDS[0], name: NAME } })).status, 201, 'register');
-  log('disposable DB + two-service API + local reset-code webhook ready', { db: db.name });
+  await registerVerifiedUser(origin, { webhook, ...IDENTITY, password: PASSWORDS[0], name: NAME });
+  log('disposable DB + two-service API + local reset-link webhook ready', { db: db.name });
 
   browser = await open({ width: 390, height: 844, mobile: true });
   await forgotAndReset();
-  log('PASS 390px forgot, wrong code, expired code, resend, reset');
+  log('PASS 390px forgot, wrong link, expired link, fresh link, reset');
   await sessionsAndChange();
   log('PASS 390px sessions, revoke, change password, reload kept, revoked reload');
 
@@ -268,10 +265,10 @@ try {
   await browser.waitText('Quên mật khẩu');
   await layoutOk('forgot-1440');
   await shot('c01-forgot-1440');
-  // An unknown number gets the same neutral answer; it also keeps this account under the 3-requests code limit.
-  await browser.fill('input[name=identifier]', '0914000099');
+  // An unknown email gets the same neutral answer; it also keeps this account under the 3-requests limit.
+  await browser.fill('input[name=email]', 'unknown_acct@example.test');
   await browser.click('form button[type=submit]');
-  await browser.waitText(CODE_SENT);
+  await browser.waitText(RESET_SENT);
   await layoutOk('reset-1440');
   await shot('c01-reset-1440');
   await signInUi(PASSWORDS[2]);
@@ -281,7 +278,7 @@ try {
   consoleErrors.push(...browser.consoleErrors);
 
   assert.deepEqual(errors, [], 'uncaught page errors');
-  // Refused codes, passwords and the revoked reload are expected 400/401 responses from auth endpoints only.
+  // Refused links, passwords and the revoked reload are expected 400/401 responses from auth endpoints only.
   const unexpected = consoleErrors.filter((x) => !/status of 40[01]\b.*\/api\/(auth\/|me\b)/.test(x));
   assert.deepEqual(unexpected, [], 'unexpected console errors');
   log('PASS 1440px layout', { toast: await toastText() });
@@ -292,6 +289,7 @@ try {
   } finally {
     try {
       await Promise.all(servers.map((server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections?.(); })));
+      if (webhook) await webhook.close();
       await pool.end();
     } finally {
       await db.drop();

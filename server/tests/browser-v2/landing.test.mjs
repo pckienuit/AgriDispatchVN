@@ -98,9 +98,9 @@ async function clickRoute(b, selector, hash, screen) {
   if (screen) await b.waitText(screen);
 }
 
-// C-01 copy changes with design passes; the auth capability is the stable contract: one phone, one password, one submit.
+// C-01 copy changes with design passes; the auth capability is the stable contract: one email, one password, one submit.
 async function assertSignInForm(b) {
-  await b.waitFor('!!document.querySelector("input[name=phone]") && !!document.querySelector("input[name=password]") && !!document.querySelector("form button[type=submit]")');
+  await b.waitFor('!!document.querySelector("input[name=email]") && !!document.querySelector("input[name=password]") && !!document.querySelector("form button[type=submit]")');
 }
 
 try {

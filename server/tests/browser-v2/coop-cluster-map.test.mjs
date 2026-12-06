@@ -4,7 +4,7 @@
 // Disposable PostgreSQL (TEST_DATABASE_URL, loopback *_test) + two real services + headless Chromium at 390 and 1440 px.
 // Map tiles are answered inside the browser with a blank PNG. Coordinates are synthetic squares, not surveyed fields.
 import assert from 'node:assert/strict';
-import { randomBytes, randomInt, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,7 @@ import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 const log = (...args) => console.log('[coop-cluster-map]', ...args);
@@ -35,6 +36,8 @@ const checks = [];
 let browser;
 let origin;
 let tileUrls = [];
+let webhook;
+let actorIdx = 0;
 
 async function listen(app) {
   const server = app.listen(0, '127.0.0.1');
@@ -67,11 +70,16 @@ async function api(method, path, { token, body, headers = {} } = {}) {
 }
 
 async function actor(role, name) {
-  const phone = `09${randomInt(10000000, 100000000)}`;
-  const { user } = await api('POST', '/api/auth/register', { body: { phone, password: PASSWORD, name } });
-  if (role !== 'farmer') await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES ($1, $2) ON CONFLICT DO NOTHING', [user.id, role]);
-  const { token } = await api('POST', '/api/auth/login', { body: { phone, password: PASSWORD } });
-  return { id: user.id, phone, token };
+  const ident = syntheticIdentity(++actorIdx, { prefix: `cmap_${role}` });
+  const s = await createVerifiedSession(origin, {
+    pool,
+    roles: role === 'farmer' ? [] : [role],
+    webhook,
+    ...ident,
+    password: PASSWORD,
+    name,
+  });
+  return { id: s.id, email: s.email, phone: s.phone, token: s.token };
 }
 
 // A, B, C sit about 0,22 km apart (one cluster); D is about 5 km away (on the map, in no cluster); E has no boundary.
@@ -132,8 +140,8 @@ async function runAt(width) {
 
   await browser.go(`${origin}/v2/`);
   await browser.waitFor(`location.hash.startsWith('#/chung/C-01')`);
-  await browser.waitFor('!!document.querySelector("input[name=phone]")');
-  await browser.fill('input[name=phone]', coop.phone);
+  await browser.waitFor('!!document.querySelector("input[name=email]")');
+  await browser.fill('input[name=email]', coop.email);
   await browser.fill('input[name=password]', PASSWORD);
   await browser.click('form button[type=submit]');
   await browser.waitFor(`location.hash.startsWith('#/htx/')`);
@@ -255,8 +263,9 @@ try {
   // Small synthetic fields: lower the cluster minimum so 3 x 1,2 ha forms a cluster. Radius stays the 1,5 km default.
   await pool.query(`INSERT INTO dispatch.platform_parameter_versions (parameters, changed_by, note)
     VALUES ('{"clusterMinHa":2,"radiusM":1500}', $1, 'DEV-23 browser test')`, [randomUUID()]);
+  webhook = await startOtpWebhook();
   const secret = randomBytes(32).toString('base64url');
-  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 } }));
+  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 }, otpEnv: webhook.otpEnv }));
   origin = await listen(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: secret }));
   log('disposable DB + two-service API ready', { db: db.name });
 
@@ -273,6 +282,7 @@ try {
   } finally {
     try {
       await Promise.all(servers.map((server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); })));
+      if (webhook) await webhook.close();
       await pool.end();
     } finally {
       await db.drop();

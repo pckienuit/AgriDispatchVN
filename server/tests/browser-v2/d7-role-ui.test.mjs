@@ -16,6 +16,7 @@ import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
 import { createAccountApp } from '../../src/account-app.js';
 import { createApp } from '../../src/app.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 
 const log = (...args) => console.log('[d7-role-ui]', ...args);
 
@@ -26,6 +27,7 @@ const pool = createPool(db.url);
 let accountSrv;
 let appSrv;
 let browser;
+let webhook;
 
 try {
   await migrate(pool);
@@ -54,10 +56,12 @@ try {
     },
   };
 
+  webhook = await startOtpWebhook();
   accountSrv = createAccountApp({
     pool,
     internalServiceToken: secret,
     throttle: { loginIpMax: 1000 },
+    otpEnv: webhook.otpEnv,
   }).listen(0, '127.0.0.1');
   await new Promise((r) => (accountSrv.listening ? r() : accountSrv.once('listening', r)));
   const accountUrl = `http://127.0.0.1:${accountSrv.address().port}`;
@@ -93,15 +97,16 @@ try {
   }
 
   async function createActor(role, idx) {
-    const phone = `091${String(idx).padStart(2, '0')}${String(Math.floor(Math.random() * 90000) + 10000)}`;
-    const reg = await must('POST', '/api/auth/register', {
-      body: { phone, password, name: `${role.toUpperCase()} ${idx}` },
+    const ident = syntheticIdentity(idx, { prefix: `d7r_${role}` });
+    const s = await createVerifiedSession(apiBase, {
+      pool,
+      roles: role === 'farmer' ? [] : [role],
+      webhook,
+      ...ident,
+      password,
+      name: `${role.toUpperCase()} ${idx}`,
     });
-    if (role !== 'farmer') {
-      await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES($1, $2) ON CONFLICT DO NOTHING', [reg.data.user.id, role]);
-    }
-    const login = await must('POST', '/api/auth/login', { body: { phone, password } });
-    return { phone, password, token: login.data.token, user: login.data.user };
+    return { email: s.email, phone: s.phone, password, token: s.token, user: s.user };
   }
 
   const farmer = await createActor('farmer', 1);
@@ -201,11 +206,11 @@ try {
     log('layout OK', label);
   }
 
-  async function loginAs(phone, roleHashPrefix) {
+  async function loginAs(email, roleHashPrefix) {
     await browser.send('Network.clearBrowserCookies');
     await browser.go(`${v2Base}?signin=${Date.now()}#/chung/C-01`);
-    await browser.waitFor(`location.hash.startsWith('#/chung/C-01') && !!document.querySelector('input[name=phone]')`);
-    await browser.fill('input[name=phone]', phone);
+    await browser.waitFor(`location.hash.startsWith('#/chung/C-01') && !!document.querySelector('input[name=email]')`);
+    await browser.fill('input[name=email]', email);
     await browser.fill('input[name=password]', password);
     await browser.click('form button[type=submit]');
     await browser.waitFor(`location.hash.startsWith(${JSON.stringify(roleHashPrefix)})`);
@@ -215,15 +220,15 @@ try {
     await browser.hash('#/chung/C-02');
     await browser.waitFor(`document.body.innerText.includes('Đăng xuất')`);
     await browser.clickText('Đăng xuất', 'button');
-    await browser.waitFor(`!!document.querySelector('input[name=phone]')`);
+    await browser.waitFor(`!!document.querySelector('input[name=email]')`);
   }
 
   // =========================================================================
   // PART 1: FARMER F-07 / F-08 (Owner declaration vs HTX field inspection)
   // =========================================================================
   await browser.go(`${v2Base}#/nong-dan/f-07?id=${bk1.id}`);
-  await browser.waitFor(`location.hash.startsWith('#/chung/C-01') && !!document.querySelector('input[name=phone]')`);
-  await browser.fill('input[name=phone]', farmer.phone);
+  await browser.waitFor(`location.hash.startsWith('#/chung/C-01') && !!document.querySelector('input[name=email]')`);
+  await browser.fill('input[name=email]', farmer.email);
   await browser.fill('input[name=password]', password);
   await browser.click('form button[type=submit]');
   await browser.waitFor("location.hash.startsWith('#/nong-dan/')");
@@ -280,7 +285,7 @@ try {
   // =========================================================================
   // PART 2: OPERATOR O-01 (Gated by both ready & inspected, explains stale, refreshes)
   // =========================================================================
-  await loginAs(operator.phone, '#/tho-lai/');
+  await loginAs(operator.email, '#/tho-lai/');
   await browser.hash('#/tho-lai/O-01');
   await browser.waitText('Gói việc chờ bắt đầu ca');
   await browser.waitText('Chờ HTX kiểm tra');
@@ -346,7 +351,7 @@ try {
     body: { reason: 'AREA_MISMATCH', details: 'Diện tích thực tế có sai lệch cần kiểm tra lại.' },
   })).data.dispute;
 
-  await loginAs(farmer.phone, '#/nong-dan/');
+  await loginAs(farmer.email, '#/nong-dan/');
 
   // Open F-13 on disp1 (initially HTX level)
   await browser.hash(`#/nong-dan/F-13?id=${disp1.id}`);
@@ -392,7 +397,7 @@ try {
   // =========================================================================
   // PART 4: ADMIN A-03 (HTX vs ADMIN queue, trace, documented escalation, private evidence)
   // =========================================================================
-  await loginAs(admin1.phone, '#/quan-tri/');
+  await loginAs(admin1.email, '#/quan-tri/');
   await browser.hash('#/quan-tri/A-03');
   await browser.waitText('Trọng tài tranh chấp');
   await browser.waitText('Cấp HTX (chờ chuyển cấp)');
@@ -434,7 +439,7 @@ try {
   await logout();
 
   // Login as assigned mediator admin2 -> verify private evidence is accessible & mediation works
-  await loginAs(admin2.phone, '#/quan-tri/');
+  await loginAs(admin2.email, '#/quan-tri/');
   await browser.hash(`#/quan-tri/A-03?hang=hoa-giai&id=${dispHtx.id}`);
   await browser.waitText('Bạn (đã gán)');
   await browser.waitText('Ảnh 1');
@@ -457,6 +462,7 @@ try {
   if (browser) await browser.close();
   if (appSrv) await new Promise((r) => { appSrv.close(r); appSrv.closeAllConnections(); });
   if (accountSrv) await new Promise((r) => { accountSrv.close(r); accountSrv.closeAllConnections(); });
+  if (webhook) await webhook.close();
   await pool.end();
   await db.drop();
 }

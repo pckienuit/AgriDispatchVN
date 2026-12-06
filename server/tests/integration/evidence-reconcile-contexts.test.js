@@ -11,6 +11,7 @@ import { reconcileEvidence } from '../../scripts/reconcile-evidence.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase, parseDisposableRoot } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 
 parseDisposableRoot(process.env.TEST_DATABASE_URL);
 
@@ -49,24 +50,10 @@ async function listen(t, app) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function registerAndLogin(accountUrl, pool, email, name, roles = []) {
-  const reg = await fetch(`${accountUrl}/api/auth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, name, password: PASSWORD }),
-  });
-  assert.equal(reg.status, 201);
-  const { user } = await reg.json();
-  for (const role of roles) {
-    await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES($1, $2) ON CONFLICT DO NOTHING', [user.id, role]);
-  }
-  const login = await fetch(`${accountUrl}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: PASSWORD }),
-  });
-  assert.equal(login.status, 200);
-  return { id: user.id, token: (await login.json()).token };
+async function registerAndLogin(accountUrl, pool, webhook, email, name, roles = []) {
+  const idInput = syntheticIdentity(name, { prefix: 'evrec', password: PASSWORD });
+  const session = await createVerifiedSession(accountUrl, { ...idInput, email, name, pool, roles, webhook });
+  return { id: session.id, token: session.token };
 }
 
 class MemoryStore {
@@ -105,12 +92,14 @@ async function setupEnv(t) {
   await migrate(pool);
   await seedCatalog(pool);
   const store = new MemoryStore(pool);
-  const accountUrl = await listen(t, createAccountApp({ pool, internalServiceToken: INTERNAL_SECRET }));
+  const webhook = await startOtpWebhook();
+  t.after(() => webhook.close());
+  const accountUrl = await listen(t, createAccountApp({ pool, internalServiceToken: INTERNAL_SECRET, otpEnv: webhook.otpEnv }));
   const origin = await listen(t, createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: INTERNAL_SECRET, evidenceStore: store }));
-  const farmer = await registerAndLogin(accountUrl, pool, 'rec-farmer@example.test', 'Farmer', ['farmer']);
-  const coop = await registerAndLogin(accountUrl, pool, 'rec-coop@example.test', 'Coop', ['coop']);
-  const provider = await registerAndLogin(accountUrl, pool, 'rec-provider@example.test', 'Provider', ['provider']);
-  const operator = await registerAndLogin(accountUrl, pool, 'rec-operator@example.test', 'Operator', ['operator']);
+  const farmer = await registerAndLogin(accountUrl, pool, webhook, 'rec-farmer@example.test', 'Farmer', ['farmer']);
+  const coop = await registerAndLogin(accountUrl, pool, webhook, 'rec-coop@example.test', 'Coop', ['coop']);
+  const provider = await registerAndLogin(accountUrl, pool, webhook, 'rec-provider@example.test', 'Provider', ['provider']);
+  const operator = await registerAndLogin(accountUrl, pool, webhook, 'rec-operator@example.test', 'Operator', ['operator']);
   return { pool, store, origin, farmer, coop, provider, operator };
 }
 

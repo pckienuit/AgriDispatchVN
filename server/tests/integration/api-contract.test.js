@@ -8,6 +8,7 @@ import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 
 const serviceToken = 'local-contract-test-service-token-00000000';
 const password = 'local-contract-test-password';
@@ -17,7 +18,7 @@ const inactiveService = '00000000-0000-4000-8000-000000000104';
 const serviceId = '00000000-0000-4000-8000-000000000102';
 const bookingInput = { serviceId, startAt: '2026-12-06T01:00:00Z', endAt: '2026-12-06T05:00:00Z' };
 const servers = [];
-let db, pool, accountUrl, bookingUrl, farmer, neighbor, provider, operator;
+let db, pool, webhook, accountUrl, bookingUrl, farmer, neighbor, provider, operator;
 
 async function listen(app) {
   const server = app.listen(0, '127.0.0.1');
@@ -36,25 +37,29 @@ async function call(method, path, { token, input, key, url = bookingUrl } = {}) 
 }
 
 async function register(label, { role, name = label } = {}) {
-  const email = `${label}@example.com`;
-  const created = await call('POST', '/api/auth/register', { input: { email, password, name } });
-  assert.equal(created.status, 201);
+  const idInput = syntheticIdentity(label, { prefix: 'ctr', password });
+  const created = await createVerifiedSession(bookingUrl, { ...idInput, name, pool, webhook, login: false });
+  // Ensure we obtain user.id first via login, or replace farmer role if requested.
+  const firstLogin = await call('POST', '/api/auth/login', { input: { email: created.email, password } });
+  assert.equal(firstLogin.status, 200);
   if (role) {
-    const id = created.body.user.id;
+    const id = firstLogin.body.user.id;
     // Synthetic actor with only the named role so real role guards can reject it.
     await pool.query("UPDATE account.user_roles SET role = $2 WHERE user_id = $1 AND role = 'farmer'", [id, role]);
+    const reLogin = await call('POST', '/api/auth/login', { input: { email: created.email, password } });
+    assert.equal(reLogin.status, 200);
+    return reLogin.body;
   }
-  const login = await call('POST', '/api/auth/login', { input: { email, password } });
-  assert.equal(login.status, 200);
-  return login.body;
+  return firstLogin.body;
 }
 
 before(async () => {
   db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
   pool = createPool(db.url);
+  webhook = await startOtpWebhook();
   await migrate(pool);
   await seedCatalog(pool);
-  accountUrl = await listen(createAccountApp({ pool, internalServiceToken: serviceToken, log: () => {} }));
+  accountUrl = await listen(createAccountApp({ pool, internalServiceToken: serviceToken, otpEnv: webhook.otpEnv, log: () => {} }));
   bookingUrl = await listen(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: serviceToken, log: () => {} }));
   farmer = await register('farmer');
   neighbor = await register('neighbor');
@@ -66,6 +71,7 @@ after(async () => {
   for (const server of servers) {
     await new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); });
   }
+  if (webhook) await webhook.close();
   if (pool) await pool.end();
   if (db) await db.drop();
 });

@@ -4,7 +4,7 @@
 // Map tiles are answered inside the browser with a blank PNG, so the test never calls OSM or Esri servers.
 // Coordinates come from clicks around a default view; they are synthetic, not a surveyed field.
 import assert from 'node:assert/strict';
-import { randomBytes, randomInt } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,7 @@ import { createPool } from '../../src/db.js';
 import { measurePolygon } from '../../src/gis-geometry.js';
 import { migrate } from '../../scripts/migrate.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 const log = (...args) => console.log('[field-map]', ...args);
@@ -36,6 +37,8 @@ const checks = [];
 let browser;
 let origin;
 let tileUrls = [];
+let webhook;
+let actorIdx = 0;
 
 async function listen(app) {
   const server = app.listen(0, '127.0.0.1');
@@ -57,17 +60,16 @@ async function check(name, fn) {
 }
 
 async function register() {
-  const phone = `09${randomInt(10000000, 100000000)}`;
-  const res = await fetch(`${origin}/api/auth/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phone, password: PASSWORD, name: 'Nông dân bản đồ' }) });
-  assert.equal(res.status, 201, 'register');
-  return { id: (await res.json()).user.id, phone };
+  const ident = syntheticIdentity(++actorIdx, { prefix: 'fmap' });
+  const s = await createVerifiedSession(origin, { webhook, ...ident, password: PASSWORD, name: 'Nông dân bản đồ' });
+  return { id: s.id, email: ident.email, phone: ident.phone };
 }
 
-async function signInUi(phone) {
+async function signInUi(email) {
   await browser.go(`${origin}/v2/`);
   await browser.waitFor(`location.hash.startsWith('#/chung/C-01')`);
-  await browser.waitFor('!!document.querySelector("input[name=phone]")');
-  await browser.fill('input[name=phone]', phone);
+  await browser.waitFor('!!document.querySelector("input[name=email]")');
+  await browser.fill('input[name=email]', email);
   await browser.fill('input[name=password]', PASSWORD);
   await browser.click('form button[type=submit]');
   await browser.waitFor(`location.hash.startsWith('#/nong-dan/F-01')`);
@@ -133,7 +135,7 @@ async function runAt(width) {
     browser.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: BLANK_PNG });
   });
   await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*tile.openstreetmap.org*' }, { urlPattern: '*arcgisonline.com*' }] });
-  await signInUi(farmer.phone);
+  await signInUi(farmer.email);
 
   await browser.hash('#/nong-dan/F-03');
   await browser.waitText('Vẽ ranh trên bản đồ');
@@ -317,8 +319,9 @@ async function runAt(width) {
 
 try {
   await migrate(pool);
+  webhook = await startOtpWebhook();
   const secret = randomBytes(32).toString('base64url');
-  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 } }));
+  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 }, otpEnv: webhook.otpEnv }));
   origin = await listen(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: secret }));
   log('disposable DB + two-service API ready', { db: db.name });
 
@@ -336,6 +339,7 @@ try {
   } finally {
     try {
       await Promise.all(servers.map((server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); })));
+      if (webhook) await webhook.close();
       await pool.end();
     } finally {
       await db.drop();

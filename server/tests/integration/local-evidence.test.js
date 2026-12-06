@@ -14,6 +14,7 @@ import { createLocalEvidenceStore } from '../../src/local-evidence-store.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase, parseDisposableRoot } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 
 parseDisposableRoot(process.env.TEST_DATABASE_URL);
 
@@ -33,24 +34,10 @@ async function listen(t, app) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function registerAndLogin(accountUrl, pool, email, name, roles = []) {
-  const reg = await fetch(`${accountUrl}/api/auth/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, name, password: PASSWORD }),
-  });
-  assert.equal(reg.status, 201);
-  const { user } = await reg.json();
-  for (const role of roles) {
-    await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES($1, $2) ON CONFLICT DO NOTHING', [user.id, role]);
-  }
-  const login = await fetch(`${accountUrl}/api/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: PASSWORD }),
-  });
-  assert.equal(login.status, 200);
-  return { id: user.id, token: (await login.json()).token };
+async function registerAndLogin(accountUrl, pool, webhook, email, name, roles = []) {
+  const idInput = syntheticIdentity(name, { prefix: 'locev', password: PASSWORD });
+  const session = await createVerifiedSession(accountUrl, { ...idInput, email, name, pool, roles, webhook });
+  return { id: session.id, token: session.token };
 }
 
 async function openAssignedDispute(pool, { farmerId, coopId, providerId, operatorId }) {
@@ -106,13 +93,15 @@ test('local evidence store persists exact originals and stripped thumbnails acro
   await migrate(pool1);
   await seedCatalog(pool1);
 
-  const accountUrl = await listen(t, createAccountApp({ pool: pool1, internalServiceToken: INTERNAL_SECRET }));
-  const farmer = await registerAndLogin(accountUrl, pool1, 'farmer-ev@example.com', 'Farmer', ['farmer']);
-  const provider = await registerAndLogin(accountUrl, pool1, 'provider-ev@example.com', 'Provider', ['provider']);
-  const coop = await registerAndLogin(accountUrl, pool1, 'coop-ev@example.com', 'Coop', ['coop']);
-  const operator = await registerAndLogin(accountUrl, pool1, 'operator-ev@example.com', 'Operator', ['operator']);
-  const outsider = await registerAndLogin(accountUrl, pool1, 'outsider-ev@example.com', 'Outsider', ['farmer']);
-  const admin = await registerAndLogin(accountUrl, pool1, 'admin-ev@example.com', 'Admin', ['admin']);
+  const webhook = await startOtpWebhook();
+  t.after(() => webhook.close());
+  const accountUrl = await listen(t, createAccountApp({ pool: pool1, internalServiceToken: INTERNAL_SECRET, otpEnv: webhook.otpEnv }));
+  const farmer = await registerAndLogin(accountUrl, pool1, webhook, 'farmer-ev@example.com', 'Farmer', ['farmer']);
+  const provider = await registerAndLogin(accountUrl, pool1, webhook, 'provider-ev@example.com', 'Provider', ['provider']);
+  const coop = await registerAndLogin(accountUrl, pool1, webhook, 'coop-ev@example.com', 'Coop', ['coop']);
+  const operator = await registerAndLogin(accountUrl, pool1, webhook, 'operator-ev@example.com', 'Operator', ['operator']);
+  const outsider = await registerAndLogin(accountUrl, pool1, webhook, 'outsider-ev@example.com', 'Outsider', ['farmer']);
+  const admin = await registerAndLogin(accountUrl, pool1, webhook, 'admin-ev@example.com', 'Admin', ['admin']);
 
   const disputeId = await openAssignedDispute(pool1, {
     farmerId: farmer.id,

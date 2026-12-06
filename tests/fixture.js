@@ -7,6 +7,7 @@ import { createPool } from '../server/src/db.js';
 import { migrate } from '../server/scripts/migrate.js';
 import { seedCatalog } from '../server/scripts/seed-catalog.js';
 import { createDisposableDatabase, parseDisposableRoot } from '../server/tests/helpers/test-db.js';
+import { createVerifiedSession, registerVerifiedUser, startOtpWebhook, syntheticIdentity } from '../server/tests/helpers/email-auth-fixture.js';
 
 export const PASSWORD = 'Btth5_Test123';
 export const HARVEST = '00000000-0000-4000-8000-000000000102';
@@ -25,12 +26,14 @@ export function testRoot(value) {
 export async function fixture(t) {
   const db = await createDisposableDatabase(testRoot(process.env.TEST_DATABASE_URL));
   const pool = createPool(db.url);
+  const webhook = await startOtpWebhook();
   const servers = [];
   t.after(async () => {
     try {
       for (const server of servers.reverse()) {
         await new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); });
       }
+      await webhook.close();
     } finally {
       try { await pool.end(); } finally {
         await db.drop();
@@ -49,7 +52,7 @@ export async function fixture(t) {
   };
   const internalServiceToken = randomBytes(32).toString('hex');
   const log = () => {}; // Assertions and case diagnostics are logged; omit access logs for static assets.
-  const accountServiceUrl = await listen(createAccountApp({ pool, internalServiceToken, log }));
+  const accountServiceUrl = await listen(createAccountApp({ pool, internalServiceToken, otpEnv: webhook.otpEnv, log }));
   const origin = await listen(createApp({ pool, accountServiceUrl, internalServiceToken, log }));
 
   async function request(method, path, { token, body, key } = {}) {
@@ -66,19 +69,35 @@ export async function fixture(t) {
   }
 
   async function user(n, { coop = false, login = true } = {}) {
-    const credentials = { phone: `09123456${String(n).padStart(2, '0')}`, password: PASSWORD };
+    const base = syntheticIdentity(n, { prefix: 'btth5', password: PASSWORD });
     const name = `Tài khoản kiểm thử ${n}`;
-    const registered = await request('POST', '/api/auth/register', { body: { ...credentials, name } });
-    assert.equal(registered.status, 201);
-    const { id } = registered.body.user;
-    if (coop) await pool.query("INSERT INTO account.user_roles (user_id, role) VALUES ($1, 'coop')", [id]);
-    const actor = { id, name, credentials };
     if (login) {
-      const session = await request('POST', '/api/auth/login', { body: credentials });
-      assert.equal(session.status, 200);
-      actor.token = session.body.token;
+      const session = await createVerifiedSession(origin, {
+        ...base,
+        name,
+        pool,
+        roles: coop ? ['coop'] : [],
+        webhook,
+      });
+      return {
+        id: session.id,
+        username: session.username,
+        phone: session.phone,
+        name,
+        credentials: { email: session.email, password: PASSWORD },
+        token: session.token,
+      };
     }
-    return actor;
+    const registered = await registerVerifiedUser(origin, { ...base, name, webhook });
+    const [{ id }] = (await pool.query('SELECT id FROM account.users WHERE email = $1', [registered.email])).rows;
+    if (coop) await pool.query("INSERT INTO account.user_roles (user_id, role) VALUES ($1, 'coop')", [id]);
+    return {
+      id,
+      username: registered.username,
+      phone: registered.phone,
+      name,
+      credentials: { email: registered.email, password: PASSWORD },
+    };
   }
 
   async function field(token) {

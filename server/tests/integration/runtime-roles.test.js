@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { createServer as createHttpServer } from 'node:http';
 import { promisify } from 'node:util';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -135,6 +137,8 @@ test('bootstrapDatabase refuses unmigrated DB, then creates least-privilege SCRA
   await assert.rejects(() => bookPool.query('SELECT * FROM account.sessions LIMIT 1'), /permission denied/);
   await assert.rejects(() => bookPool.query('SELECT * FROM account.rate_limits LIMIT 1'), /permission denied/);
   await assert.rejects(() => bookPool.query('SELECT * FROM account.role_requests LIMIT 1'), /permission denied/);
+  await assert.rejects(() => bookPool.query('SELECT * FROM account.pending_registrations LIMIT 1'), /permission denied/);
+  await assert.rejects(() => bookPool.query('SELECT * FROM account.email_verification_challenges LIMIT 1'), /permission denied/);
   await assert.rejects(
     () => bookPool.query("INSERT INTO account.user_roles (user_id, role) VALUES (gen_random_uuid(), 'admin')"),
     /permission denied/,
@@ -228,7 +232,25 @@ test('full cross-service HTTP flow runs end-to-end under account_runtime and boo
   const bookPool = createPool(roleUrl(ctx.db.url, roles.booking, passwords.booking));
   t.after(async () => { await accPool.end(); await bookPool.end(); });
 
-  const accountApp = createAccountApp({ pool: accPool, internalServiceToken: SERVICE_TOKEN });
+  const deliveries = [];
+  const webhookServer = createHttpServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    deliveries.push(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    res.writeHead(204).end();
+  });
+  await once(webhookServer.listen(0, '127.0.0.1'), 'listening');
+  t.after(() => new Promise((resolve) => { webhookServer.close(resolve); webhookServer.closeAllConnections?.(); }));
+
+  const accountApp = createAccountApp({
+    pool: accPool,
+    internalServiceToken: SERVICE_TOKEN,
+    otpEnv: {
+      OTP_DELIVERY_MODE: 'webhook',
+      OTP_WEBHOOK_URL: `http://127.0.0.1:${webhookServer.address().port}/otp`,
+      PUBLIC_APP_ORIGIN: 'https://app.example.test',
+    },
+  });
   const accountServer = accountApp.listen(0, '127.0.0.1');
   await once(accountServer, 'listening');
   t.after(() => new Promise((resolve) => { accountServer.close(resolve); accountServer.closeAllConnections(); }));
@@ -253,12 +275,22 @@ test('full cross-service HTTP flow runs end-to-end under account_runtime and boo
   };
 
   // Register users via real account-service HTTP + account_runtime DB role.
+  let seq = 0;
   const registerAndLogin = async (email, name) => {
-    const reg = await reqJson(bookingUrl, 'POST', '/api/auth/register', { email, password: USER_PASS, name });
-    assert.equal(reg.status, 201, JSON.stringify(reg.body));
+    seq += 1;
+    const username = `rt_user_${suffix}_${seq}`.slice(0, 30);
+    const phone = `090${String(1000000 + seq).slice(0, 7)}`;
+    const before = deliveries.length;
+    const reg = await reqJson(bookingUrl, 'POST', '/api/auth/register', { username, email, phone, password: USER_PASS, name });
+    assert.equal(reg.status, 202, JSON.stringify(reg.body));
+    for (let i = 0; i < 50 && deliveries.length <= before; i += 1) await new Promise((r) => setTimeout(r, 20));
+    const msg = deliveries.slice(before).findLast((d) => d.email === email.toLowerCase());
+    assert.ok(msg, 'expected OTP delivery');
+    const ver = await reqJson(bookingUrl, 'POST', '/api/auth/verify-email', { pendingId: reg.body.pendingId, email, otp: msg.otp });
+    assert.equal(ver.status, 204, JSON.stringify(ver.body));
     const login = await reqJson(bookingUrl, 'POST', '/api/auth/login', { email, password: USER_PASS });
     assert.equal(login.status, 200);
-    return { id: reg.body.user.id, token: login.body.token };
+    return { id: login.body.user.id, token: login.body.token };
   };
 
   const farmer = await registerAndLogin(`farmer.${suffix}@example.com`, 'Farmer One');

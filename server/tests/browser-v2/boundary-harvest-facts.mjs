@@ -9,6 +9,7 @@ import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
@@ -21,6 +22,7 @@ const quiet = () => {};
 const shotDir = process.env.SHOT_DIR;
 let browser;
 let origin;
+let webhook;
 
 async function listen(app) {
   const server = app.listen(0, '127.0.0.1');
@@ -57,12 +59,17 @@ const fits = () => browser.ev(`(() => { const w = document.documentElement.clien
 try {
   await migrate(pool);
   await seedCatalog(pool);
-  const accountServiceUrl = await listen(createAccountApp({ pool, internalServiceToken, log: quiet }));
+  webhook = await startOtpWebhook();
+  const accountServiceUrl = await listen(createAccountApp({ pool, internalServiceToken, log: quiet, otpEnv: webhook.otpEnv }));
   origin = await listen(createApp({ pool, accountServiceUrl, internalServiceToken, log: quiet }));
 
-  const phone = '0907000001';
-  await api('/api/auth/register', { body: { name: 'Kiểm thử nông dân ranh', phone, password } });
-  const { token } = await api('/api/auth/login', { body: { phone, password } });
+  const ident = syntheticIdentity(1, { prefix: 'bhf' });
+  const { email, token } = await createVerifiedSession(origin, {
+    webhook,
+    ...ident,
+    password,
+    name: 'Kiểm thử nông dân ranh',
+  });
   const services = await api('/api/services');
   const harvest = services.items.find((item) => item.code === 'harvest-combine');
 
@@ -74,8 +81,8 @@ try {
   await browser.send('Emulation.setTimezoneOverride', { timezoneId: 'UTC' });
   await browser.viewport(390, 844, true);
   await browser.go(`${origin}/v2/`);
-  await browser.waitFor('!!document.querySelector("input[name=phone]")');
-  await browser.fill('input[name=phone]', phone);
+  await browser.waitFor('!!document.querySelector("input[name=email]")');
+  await browser.fill('input[name=email]', email);
   await browser.fill('input[name=password]', password);
   await browser.click('form button[type=submit]');
   await browser.waitFor('location.hash.startsWith("#/nong-dan/")');
@@ -205,6 +212,7 @@ try {
     await browser?.close();
   } finally {
     await Promise.all(servers.map((server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); })));
+    if (webhook) await webhook.close();
     try {
       await pool.end();
     } finally {

@@ -1,7 +1,6 @@
-// Màn chung C-01 đến C-04 trên API thật. Bố cục theo demo v2 demo/app/common.js; đăng nhập bằng số điện thoại và
-// mật khẩu theo quyết định D4, không gửi OTP.
+// Man chung C-01 den C-04 tren API that. Dang nhap bang email da xac minh va mat khau.
 import { ui } from '../kit/ui.js';
-import { apiButton, apiForm } from '../app/actions.js';
+import { apiButton, apiForm, cooldownSecondsFrom, errorText, isDeliveryUnavailableError } from '../app/actions.js';
 import { renderNotificationsPanel } from '../app/notification-stream.js';
 import { NAV, ROLES, codeAllowedInRole, homeSlugFor, parseHash, url } from '../app/routes.js';
 
@@ -19,15 +18,13 @@ const REQUESTABLE = ['provider', 'operator', 'coop'];
 const REQUEST_STATUS = { PENDING: ['Chờ duyệt', 'idle'], APPROVED: ['Đã duyệt', 'ok'], REJECTED: ['Bị từ chối', 'error'] };
 
 export function safeNext(value, built) {
-  if (typeof value !== 'string' || !/^\/[a-z-]+\/[a-zA-Z]-\d{2}(?:\?|$)/.test(value)) return null;
+  if (typeof value !== 'string' || !/^\/[a-z-]+(?:\/[a-zA-Z]-\d{2})(?:\?|$)/.test(value)) return null;
   const route = parseHash(value);
   if (route.kind !== 'screen' || !built.has(route.code) || !codeAllowedInRole(route.code, route.role.slug)
     || route.code === 'C-01' || route.code === 'C-04') return null;
   return url(route.role.slug, route.code, route.params);
 }
 
-// Password box with the Hiện/Ẩn toggle from the Figma C-01. Returns { input, row }; the label must point at input.id.
-// The toggle sits inside the box so the password field keeps the same width as the other fields.
 function passwordInput({ id = 'login-password', name = 'password', autocomplete, placeholder = 'Nhập mật khẩu', what = 'mật khẩu' }) {
   const input = ui.input({ type: 'password', name, autocomplete, maxlength: 128, placeholder });
   input.id = id;
@@ -41,16 +38,71 @@ function passwordInput({ id = 'login-password', name = 'password', autocomplete,
   return { input, row: h('div', { class: 'password-wrap' }, input, toggle) };
 }
 
-/* ---------- C-01 ---------- */
+/* ---------- Validators ---------- */
+const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i;
+const USERNAME_RE = /^[a-z0-9_]{3,30}$/;
+const EMAIL_OTP_RE = /^\d{6}$/;
+const RESET_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+const PASSWORD_HINT = 'Từ 12 đến 128 byte UTF-8. Mật khẩu có thể chứa dấu tiếng Việt.';
+
 function validPhone(value) {
-  // Match the account API's accepted Vietnamese mobile formats before submitting.
-  const compact = value.replace(/[\s.-]/g, '');
-  return value.length <= 32 && /^(?:0|\+?84)[35789]\d{8}$/.test(compact);
+  const compact = String(value || '').replace(/[\s.-]/g, '');
+  return String(value || '').length <= 32 && /^(?:0|\+?84)[35789]\d{8}$/.test(compact);
 }
-const validEmail = (value) => value.length <= 254 && /^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(value);
+
+function normalizePhoneInput(value) {
+  return String(value || '').trim().replace(/[\s.-]/g, '');
+}
+
 const passwordBytes = (value) => new globalThis.TextEncoder().encode(value).length;
-const PASSWORD_HINT = 'Từ 12 đến 128 byte UTF-8 (ít nhất 12 ký tự không dấu).';
-const OTP = /^[A-Za-z0-9_-]{22}$/;
+
+export function validateEmail(value) {
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!normalized) return 'Nhập email.';
+  if (normalized.length > 254 || !EMAIL_RE.test(normalized)) return 'Email không hợp lệ.';
+  return null;
+}
+
+export function validateUsername(value) {
+  const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!normalized) return 'Nhập tên người dùng.';
+  if (!USERNAME_RE.test(normalized)) return 'Tên người dùng gồm 3 đến 30 ký tự chữ thường không dấu, số hoặc dấu gạch dưới (_).';
+  return null;
+}
+
+export function validateContactPhone(value, required = true) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return required ? 'Nhập số điện thoại liên lạc.' : null;
+  if (!validPhone(raw)) return 'Số điện thoại liên lạc không hợp lệ.';
+  return null;
+}
+
+export function validateLegacyIdentifier(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return 'Nhập số điện thoại hoặc email của tài khoản cũ.';
+  if (raw.includes('@')) {
+    return raw.length <= 254 && EMAIL_RE.test(raw.toLowerCase()) ? null : 'Email hoặc số điện thoại tài khoản cũ không hợp lệ.';
+  }
+  return validPhone(raw) ? null : 'Email hoặc số điện thoại tài khoản cũ không hợp lệ.';
+}
+
+export function validateVerificationOtp(value) {
+  const code = typeof value === 'string' ? value.trim() : '';
+  if (!code) return 'Nhập mã xác minh 6 chữ số.';
+  if (!EMAIL_OTP_RE.test(code)) return 'Mã xác minh gồm đúng 6 chữ số.';
+  return null;
+}
+
+export function validateResetTokenFormat(value) {
+  return typeof value === 'string' && RESET_TOKEN_RE.test(value.trim());
+}
+
+export function validateCurrentPassword(value, label = 'Mật khẩu') {
+  const pass = typeof value === 'string' ? value : '';
+  if (!pass) return `Nhập ${label.toLowerCase()}.`;
+  if (passwordBytes(pass) > 128) return `${label} tối đa 128 byte UTF-8.`;
+  return null;
+}
 
 export function validateNewPassword(value, label = 'Mật khẩu') {
   const pass = typeof value === 'string' ? value : '';
@@ -61,8 +113,15 @@ export function validateNewPassword(value, label = 'Mật khẩu') {
   return null;
 }
 
-// apiForm with the error banner on top (Figma C-01 failed state) linked to the fields it is about through
-// aria-describedby. Editing a field unlinks it and hides the banner once no field is left invalid.
+/* ---------- In-memory pending verification state (never URL or storage) ---------- */
+let pendingVerification = null;
+let lastLoginEmail = '';
+
+export function resetAuthUiStateForTests() {
+  pendingVerification = null;
+  lastLoginEmail = '';
+}
+
 function linkedForm({ errorId, submitLabel, ...rest }) {
   const form = apiForm({ submitLabel, ...rest });
   const errorBox = form.querySelector('.msg--error');
@@ -80,8 +139,9 @@ function linkedForm({ errorId, submitLabel, ...rest }) {
   const api = {
     form,
     submit,
+    errorBox,
     markInvalid(input) {
-      input.closest('.field').classList.add('field--invalid');
+      input.closest('.field')?.classList.add('field--invalid');
       input.setAttribute('aria-invalid', 'true');
       describe(input, true);
     },
@@ -108,168 +168,752 @@ function linkedForm({ errorId, submitLabel, ...rest }) {
   return api;
 }
 
-function login(ctx) {
-  const register = ctx.params.buoc === 'dang-ky';
-  const next = safeNext(ctx.params.tiep, ctx.built);
-  if (ctx.session.isSignedIn()) {
-    return h('div', { class: 'stack' },
-      ui.banner({ tone: 'success', title: 'Bạn đang đăng nhập', text: `Tài khoản ${ctx.user.name}.` }),
-      ui.button({ label: 'Về trang chính', kind: 'primary', size: 'lg', block: true, href: next || ctx.session.homeHash() }));
+function cooldownButton({ label, icon = 'arrows-clockwise', kind = 'secondary', initialCooldown = 0, run }) {
+  const errBox = h('p', { class: 'msg msg--error', role: 'alert', tabindex: '-1', hidden: true });
+  const okBox = h('p', { class: 'msg msg--info', role: 'status', hidden: true });
+  let busy = false;
+  let remaining = 0;
+  let timer = null;
+  const btn = ui.button({ label, icon, kind, block: true, onClick: () => { if (!busy && remaining <= 0) void trigger(); } });
+
+  function syncButton() {
+    if (remaining > 0) {
+      btn.textContent = `${label} (${remaining}s)`;
+      btn.disabled = true;
+      btn.setAttribute('aria-disabled', 'true');
+    } else {
+      btn.textContent = label;
+      btn.disabled = busy;
+      if (!busy) btn.removeAttribute('aria-disabled');
+    }
   }
-  if (ctx.params.buoc === 'quen-mat-khau') return forgotPassword(ctx);
-  const phone = ui.input({ type: register ? 'tel' : 'text', inputmode: register ? 'tel' : null, name: 'phone', autocomplete: register ? 'tel' : 'username', maxlength: 254, placeholder: 'Ví dụ: 0901 234 567' });
-  const name = ui.input({ name: 'name', autocomplete: 'name', maxlength: 120 });
-  const password = passwordInput({ autocomplete: register ? 'new-password' : 'current-password' });
-  const submitLabel = register ? 'Tạo tài khoản' : 'Đăng nhập';
-  const f = linkedForm({
-    errorId: 'login-error',
-    submitLabel,
-    fields: [
-      ui.field({ label: 'Số điện thoại', hint: register ? null : 'Tài khoản cũ tạo bằng email thì nhập email.', input: phone, required: true }),
-      register ? ui.field({ label: 'Họ và tên', input: name, required: true }) : null,
-      ui.field({ id: 'login-password', noId: true, label: 'Mật khẩu', hint: register ? PASSWORD_HINT : null, input: password.row, required: true }),
-    ],
-    async run(data) {
-      f.clearAll();
-      const phoneValue = String(data.get('phone') || '').trim();
-      const pass = String(data.get('password') || '');
-      // Accounts created before phone sign-in still use their email as the identifier.
-      const email = !register && phoneValue.includes('@');
-      if (!phoneValue) f.invalid(phone, 'Nhập số điện thoại.');
-      if (email ? !validEmail(phoneValue) : !validPhone(phoneValue)) f.invalid(phone, email ? 'Email không hợp lệ.' : 'Số điện thoại không hợp lệ.');
-      const nameValue = register ? String(data.get('name') || '').trim() : '';
-      if (register && !nameValue) f.invalid(name, 'Nhập họ và tên.');
-      if (register && /\p{Cc}/u.test(nameValue)) f.invalid(name, 'Họ và tên không hợp lệ.');
-      if (register) {
-        const passErr = validateNewPassword(pass, 'Mật khẩu');
-        if (passErr) f.invalid(password.input, passErr);
-      } else {
-        if (!pass) f.invalid(password.input, 'Nhập mật khẩu.');
-        if (passwordBytes(pass) > 128) f.invalid(password.input, 'Mật khẩu tối đa 128 byte UTF-8.');
+
+  function startCooldown(seconds) {
+    if (!Number.isInteger(seconds) || seconds <= 0) return;
+    remaining = seconds;
+    globalThis.clearInterval(timer);
+    syncButton();
+    timer = globalThis.setInterval(() => {
+      if (!btn.isConnected) {
+        globalThis.clearInterval(timer);
+        timer = null;
+        return;
       }
-      if (register) {
-        const { data } = await ctx.api.request('POST', '/api/auth/register', { body: { phone: phoneValue, password: pass, name: nameValue } });
-        return data;
+      remaining = Math.max(0, remaining - 1);
+      syncButton();
+      if (remaining <= 0) {
+        globalThis.clearInterval(timer);
+        timer = null;
       }
-      const id = email ? { email: phoneValue } : { phone: phoneValue };
-      try {
-        const { data: sessionData } = await ctx.api.request('POST', '/api/auth/login', {
-          body: { ...id, password: pass }, headers: { Prefer: 'session-cookie' },
-        });
-        return sessionData;
-      } catch (error) {
-        if (error?.code === 'INVALID_CREDENTIALS' && password.input.value === pass && phone.value.trim() === phoneValue) {
-          f.markInvalid(password.input);
-          f.markInvalid(phone);
-          f.submit.textContent = 'Đăng nhập lại';
-        }
-        throw error;
-      }
-    },
-    onDone(sessionData) {
-      ctx.session.signIn(sessionData);
-      ctx.toast(register ? 'Đã tạo tài khoản và đăng nhập' : 'Đăng nhập thành công', 'ok');
-      ctx.go(next || ctx.session.homeHash());
-    },
-  });
-  return h('div', { class: 'stack' },
-    h('p', { class: 'muted' }, 'Dùng số điện thoại và mật khẩu đã đăng ký để vào đúng bàn làm việc theo vai trò của bạn.'),
-    ui.card({
-      title: register ? 'Tạo tài khoản' : 'Đăng nhập',
-      subtitle: register ? 'Tài khoản mới có vai trò nông dân; vai trò khác xin thêm sau khi đăng nhập.' : null,
-      body: register ? f.form : h('div', { class: 'stack-sm' }, f.form,
-        ui.button({ label: 'Quên mật khẩu?', kind: 'ghost', block: true, href: url('chung', 'C-01', { buoc: 'quen-mat-khau', tiep: ctx.params.tiep }) })),
-    }),
-    register
-      ? h('div', { class: 'stack-sm' }, h('span', null, 'Đã có tài khoản?'), ui.button({ label: 'Đăng nhập', kind: 'ghost', block: true, href: url('chung', 'C-01', { tiep: ctx.params.tiep }) }))
-      : h('div', { class: 'stack-sm' },
-        h('span', null, 'Chưa có tài khoản?'),
-        ui.button({ label: 'Đăng ký tài khoản mới', kind: 'ghost', block: true, href: url('chung', 'C-01', { buoc: 'dang-ky', tiep: ctx.params.tiep }) }),
-        ui.banner({ tone: 'info', text: 'Quản trị viên dùng tài khoản nội bộ do nền tảng cấp, đăng nhập tại đây.' })),
+    }, 1000);
+    timer?.unref?.();
+  }
+
+  async function trigger() {
+    busy = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.setAttribute('aria-disabled', 'true');
+    errBox.hidden = true;
+    okBox.hidden = true;
+    try {
+      const out = await run();
+      const secs = cooldownSecondsFrom(out?.result);
+      if (secs > 0) startCooldown(secs);
+      okBox.textContent = out?.okText || 'Đã tiếp nhận yêu cầu gửi lại.';
+      okBox.hidden = false;
+    } catch (error) {
+      const secs = cooldownSecondsFrom(error);
+      if (secs > 0) startCooldown(secs);
+      errBox.textContent = errorText(error);
+      errBox.hidden = false;
+      errBox.focus?.();
+    } finally {
+      busy = false;
+      btn.removeAttribute('aria-busy');
+      syncButton();
+    }
+  }
+
+  if (initialCooldown > 0) startCooldown(initialCooldown);
+  return h('div', { class: 'stack-sm' }, btn, okBox, errBox);
+}
+
+function authLinksFooter() {
+  return h('div', { class: 'stack-sm auth-footer' },
     h('nav', { class: 'auth-links', 'aria-label': 'Khám phá AgriDispatch VN' },
       ui.button({ label: 'Xem danh mục dịch vụ', kind: 'ghost', href: url('chung', 'C-05') }),
       ui.button({ label: 'Giới thiệu nền tảng', kind: 'ghost', href: '/landing/' })),
     h('p', { class: 'small muted' }, 'AgriDispatch VN. Dữ liệu mẫu minh họa. Mật khẩu chỉ gửi tới máy chủ của hệ thống.'));
 }
 
-/* ---------- C-01 · quên và đặt lại mật khẩu (DEV-53) ---------- */
-// Two stages on one route. The phone or email stays in memory only, never in the URL.
-// The API answers a code request the same way whether or not the account exists, so the screen does too.
-const CODE_SENT = 'Nếu tài khoản tồn tại và nhận được mã, hãy kiểm tra kênh đã đăng ký.';
+/* ---------- C-01: verify email OTP ---------- */
+function verifyEmailView(ctx) {
+  ctx.setTitle?.('Xác minh email');
+  const tiep = ctx.params.tiep;
+  const loginHref = url('chung', 'C-01', { tiep });
+  const registerHref = url('chung', 'C-01', { buoc: 'dang-ky', tiep });
+  const legacyHref = url('chung', 'C-01', { buoc: 'chuyen-doi', tiep });
 
-function forgotPassword(ctx) {
-  const loginHref = url('chung', 'C-01', { tiep: ctx.params.tiep });
-  const box = h('div', { class: 'stack' });
-  const show = (...nodes) => { ui.clear(box); box.append(...nodes.filter(Boolean)); };
-  const backToLogin = () => ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref });
-  const requestCode = (identifier) => ctx.api.request('POST', '/api/auth/forgot-password', { body: { identifier } });
-
-  function askIdentifier(previous) {
-    const who = ui.input({ name: 'identifier', autocomplete: 'username', maxlength: 254, placeholder: 'Ví dụ: 0901 234 567', value: previous });
-    const f = linkedForm({
-      errorId: 'forgot-error',
-      submitLabel: 'Gửi mã đặt lại',
-      fields: [ui.field({ label: 'Số điện thoại hoặc email', hint: 'Nhập đúng số điện thoại hoặc email đã dùng khi đăng ký.', input: who, required: true })],
-      async run(data) {
-        f.clearAll();
-        const identifier = String(data.get('identifier') || '').trim();
-        if (!identifier) f.invalid(who, 'Nhập số điện thoại hoặc email.');
-        if (!(identifier.includes('@') ? validEmail(identifier) : validPhone(identifier))) f.invalid(who, 'Số điện thoại hoặc email không hợp lệ.');
-        await requestCode(identifier);
-        return identifier;
-      },
-      onDone: enterCode,
-    });
-    show(ui.card({ title: 'Quên mật khẩu', subtitle: 'Hệ thống gửi mã đặt lại tới kênh đã đăng ký của tài khoản. Mã dùng một lần, hết hạn sau 15 phút.', body: f.form }), backToLogin());
+  const isLegacyPending = pendingVerification?.mode === 'legacy';
+  if (!pendingVerification || !pendingVerification.email || (isLegacyPending ? !pendingVerification.challengeId : !pendingVerification.pendingId)) {
+    return h('div', { class: 'stack auth-stack' },
+      ui.empty({
+        icon: 'envelope',
+        title: 'Chưa có yêu cầu xác minh email đang chờ',
+        text: 'Phiên xác minh tạm thời không còn trong trình duyệt (do tải lại trang hoặc mở trực tiếp). Hãy đăng ký lại hoặc mở biểu mẫu chuyển đổi tài khoản cũ để nhận mã mới.',
+        action: h('div', { class: 'btn-row auth-empty-actions' },
+          ui.button({ label: 'Đăng ký tài khoản mới', kind: 'primary', href: registerHref }),
+          ui.button({ label: 'Chuyển đổi tài khoản cũ', kind: 'secondary', href: legacyHref }),
+          ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', href: loginHref })),
+      }),
+      authLinksFooter(ctx));
   }
 
-  function enterCode(identifier) {
-    const code = ui.input({ name: 'otp', autocomplete: 'one-time-code', maxlength: 22, mono: true });
-    const fresh = passwordInput({ id: 'reset-password', name: 'newPassword', autocomplete: 'new-password', placeholder: 'Ít nhất 12 byte UTF-8', what: 'mật khẩu mới' });
-    const f = linkedForm({
-      errorId: 'reset-error',
-      submitLabel: 'Đặt lại mật khẩu',
-      fields: [
-        ui.field({ label: 'Mã đặt lại', hint: 'Mã gồm 22 ký tự chữ, số, gạch nối hoặc gạch dưới. Chép nguyên mã, không thêm khoảng trắng.', input: code, required: true }),
-        ui.field({ id: 'reset-password', noId: true, label: 'Mật khẩu mới', hint: PASSWORD_HINT, input: fresh.row, required: true }),
-      ],
-      async run(data) {
-        f.clearAll();
-        const otp = String(data.get('otp') || '').trim();
-        const newPassword = String(data.get('newPassword') || '');
-        if (!OTP.test(otp)) f.invalid(code, otp ? 'Mã đặt lại gồm đúng 22 ký tự chữ, số, gạch nối hoặc gạch dưới.' : 'Nhập mã đặt lại.');
-        const passErr = validateNewPassword(newPassword, 'Mật khẩu mới');
-        if (passErr) f.invalid(fresh.input, passErr);
-        try {
-          await ctx.api.request('POST', '/api/auth/reset-password', { body: { identifier, otp, newPassword } });
-        } catch (error) {
-          if (error?.code === 'INVALID_OTP') f.markInvalid(code);
-          throw error;
+  const pending = pendingVerification;
+  const isLegacy = pending.mode === 'legacy';
+  const box = h('div', { class: 'stack auth-stack' });
+  const emailInput = ui.input({ type: 'email', name: 'email', value: pending.email, autocomplete: 'email', maxlength: 254 });
+  emailInput.readOnly = true;
+  const otpInput = ui.input({ type: 'text', inputmode: 'numeric', name: 'otp', autocomplete: 'one-time-code', maxlength: 6, mono: true, placeholder: 'Ví dụ: 123456' });
+
+  const conflictBox = h('div', { hidden: true },
+    ui.banner({
+      tone: 'warn',
+      title: 'Tên người dùng vừa được tài khoản khác xác minh',
+      text: 'Hãy quay lại đăng ký hoặc biểu mẫu chuyển đổi để chọn tên người dùng khác.',
+      action: ui.button({ label: isLegacy ? 'Mở biểu mẫu chuyển đổi' : 'Đăng ký lại', kind: 'secondary', href: isLegacy ? legacyHref : registerHref }),
+    }));
+
+  const f = linkedForm({
+    errorId: 'verify-email-error',
+    submitLabel: 'Xác minh email',
+    fields: [
+      ui.field({ label: 'Email nhận mã', input: emailInput }),
+      ui.field({ label: 'Mã OTP xác minh (6 chữ số)', hint: 'Nhập mã 6 chữ số nhận qua email (hiệu lực 10 phút). Nếu chưa thấy email, hãy kiểm tra thư rác hoặc gửi lại yêu cầu.', input: otpInput, required: true }),
+    ],
+    async run(data) {
+      f.clearAll();
+      conflictBox.hidden = true;
+      const otp = String(data.get('otp') || '').trim();
+      const otpErr = validateVerificationOtp(otp);
+      if (otpErr) f.invalid(otpInput, otpErr);
+      try {
+        if (isLegacy) {
+          await ctx.api.request('POST', '/api/auth/legacy-email/verify', { body: { challengeId: pending.challengeId, email: pending.email, otp } });
+        } else {
+          await ctx.api.request('POST', '/api/auth/verify-email', { body: { pendingId: pending.pendingId, email: pending.email, otp } });
         }
+      } catch (error) {
+        if (error?.code === 'INVALID_OTP') f.markInvalid(otpInput);
+        if (error?.code === 'CONFLICT') conflictBox.hidden = false;
+        throw error;
+      }
+    },
+    onDone() {
+      lastLoginEmail = pending.email;
+      pendingVerification = null;
+      if (isLegacy) ctx.session.clearLocalSession?.();
+      ui.clear(box);
+      box.append(
+        ui.banner({
+          tone: 'success',
+          title: isLegacy ? 'Đã chuyển đổi và xác minh email' : 'Email đã được xác minh',
+          text: isLegacy
+            ? 'Tài khoản giữ nguyên mã người dùng, vai trò và dữ liệu cũ. Mọi phiên đăng nhập trước đó đã bị đăng xuất; hãy đăng nhập lại bằng email và mật khẩu.'
+            : 'Tài khoản nông dân của bạn đã được tạo. Đăng nhập bằng email và mật khẩu để vào bàn làm việc.',
+        }),
+        ui.button({ label: 'Đăng nhập ngay', kind: 'primary', size: 'lg', block: true, href: loginHref }),
+        authLinksFooter(ctx));
+      ctx.toast(isLegacy ? 'Đã chuyển đổi tài khoản sang email' : 'Đã xác minh email', 'ok');
+    },
+  });
+
+  const resendControl = isLegacy
+    ? ui.button({
+      label: pending.fromSignedInSession ? 'Quay lại tài khoản để gửi lại mã' : 'Gửi lại mã từ biểu mẫu chuyển đổi',
+      kind: 'secondary',
+      block: true,
+      href: pending.fromSignedInSession ? url('chung', 'C-02') : legacyHref,
+    })
+    : cooldownButton({
+      label: 'Gửi lại mã xác minh',
+      run: async () => {
+        const result = await ctx.api.request('POST', '/api/auth/verify-email/resend', {
+          body: { pendingId: pending.pendingId, email: pending.email },
+        });
+        return { result, okText: 'Đã tiếp nhận yêu cầu gửi lại mã xác minh. Hãy kiểm tra hộp thư hoặc thử lại sau nếu chưa nhận được.' };
       },
-      onDone: done,
     });
-    const resend = apiButton({ label: 'Gửi lại mã', kind: 'secondary', block: true, icon: 'arrows-clockwise', run: () => requestCode(identifier), okText: 'Đã gửi lại yêu cầu. Mã mới thay cho mã cũ.' });
-    show(
-      ui.banner({ tone: 'info', title: 'Đã nhận yêu cầu', text: CODE_SENT }),
-      ui.card({ title: 'Đặt lại mật khẩu', subtitle: `Tài khoản: ${identifier}`, body: f.form }),
-      h('div', { class: 'stack-sm' }, resend,
-        ui.button({ label: 'Dùng số điện thoại hoặc email khác', kind: 'ghost', block: true, onClick: () => askIdentifier(identifier) }),
-        backToLogin()));
-  }
 
-  function done() {
-    ctx.toast('Đã đặt lại mật khẩu', 'ok');
-    show(
-      ui.banner({ tone: 'success', title: 'Đã đặt lại mật khẩu', text: 'Mọi phiên đăng nhập cũ của tài khoản đã bị đăng xuất. Đăng nhập lại bằng mật khẩu mới.' }),
-      ui.button({ label: 'Đăng nhập', kind: 'primary', size: 'lg', block: true, href: loginHref }));
-  }
+  box.append(
+    ui.banner({
+      tone: 'info',
+      title: isLegacy ? 'Đang chờ xác minh chuyển đổi tài khoản' : 'Đang chờ xác minh email đăng ký',
+      text: isLegacy
+        ? `Yêu cầu chuyển đổi cho ${pending.email} đã được tiếp nhận và đang chờ xác minh. Hãy kiểm tra hộp thư để lấy mã 6 chữ số hoặc quay lại gửi lại yêu cầu. Tài khoản chưa đổi trước khi bạn hoàn tất OTP.`
+        : `Yêu cầu đăng ký cho ${pending.email} đã được tiếp nhận và đang chờ xác minh. Nếu email hợp lệ và chưa được dùng, hãy kiểm tra hộp thư để lấy mã 6 chữ số hoặc bấm Gửi lại mã xác minh nếu chưa nhận được.`,
+    }),
+    conflictBox,
+    ui.card({
+      title: 'Nhập mã xác minh email',
+      subtitle: pending.username ? `Tên người dùng dự kiến: ${pending.username}` : null,
+      body: h('div', { class: 'stack-sm' }, f.form, resendControl),
+    }),
+    h('div', { class: 'stack-sm' },
+      ui.button({ label: isLegacy ? 'Dùng thông tin chuyển đổi khác' : 'Đăng ký bằng email khác', kind: 'ghost', block: true, href: isLegacy ? legacyHref : registerHref }),
+      ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref })),
+    authLinksFooter(ctx));
 
-  askIdentifier('');
   return box;
 }
 
-/* ---------- C-02 · đổi mật khẩu và phiên đăng nhập (DEV-53) ---------- */
+/* ---------- C-01: register ---------- */
+function registerView(ctx) {
+  ctx.setTitle?.('Tạo tài khoản');
+  const tiep = ctx.params.tiep;
+  const loginHref = url('chung', 'C-01', { tiep });
+  const verifyHref = url('chung', 'C-01', { buoc: 'xac-minh-email', tiep });
+  const legacyHref = url('chung', 'C-01', { buoc: 'chuyen-doi', tiep });
+
+  const username = ui.input({ name: 'username', autocomplete: 'username', maxlength: 30, placeholder: 'Ví dụ: nongdan_01' });
+  const email = ui.input({ type: 'email', inputmode: 'email', name: 'email', autocomplete: 'email', maxlength: 254, placeholder: 'Ví dụ: nongdan@example.com' });
+  const phone = ui.input({ type: 'tel', inputmode: 'tel', name: 'phone', autocomplete: 'tel', maxlength: 32, placeholder: 'Ví dụ: 0901 234 567' });
+  const password = passwordInput({ id: 'register-password', autocomplete: 'new-password' });
+
+  const f = linkedForm({
+    errorId: 'register-error',
+    submitLabel: 'Đăng ký và nhận mã xác minh',
+    fields: [
+      ui.field({ label: 'Tên người dùng', hint: '3 đến 30 ký tự chữ thường không dấu, số hoặc dấu gạch dưới (_). Chỉ dùng để hiển thị, không dùng để đăng nhập.', input: username, required: true }),
+      ui.field({ label: 'Email', hint: 'Dùng để đăng nhập và nhận mã xác minh 6 chữ số.', input: email, required: true }),
+      ui.field({ label: 'Số điện thoại liên lạc', hint: 'Chỉ dùng để liên lạc khi điều phối dịch vụ, không dùng để đăng nhập.', input: phone, required: true }),
+      ui.field({ id: 'register-password', noId: true, label: 'Mật khẩu', hint: PASSWORD_HINT, input: password.row, required: true }),
+    ],
+    async run(data) {
+      f.clearAll();
+      const usernameVal = String(data.get('username') || '').trim().toLowerCase();
+      const emailVal = String(data.get('email') || '').trim().toLowerCase();
+      const phoneRaw = String(data.get('phone') || '').trim();
+      const pass = String(data.get('password') || '');
+
+      const uErr = validateUsername(usernameVal);
+      if (uErr) f.invalid(username, uErr);
+      const eErr = validateEmail(emailVal);
+      if (eErr) f.invalid(email, eErr);
+      const pErr = validateContactPhone(phoneRaw, true);
+      if (pErr) f.invalid(phone, pErr);
+      const passErr = validateNewPassword(pass, 'Mật khẩu');
+      if (passErr) f.invalid(password.input, passErr);
+
+      const phoneVal = normalizePhoneInput(phoneRaw);
+      try {
+        const { data: resData } = await ctx.api.request('POST', '/api/auth/register', {
+          body: { username: usernameVal, email: emailVal, phone: phoneVal, password: pass },
+        });
+        return { pendingId: resData.pendingId, email: emailVal, username: usernameVal };
+      } catch (error) {
+        if (error?.code === 'CONFLICT') {
+          f.markInvalid(username);
+          f.submit.textContent = 'Thử lại';
+        }
+        throw error;
+      }
+    },
+    onDone({ pendingId, email: emailVal, username: usernameVal }) {
+      pendingVerification = { mode: 'register', pendingId, email: emailVal, username: usernameVal };
+      lastLoginEmail = emailVal;
+      ctx.toast('Đã tiếp nhận yêu cầu đăng ký. Hãy kiểm tra email để lấy mã xác minh', 'ok');
+      ctx.go(verifyHref);
+    },
+  });
+
+  return h('div', { class: 'stack auth-stack' },
+    h('p', { class: 'muted' }, 'Tài khoản mới có vai trò nông dân sau khi xác minh email. Không tự đăng nhập trước khi hoàn tất OTP.'),
+    ui.card({
+      title: 'Tạo tài khoản mới',
+      subtitle: 'Nhập đầy đủ tên người dùng, email, số điện thoại liên lạc và mật khẩu.',
+      body: f.form,
+    }),
+    h('div', { class: 'stack-sm' },
+      ui.button({ label: 'Đã có tài khoản? Đăng nhập', kind: 'ghost', block: true, href: loginHref }),
+      ui.button({ label: 'Tài khoản cũ dùng SĐT? Chuyển đổi sang email', kind: 'ghost', block: true, href: legacyHref })),
+    authLinksFooter(ctx));
+}
+
+/* ---------- C-01: forgot password (email-only reset link) ---------- */
+function forgotPasswordView(ctx) {
+  ctx.setTitle?.('Đặt lại mật khẩu');
+  const loginHref = url('chung', 'C-01', { tiep: ctx.params.tiep });
+  const box = h('div', { class: 'stack auth-stack' });
+
+  function renderSent(emailVal, initialResult) {
+    ui.clear(box);
+    const resend = cooldownButton({
+      label: 'Gửi lại liên kết đặt lại',
+      initialCooldown: cooldownSecondsFrom(initialResult),
+      run: async () => {
+        const result = await ctx.api.request('POST', '/api/auth/forgot-password', { body: { email: emailVal } });
+        return { result, okText: 'Đã tiếp nhận yêu cầu đặt lại mật khẩu. Nếu email hợp lệ và chưa quá giới hạn, hệ thống sẽ gửi liên kết qua email.' };
+      },
+    });
+    box.append(
+      ui.banner({
+        tone: 'info',
+        title: 'Đã nhận yêu cầu đặt lại mật khẩu',
+        text: 'Nếu email đã được đăng ký và xác minh, hệ thống sẽ gửi liên kết đặt lại mật khẩu một lần qua email (hết hạn sau 15 phút). Hãy kiểm tra hộp thư hoặc thử lại nếu chưa nhận được.',
+      }),
+      h('div', { class: 'stack-sm' },
+        resend,
+        ui.button({ label: 'Nhập email khác', kind: 'ghost', block: true, onClick: () => renderAsk(emailVal) }),
+        ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref })),
+      authLinksFooter(ctx));
+  }
+
+  function renderAsk(previous = '') {
+    ui.clear(box);
+    const email = ui.input({ type: 'email', inputmode: 'email', name: 'email', autocomplete: 'email', maxlength: 254, placeholder: 'Ví dụ: nongdan@example.com', value: previous });
+    const f = linkedForm({
+      errorId: 'forgot-error',
+      submitLabel: 'Gửi liên kết đặt lại mật khẩu',
+      fields: [
+        ui.field({ label: 'Email đã xác minh', hint: 'Chỉ gửi liên kết tới email đã xác minh. Số điện thoại không dùng để khôi phục mật khẩu.', input: email, required: true }),
+      ],
+      async run(data) {
+        f.clearAll();
+        const emailVal = String(data.get('email') || '').trim().toLowerCase();
+        const eErr = validateEmail(emailVal);
+        if (eErr) f.invalid(email, eErr);
+        const result = await ctx.api.request('POST', '/api/auth/forgot-password', { body: { email: emailVal } });
+        return { emailVal, result };
+      },
+      onDone({ emailVal, result }) {
+        renderSent(emailVal, result);
+      },
+    });
+
+    box.append(
+      ui.card({
+        title: 'Quên mật khẩu',
+        subtitle: 'Hệ thống gửi liên kết đặt lại mật khẩu qua email. Nếu dịch vụ gửi thư chưa sẵn sàng, lỗi sẽ hiển thị trực tiếp bên dưới.',
+        body: f.form,
+      }),
+      ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref }),
+      authLinksFooter(ctx));
+  }
+
+  renderAsk(lastLoginEmail || '');
+  return box;
+}
+
+/* ---------- C-01: reset password from fragment link ---------- */
+function resetPasswordView(ctx) {
+  ctx.setTitle?.('Đặt lại mật khẩu');
+  const tiep = ctx.params.tiep;
+  const loginHref = url('chung', 'C-01', { tiep });
+  const forgotHref = url('chung', 'C-01', { buoc: 'quen-mat-khau', tiep });
+  const box = h('div', { class: 'stack auth-stack' });
+
+  function renderMissingOrExpired(title, text) {
+    ui.clear(box);
+    box.append(
+      ui.banner({ tone: 'error', title, text }),
+      h('div', { class: 'stack-sm' },
+        ui.button({ label: 'Yêu cầu liên kết đặt lại mới', kind: 'primary', size: 'lg', block: true, href: forgotHref }),
+        ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref })),
+      authLinksFooter(ctx));
+  }
+
+  const token = ctx.authReset?.getToken?.() || null;
+  if (!token) {
+    renderMissingOrExpired(
+      'Không còn liên kết đặt lại mật khẩu',
+      'Liên kết đặt lại chỉ giữ tạm thời trong bộ nhớ của trang và sẽ bị xóa khi tải lại trang. Hãy yêu cầu liên kết mới qua email.',
+    );
+    return box;
+  }
+
+  if (!validateResetTokenFormat(token)) {
+    ctx.authReset?.clearToken?.();
+    renderMissingOrExpired(
+      'Liên kết đặt lại mật khẩu không hợp lệ',
+      'Mã đặt lại trong đường dẫn không đúng định dạng. Hãy yêu cầu liên kết mới qua email.',
+    );
+    return box;
+  }
+
+  function renderForm() {
+    ui.clear(box);
+    const fresh = passwordInput({ id: 'reset-new-password', name: 'newPassword', autocomplete: 'new-password', placeholder: 'Ít nhất 12 byte UTF-8', what: 'mật khẩu mới' });
+    const f = linkedForm({
+      errorId: 'reset-password-error',
+      submitLabel: 'Đặt lại mật khẩu',
+      fields: [
+        ui.field({ id: 'reset-new-password', noId: true, label: 'Mật khẩu mới', hint: PASSWORD_HINT, input: fresh.row, required: true }),
+      ],
+      async run(data) {
+        f.clearAll();
+        const newPassword = String(data.get('newPassword') || '');
+        const passErr = validateNewPassword(newPassword, 'Mật khẩu mới');
+        if (passErr) f.invalid(fresh.input, passErr);
+        try {
+          await ctx.api.request('POST', '/api/auth/reset-password', { body: { token, newPassword } });
+        } catch (error) {
+          if (error?.code === 'INVALID_RESET_TOKEN') {
+            ctx.authReset?.clearToken?.();
+            renderMissingOrExpired(
+              'Liên kết đặt lại mật khẩu đã hết hạn hoặc đã dùng',
+              'Mỗi liên kết chỉ dùng một lần trong 15 phút. Hãy yêu cầu liên kết mới qua email.',
+            );
+            return false;
+          }
+          throw error;
+        }
+        return true;
+      },
+      onDone(ok) {
+        if (ok === false) return;
+        ctx.authReset?.clearToken?.();
+        ctx.toast('Đã đặt lại mật khẩu', 'ok');
+        ui.clear(box);
+        box.append(
+          ui.banner({
+            tone: 'success',
+            title: 'Đã đặt lại mật khẩu',
+            text: 'Mọi phiên đăng nhập cũ của tài khoản đã bị đăng xuất. Đăng nhập lại bằng email và mật khẩu mới.',
+          }),
+          ui.button({ label: 'Đăng nhập', kind: 'primary', size: 'lg', block: true, href: loginHref }),
+          authLinksFooter(ctx));
+      },
+    });
+    box.append(
+      ui.card({
+        title: 'Đặt lại mật khẩu mới',
+        subtitle: 'Liên kết hợp lệ và chưa được sử dụng. Nhập mật khẩu mới để hoàn tất.',
+        body: f.form,
+      }),
+      ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref }),
+      authLinksFooter(ctx));
+  }
+
+  function verifyTokenBeforeForm() {
+    ui.clear(box);
+    box.append(ui.loading('Đang kiểm tra liên kết đặt lại mật khẩu...'));
+    void ctx.api.request('POST', '/api/auth/reset-password/validate', { body: { token } })
+      .then(() => {
+        if (ctx.stale()) return;
+        renderForm();
+      })
+      .catch((error) => {
+        if (ctx.stale()) return;
+        if (error?.code === 'INVALID_RESET_TOKEN' || error?.code === 'INVALID_REQUEST') {
+          ctx.authReset?.clearToken?.();
+          renderMissingOrExpired(
+            'Liên kết đặt lại mật khẩu không hợp lệ hoặc đã hết hạn',
+            'Liên kết có thể đã quá 15 phút, đã được dùng hoặc bị thay thế bởi liên kết mới hơn.',
+          );
+          return;
+        }
+        ui.clear(box);
+        box.append(
+          ui.errorState({
+            title: 'Chưa kiểm tra được liên kết đặt lại',
+            text: errorText(error),
+            retry: verifyTokenBeforeForm,
+          }),
+          ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref }));
+      });
+  }
+
+  verifyTokenBeforeForm();
+  return box;
+}
+
+/* ---------- C-01: one-time legacy account migration (phone or unverified email) ---------- */
+function legacyMigrationView(ctx) {
+  ctx.setTitle?.('Chuyển đổi tài khoản');
+  const tiep = ctx.params.tiep;
+  const loginHref = url('chung', 'C-01', { tiep });
+  const verifyHref = url('chung', 'C-01', { buoc: 'xac-minh-email', tiep });
+
+  const legacyIdentifier = ui.input({ name: 'legacyIdentifier', autocomplete: 'username', maxlength: 254, placeholder: 'Ví dụ: 0901 234 567 hoặc cu@example.com' });
+  const password = passwordInput({ id: 'legacy-current-password', name: 'password', autocomplete: 'current-password', placeholder: 'Mật khẩu của tài khoản cũ', what: 'mật khẩu hiện tại' });
+  const email = ui.input({ type: 'email', inputmode: 'email', name: 'email', autocomplete: 'email', maxlength: 254, placeholder: 'Ví dụ: moi@example.com' });
+  const username = ui.input({ name: 'username', autocomplete: 'username', maxlength: 30, placeholder: 'Ví dụ: nongdan_01' });
+  const phone = ui.input({ type: 'tel', inputmode: 'tel', name: 'phone', autocomplete: 'tel', maxlength: 32, placeholder: 'Bỏ trống nếu tài khoản cũ đã có SĐT' });
+
+  const f = linkedForm({
+    errorId: 'legacy-migration-error',
+    submitLabel: 'Gửi mã xác minh chuyển đổi',
+    fields: [
+      ui.field({ label: 'Số điện thoại hoặc email tài khoản cũ', hint: 'Chỉ dùng một lần để xác định tài khoản cũ cần chuyển đổi; không dùng để đăng nhập thường.', input: legacyIdentifier, required: true }),
+      ui.field({ id: 'legacy-current-password', noId: true, label: 'Mật khẩu hiện tại', input: password.row, required: true }),
+      ui.field({ label: 'Email xác minh và đăng nhập', hint: 'Nếu tài khoản cũ đã có email chưa xác minh, phải nhập đúng email đó.', input: email, required: true }),
+      ui.field({ label: 'Tên người dùng', hint: '3 đến 30 ký tự chữ thường không dấu, số hoặc gạch dưới (_). Chỉ dùng để hiển thị.', input: username, required: true }),
+      ui.field({ label: 'Số điện thoại liên lạc (nếu tài khoản cũ chưa có SĐT)', hint: 'Chỉ bắt buộc khi tài khoản cũ chưa có số điện thoại; không dùng để đăng nhập.', input: phone }),
+    ],
+    async run(data) {
+      f.clearAll();
+      const idRaw = String(data.get('legacyIdentifier') || '').trim();
+      const pass = String(data.get('password') || '');
+      const emailVal = String(data.get('email') || '').trim().toLowerCase();
+      const usernameVal = String(data.get('username') || '').trim().toLowerCase();
+      const phoneRaw = String(data.get('phone') || '').trim();
+
+      const idErr = validateLegacyIdentifier(idRaw);
+      if (idErr) f.invalid(legacyIdentifier, idErr);
+      const passErr = validateCurrentPassword(pass, 'Mật khẩu hiện tại');
+      if (passErr) f.invalid(password.input, passErr);
+      const eErr = validateEmail(emailVal);
+      if (eErr) f.invalid(email, eErr);
+      const uErr = validateUsername(usernameVal);
+      if (uErr) f.invalid(username, uErr);
+      const pErr = validateContactPhone(phoneRaw, false);
+      if (pErr) f.invalid(phone, pErr);
+
+      const legacyIdNormalized = idRaw.includes('@') ? idRaw.toLowerCase() : normalizePhoneInput(idRaw);
+      const body = {
+        legacyIdentifier: legacyIdNormalized,
+        password: pass,
+        email: emailVal,
+        username: usernameVal,
+        ...(phoneRaw ? { phone: normalizePhoneInput(phoneRaw) } : {}),
+      };
+
+      try {
+        const { data: resData } = await ctx.api.request('POST', '/api/auth/legacy-email/start', { body });
+        return { challengeId: resData.challengeId, email: emailVal, username: usernameVal };
+      } catch (error) {
+        if (error?.code === 'INVALID_CREDENTIALS') {
+          f.markInvalid(legacyIdentifier);
+          f.markInvalid(password.input);
+        } else if (error?.code === 'CONFLICT') {
+          f.markInvalid(username);
+        }
+        throw error;
+      }
+    },
+    onDone({ challengeId, email: emailVal, username: usernameVal }) {
+      pendingVerification = { mode: 'legacy', challengeId, email: emailVal, username: usernameVal, fromSignedInSession: false };
+      lastLoginEmail = emailVal;
+      ctx.toast('Đã tiếp nhận yêu cầu chuyển đổi. Hãy kiểm tra email để lấy mã xác minh', 'ok');
+      ctx.go(verifyHref);
+    },
+  });
+
+  return h('div', { class: 'stack auth-stack' },
+    ui.banner({
+      tone: 'info',
+      title: 'Chuyển đổi tài khoản cũ sang email',
+      text: 'Giữ nguyên mã người dùng, vai trò và toàn bộ dữ liệu cũ. Sau khi xác minh OTP, mọi phiên cũ sẽ đăng xuất để bạn đăng nhập bằng email.',
+    }),
+    ui.card({
+      title: 'Xác thực tài khoản cũ một lần',
+      subtitle: 'Không tự cấp quyền quản trị và không tạo phiên đăng nhập trước khi hoàn tất mã OTP.',
+      body: f.form,
+    }),
+    ui.button({ label: 'Quay lại đăng nhập bằng email', kind: 'ghost', block: true, href: loginHref }),
+    authLinksFooter(ctx));
+}
+
+/* ---------- C-01: main entry ---------- */
+function login(ctx) {
+  const buoc = ctx.params.buoc || '';
+  const next = safeNext(ctx.params.tiep, ctx.built);
+
+  // Public reset link and active legacy OTP completion must still work even if another session is open.
+  if (buoc === 'dat-lai-mat-khau') return resetPasswordView(ctx);
+  if (buoc === 'xac-minh-email' && pendingVerification?.mode === 'legacy') return verifyEmailView(ctx);
+
+  if (ctx.session.isSignedIn()) {
+    ctx.setTitle?.('Đăng nhập');
+    return h('div', { class: 'stack' },
+      ui.banner({ tone: 'success', title: 'Bạn đang đăng nhập', text: `Tài khoản ${ctx.user.name}.` }),
+      ctx.user?.emailVerified === false
+        ? ui.button({ label: 'Xác minh email cho tài khoản cũ', kind: 'secondary', size: 'lg', block: true, href: url('chung', 'C-02') })
+        : null,
+      ui.button({ label: 'Về trang chính', kind: 'primary', size: 'lg', block: true, href: next || ctx.session.homeHash() }));
+  }
+
+  if (buoc === 'dang-ky') return registerView(ctx);
+  if (buoc === 'xac-minh-email') return verifyEmailView(ctx);
+  if (buoc === 'quen-mat-khau') return forgotPasswordView(ctx);
+  if (buoc === 'chuyen-doi') return legacyMigrationView(ctx);
+
+  ctx.setTitle?.('Đăng nhập');
+
+  const email = ui.input({
+    type: 'email',
+    inputmode: 'email',
+    name: 'email',
+    autocomplete: 'email',
+    maxlength: 254,
+    placeholder: 'Ví dụ: nongdan@example.com',
+    value: lastLoginEmail,
+  });
+  const password = passwordInput({ autocomplete: 'current-password' });
+  const unverifiedBox = h('div', { class: 'stack-sm', hidden: true },
+    ui.banner({
+      tone: 'warn',
+      title: 'Tài khoản cũ chưa xác minh email',
+      text: 'Email của tài khoản cũ này chưa được xác minh. Hãy dùng biểu mẫu chuyển đổi tài khoản cũ để gắn email đã xác minh và kích hoạt đăng nhập.',
+      action: h('div', { class: 'btn-row' },
+        ui.button({ label: 'Chuyển đổi tài khoản cũ', kind: 'secondary', href: url('chung', 'C-01', { buoc: 'chuyen-doi', tiep: ctx.params.tiep }) })),
+    }));
+
+  const f = linkedForm({
+    errorId: 'login-error',
+    submitLabel: 'Đăng nhập',
+    fields: [
+      ui.field({ label: 'Email', hint: 'Đăng nhập bằng email đã xác minh. Số điện thoại chỉ dùng để liên lạc.', input: email, required: true }),
+      ui.field({ id: 'login-password', noId: true, label: 'Mật khẩu', input: password.row, required: true }),
+    ],
+    async run(data) {
+      f.clearAll();
+      unverifiedBox.hidden = true;
+      const emailVal = String(data.get('email') || '').trim().toLowerCase();
+      const pass = String(data.get('password') || '');
+      const eErr = validateEmail(emailVal);
+      if (eErr) f.invalid(email, eErr);
+      const pErr = validateCurrentPassword(pass, 'Mật khẩu');
+      if (pErr) f.invalid(password.input, pErr);
+
+      try {
+        const { data: sessionData } = await ctx.api.request('POST', '/api/auth/login', {
+          body: { email: emailVal, password: pass },
+          headers: { Prefer: 'session-cookie' },
+        });
+        return sessionData;
+      } catch (error) {
+        if (error?.code === 'INVALID_CREDENTIALS' && password.input.value === pass && email.value.trim().toLowerCase() === emailVal) {
+          f.markInvalid(password.input);
+          f.markInvalid(email);
+          f.submit.textContent = 'Đăng nhập lại';
+        } else if (error?.code === 'EMAIL_NOT_VERIFIED') {
+          f.markInvalid(email);
+          unverifiedBox.hidden = false;
+        }
+        throw error;
+      }
+    },
+    onDone(sessionData) {
+      pendingVerification = null;
+      lastLoginEmail = '';
+      ctx.session.signIn(sessionData);
+      ctx.toast('Đăng nhập thành công', 'ok');
+      ctx.go(next || ctx.session.homeHash());
+    },
+  });
+
+  return h('div', { class: 'stack auth-stack' },
+    h('p', { class: 'muted' }, 'Dùng email đã xác minh và mật khẩu để vào đúng bàn làm việc theo vai trò của bạn.'),
+    unverifiedBox,
+    ui.card({
+      title: 'Đăng nhập',
+      body: h('div', { class: 'stack-sm' },
+        f.form,
+        ui.button({ label: 'Quên mật khẩu?', kind: 'ghost', block: true, href: url('chung', 'C-01', { buoc: 'quen-mat-khau', tiep: ctx.params.tiep }) })),
+    }),
+    h('div', { class: 'stack-sm' },
+      h('span', null, 'Chưa có tài khoản hoặc đang dùng tài khoản cũ?'),
+      ui.button({ label: 'Đăng ký tài khoản mới', kind: 'secondary', block: true, href: url('chung', 'C-01', { buoc: 'dang-ky', tiep: ctx.params.tiep }) }),
+      ui.button({ label: 'Chuyển đổi tài khoản cũ sang email', kind: 'ghost', block: true, href: url('chung', 'C-01', { buoc: 'chuyen-doi', tiep: ctx.params.tiep }) }),
+      ui.banner({ tone: 'info', text: 'Quản trị viên dùng tài khoản nội bộ do nền tảng cấp, đăng nhập bằng email tại đây.' })),
+    authLinksFooter(ctx));
+}
+
+/* ---------- C-02: legacy link card for existing signed-in legacy accounts ---------- */
+function legacyLinkCard(ctx, user) {
+  const email = ui.input({
+    type: 'email',
+    inputmode: 'email',
+    name: 'email',
+    autocomplete: 'email',
+    maxlength: 254,
+    value: user.email || '',
+    placeholder: 'Ví dụ: nongdan@example.com',
+  });
+  if (user.email) email.readOnly = true;
+
+  const username = ui.input({
+    name: 'username',
+    autocomplete: 'username',
+    maxlength: 30,
+    value: user.username || '',
+    placeholder: 'Ví dụ: nongdan_01',
+  });
+
+  const needsPhone = !user.phone;
+  const phone = needsPhone
+    ? ui.input({ type: 'tel', inputmode: 'tel', name: 'phone', autocomplete: 'tel', maxlength: 32, placeholder: 'Ví dụ: 0901 234 567' })
+    : null;
+
+  const f = linkedForm({
+    errorId: 'legacy-link-error',
+    submitLabel: 'Gửi mã OTP xác minh email',
+    submitKind: 'primary',
+    fields: [
+      ui.field({
+        label: 'Email đăng nhập',
+        hint: user.email ? 'Tài khoản đã có email này; xác minh OTP để kích hoạt đăng nhập bằng email.' : 'Nếu hợp lệ, yêu cầu mã xác minh 6 chữ số sẽ được gửi tới email này.',
+        input: email,
+        required: true,
+      }),
+      ui.field({
+        label: 'Tên người dùng',
+        hint: '3 đến 30 ký tự chữ thường không dấu, số hoặc gạch dưới (_).',
+        input: username,
+        required: true,
+      }),
+      needsPhone
+        ? ui.field({ label: 'Số điện thoại liên lạc', hint: 'Bắt buộc bổ sung vì tài khoản cũ chưa có số điện thoại.', input: phone, required: true })
+        : null,
+    ],
+    async run(data) {
+      f.clearAll();
+      const emailVal = String(data.get('email') || '').trim().toLowerCase();
+      const usernameVal = String(data.get('username') || '').trim().toLowerCase();
+      const phoneRaw = needsPhone ? String(data.get('phone') || '').trim() : '';
+
+      const eErr = validateEmail(emailVal);
+      if (eErr) f.invalid(email, eErr);
+      const uErr = validateUsername(usernameVal);
+      if (uErr) f.invalid(username, uErr);
+      if (needsPhone) {
+        const pErr = validateContactPhone(phoneRaw, true);
+        if (pErr) f.invalid(phone, pErr);
+      }
+
+      const body = {
+        email: emailVal,
+        username: usernameVal,
+        ...(needsPhone ? { phone: normalizePhoneInput(phoneRaw) } : {}),
+      };
+      try {
+        const { data: resData } = await ctx.api.request('POST', '/api/auth/legacy-email/link', { auth: true, body });
+        return { challengeId: resData.challengeId, email: emailVal, username: usernameVal };
+      } catch (error) {
+        if (error?.code === 'CONFLICT') f.markInvalid(username);
+        if (isDeliveryUnavailableError(error)) f.markInvalid(email);
+        throw error;
+      }
+    },
+    onDone({ challengeId, email: emailVal, username: usernameVal }) {
+      pendingVerification = { mode: 'legacy', challengeId, email: emailVal, username: usernameVal, fromSignedInSession: true };
+      lastLoginEmail = emailVal;
+      ctx.toast('Đã tiếp nhận yêu cầu xác minh. Hãy kiểm tra email để lấy mã OTP', 'ok');
+      ctx.go(url('chung', 'C-01', { buoc: 'xac-minh-email' }));
+    },
+  });
+
+  return ui.card({
+    tone: 'warn',
+    title: 'Xác minh email cho tài khoản cũ',
+    subtitle: 'Tài khoản này chưa xác minh email. Sau khi hoàn tất mã OTP, các phiên hiện tại sẽ đăng xuất để bạn đăng nhập lại bằng email và mật khẩu.',
+    body: f.form,
+  });
+}
+
+/* ---------- C-02: doi mat khau va phien dang nhap ---------- */
 function changePasswordCard(ctx) {
   const current = passwordInput({ id: 'current-password', name: 'currentPassword', autocomplete: 'current-password', placeholder: 'Mật khẩu đang dùng', what: 'mật khẩu hiện tại' });
   const fresh = passwordInput({ id: 'new-password', name: 'newPassword', autocomplete: 'new-password', placeholder: 'Ít nhất 12 byte UTF-8', what: 'mật khẩu mới' });
@@ -313,10 +957,9 @@ function changePasswordCard(ctx) {
       ctx.rerender();
     },
   });
-  return ui.card({ title: 'Đổi mật khẩu', subtitle: 'Cần mật khẩu hiện tại. Quên mật khẩu thì đăng xuất rồi chọn Quên mật khẩu ở màn đăng nhập.', body: f.form });
+  return ui.card({ title: 'Đổi mật khẩu', subtitle: 'Cần mật khẩu hiện tại. Quên mật khẩu thì đăng xuất rồi chọn Quên mật khẩu để nhận liên kết qua email.', body: f.form });
 }
 
-// Short, readable device name from the browser's user agent; the server already trims it to 160 characters.
 function deviceName(ua) {
   if (!ua) return 'Thiết bị không rõ';
   const browser = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox'
@@ -404,12 +1047,18 @@ async function account(ctx) {
     actions: [apiButton({ label: 'Đăng xuất', kind: 'secondary', run: () => ctx.session.logout() })],
   }));
 
+  const emailLabel = user.email
+    ? `${user.email} (${user.emailVerified ? 'đã xác minh' : 'chưa xác minh'})`
+    : 'Chưa liên kết';
+
   return h('div', { class: 'card-grid' },
     h('p', { class: 'muted' }, 'Mỗi tài khoản có thể giữ nhiều vai trò. Chọn bàn làm việc bạn muốn mở ngay bây giờ hoặc gửi yêu cầu kích hoạt thêm vai trò.'),
+    user.emailVerified === false ? legacyLinkCard(ctx, user) : null,
     ui.card({ title: 'Tài khoản', body: ui.kv([
+      user.username ? ['Tên người dùng', user.username] : ['Tên người dùng', 'Chưa thiết lập'],
       ['Họ và tên', user.name],
-      user.phone ? ['Số điện thoại', user.phone] : null,
-      user.email ? ['Email', user.email] : null,
+      ['Email', emailLabel],
+      ['Số điện thoại liên lạc', user.phone || 'Chưa có'],
     ]) }),
     ui.card({ title: 'Vai trò làm việc', subtitle: 'Chọn 1 vai trò để vào màn hình chính tương ứng.', body: roleList }),
     ui.card({ title: 'Xin thêm vai trò', subtitle: 'Quản trị nền tảng duyệt từng yêu cầu. Chưa có bước kiểm giấy tờ.', body: canRequest.length
@@ -456,4 +1105,3 @@ export const screens = [
   { code: 'C-03', title: 'Hoạt động gần đây', render: activity },
   { code: 'C-04', title: 'Không mở được trang', render: errorPage },
 ];
-

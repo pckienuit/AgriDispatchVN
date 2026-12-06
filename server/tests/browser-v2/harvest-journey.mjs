@@ -8,6 +8,7 @@ import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
@@ -19,6 +20,7 @@ const label = `E2E gặt ${randomBytes(4).toString('hex')}`;
 const quiet = () => {};
 let browser;
 let origin;
+let webhook;
 
 async function listen(app) {
   const server = app.listen(0, '127.0.0.1');
@@ -43,21 +45,24 @@ async function api(path, { actor, body, method = body === undefined ? 'GET' : 'P
 }
 
 async function actor(role, n) {
-  const phone = `090${String(n).padStart(7, '0')}`;
-  const { user } = await api('/api/auth/register', { body: { name: `Kiểm thử ${role}`, phone, password } });
-  if (role !== 'farmer') {
-    await pool.query('INSERT INTO account.user_roles (user_id, role) VALUES ($1, $2)', [user.id, role]);
-  }
-  const { token } = await api('/api/auth/login', { body: { phone, password } });
-  return { id: user.id, phone, token };
+  const ident = syntheticIdentity(n, { prefix: `hj_${role}` });
+  const s = await createVerifiedSession(origin, {
+    pool,
+    roles: role === 'farmer' ? [] : [role],
+    webhook,
+    ...ident,
+    password,
+    name: `Kiểm thử ${role}`,
+  });
+  return { id: s.id, email: s.email, phone: s.phone, token: s.token };
 }
 
 async function login(person, slug) {
   // A deliberate actor switch needs an empty browser cookie jar.
   await browser.send('Network.clearBrowserCookies');
   await browser.go(`${origin}/v2/?signin=${Date.now()}#/chung/C-01`);
-  await browser.waitFor('!!document.querySelector("input[name=phone]")');
-  await browser.fill('input[name=phone]', person.phone);
+  await browser.waitFor('!!document.querySelector("input[name=email]")');
+  await browser.fill('input[name=email]', person.email);
   await browser.fill('input[name=password]', password);
   await browser.click('form button[type=submit]');
   await browser.waitFor(`location.hash.startsWith(${JSON.stringify(`#/${slug}/`)})`);
@@ -78,7 +83,8 @@ const utc = (days, hour) => {
 try {
   await migrate(pool);
   await seedCatalog(pool);
-  const accountServiceUrl = await listen(createAccountApp({ pool, internalServiceToken, log: quiet }));
+  webhook = await startOtpWebhook();
+  const accountServiceUrl = await listen(createAccountApp({ pool, internalServiceToken, log: quiet, otpEnv: webhook.otpEnv }));
   origin = await listen(createApp({ pool, accountServiceUrl, internalServiceToken, log: quiet }));
   const farmer = await actor('farmer', 1);
   const coop = await actor('coop', 2);
@@ -675,6 +681,7 @@ try {
       server.close(resolve);
       server.closeAllConnections();
     })));
+    if (webhook) await webhook.close();
     try {
       await pool.end();
     } finally {

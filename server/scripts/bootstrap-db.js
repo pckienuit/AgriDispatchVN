@@ -20,6 +20,8 @@ export const ACCOUNT_TABLES = Object.freeze([
   'rate_limits',
   'role_requests',
   'password_reset_tokens',
+  'pending_registrations',
+  'email_verification_challenges',
 ]);
 
 export const DISPATCH_TABLES = Object.freeze([

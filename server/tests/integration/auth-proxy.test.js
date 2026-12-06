@@ -8,6 +8,7 @@ import { deriveClientIdentityKey, signClientIdentity } from '../../src/client-id
 import { createPool } from '../../src/db.js';
 import { createRequestContext } from '../../src/observability.js';
 import { migrate } from '../../scripts/migrate.js';
+import { registerVerifiedUser, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
 
 const ROOT = process.env.TEST_DATABASE_URL;
@@ -18,12 +19,14 @@ async function setupProxyStack(t, { trustedProxyHops = 1, trustedProxyCidrs = ['
   assert.ok(ROOT, 'TEST_DATABASE_URL must be set for auth-proxy integration tests');
   const db = await createDisposableDatabase(ROOT);
   const pool = createPool(db.url, { statementTimeout: 60000 });
+  const webhook = await startOtpWebhook({ publicAppOrigin: 'https://app.example.test' });
   const servers = [];
   const logs = [];
   t.after(async () => {
     for (const server of servers) {
       if (server.listening) await new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); });
     }
+    await webhook.close();
     await pool.end();
     await db.drop();
   });
@@ -39,6 +42,7 @@ async function setupProxyStack(t, { trustedProxyHops = 1, trustedProxyCidrs = ['
   const accountUrl = await listen(createAccountApp({
     pool,
     internalServiceToken: SERVICE_TOKEN,
+    otpEnv: webhook.otpEnv,
     log: (entry) => logs.push(entry),
     ...accountOptions,
   }));
@@ -61,13 +65,19 @@ async function setupProxyStack(t, { trustedProxyHops = 1, trustedProxyCidrs = ['
     body: JSON.stringify(body),
   });
 
-  return { pool, accountUrl, gatewayUrl, logs, post };
+  return { pool, accountUrl, gatewayUrl, logs, post, webhook };
 }
 
 test('HEAD /api/me returns session status without a body through signed gateway and account service', async (t) => {
-  const { gatewayUrl, accountUrl, post } = await setupProxyStack(t);
-  const reg = await post(gatewayUrl, '/api/auth/register', { email: 'head-test@example.com', password: PASSWORD, name: 'HEAD test' });
-  assert.equal(reg.status, 201);
+  const { gatewayUrl, accountUrl, post, webhook } = await setupProxyStack(t);
+  await registerVerifiedUser(gatewayUrl, {
+    webhook,
+    username: 'head_test_u',
+    email: 'head-test@example.com',
+    phone: '0901110001',
+    password: PASSWORD,
+    name: 'HEAD test',
+  });
   const login = await post(gatewayUrl, '/api/auth/login', { email: 'head-test@example.com', password: PASSWORD });
   assert.equal(login.status, 200);
   const { token } = await login.json();
@@ -82,12 +92,18 @@ test('HEAD /api/me returns session status without a body through signed gateway 
 });
 
 test('default limits isolate two gateway client identities and prevent victim email lockout across distinct IPs', async (t) => {
-  const { gatewayUrl, logs, post } = await setupProxyStack(t);
+  const { gatewayUrl, logs, post, webhook } = await setupProxyStack(t);
   const victimEmail = 'victim-lockout@example.com';
 
-  assert.equal((await post(gatewayUrl, '/api/auth/register', { email: victimEmail, password: PASSWORD, name: 'Victim' }, {
-    'X-Forwarded-For': '203.0.113.20',
-  })).status, 201);
+  await registerVerifiedUser(gatewayUrl, {
+    webhook,
+    username: 'victim_lockout',
+    email: victimEmail,
+    phone: '0901110002',
+    password: PASSWORD,
+    name: 'Victim',
+    headers: { 'X-Forwarded-For': '203.0.113.20' },
+  });
 
   // Attacker fails 5 times (default loginEmailMax=5), trying to evade by prepending fake XFF hops.
   for (let i = 0; i < 5; i += 1) {
@@ -117,23 +133,16 @@ test('default limits isolate two gateway client identities and prevent victim em
 
   // Registration budget (10/900s) is isolated per signed client IP behind the gateway.
   for (let i = 0; i < 10; i += 1) {
-    const reg = await post(gatewayUrl, '/api/auth/register', {
-      email: `nat-user-${i}@example.com`,
-      password: PASSWORD,
-      name: `User ${i}`,
-    }, { 'X-Forwarded-For': '198.51.100.55' });
-    assert.equal(reg.status, 201);
+    const id = syntheticIdentity(`nat_${i}`, { password: PASSWORD });
+    const reg = await post(gatewayUrl, '/api/auth/register', id, { 'X-Forwarded-For': '198.51.100.55' });
+    assert.equal(reg.status, 202);
   }
-  assert.equal((await post(gatewayUrl, '/api/auth/register', {
-    email: 'nat-user-10@example.com',
-    password: PASSWORD,
-    name: 'User 10',
-  }, { 'X-Forwarded-For': '198.51.100.55' })).status, 429);
-  assert.equal((await post(gatewayUrl, '/api/auth/register', {
-    email: 'other-client@example.com',
-    password: PASSWORD,
-    name: 'Other Client',
-  }, { 'X-Forwarded-For': '203.0.113.21' })).status, 201);
+  assert.equal((await post(gatewayUrl, '/api/auth/register', syntheticIdentity('nat_10', { password: PASSWORD }), {
+    'X-Forwarded-For': '198.51.100.55',
+  })).status, 429);
+  assert.equal((await post(gatewayUrl, '/api/auth/register', syntheticIdentity('other_client', { password: PASSWORD }), {
+    'X-Forwarded-For': '203.0.113.21',
+  })).status, 202);
 
   const serializedLogs = JSON.stringify(logs);
   for (const sensitive of ['198.51.100.10', '203.0.113.20', '198.51.100.55', victimEmail, PASSWORD, SERVICE_TOKEN, session.token]) {
@@ -142,17 +151,19 @@ test('default limits isolate two gateway client identities and prevent victim em
 });
 
 test('successful logins do not exhaust default 30/900s per-IP failure budget, while 30 failures still block that IP only', { timeout: 60000 }, async (t) => {
-  const { gatewayUrl, post } = await setupProxyStack(t);
+  const { gatewayUrl, post, webhook } = await setupProxyStack(t);
   const sharedNatIp = '203.0.113.50';
   const attackerIp = '198.51.100.88';
 
   const users = [];
   for (let i = 0; i < 6; i += 1) {
-    const email = `shared-nat-${i}@example.com`;
-    assert.equal((await post(gatewayUrl, '/api/auth/register', { email, password: PASSWORD, name: `Nat ${i}` }, {
-      'X-Forwarded-For': `198.0.2.${i + 1}`,
-    })).status, 201);
-    users.push(email);
+    const id = syntheticIdentity(`shared_nat_${i}`, { password: PASSWORD });
+    await registerVerifiedUser(gatewayUrl, {
+      webhook,
+      ...id,
+      headers: { 'X-Forwarded-For': `198.0.2.${i + 1}` },
+    });
+    users.push(id.email);
   }
 
   // 35 successful logins from the same NAT IP must all succeed under default loginIpMax=30.
@@ -181,9 +192,16 @@ test('successful logins do not exhaust default 30/900s per-IP failure budget, wh
 });
 
 test('direct untrusted XFF is ignored, expired or mismatched signed headers are rejected, and canonical IPv6 normalizes', async (t) => {
-  const { accountUrl, gatewayUrl, post } = await setupProxyStack(t, { trustedProxyHops: 0 });
+  const { accountUrl, gatewayUrl, post, webhook } = await setupProxyStack(t, { trustedProxyHops: 0 });
   const email = 'spoof-check@example.com';
-  assert.equal((await post(gatewayUrl, '/api/auth/register', { email, password: PASSWORD, name: 'Spoof' })).status, 201);
+  await registerVerifiedUser(gatewayUrl, {
+    webhook,
+    username: 'spoof_check_u',
+    email,
+    phone: '0901110003',
+    password: PASSWORD,
+    name: 'Spoof',
+  });
 
   // With trustedProxyHops=0, gateway ignores X-Forwarded-For and signs socket IP 127.0.0.1.
   // 5 failures with varying spoofed XFF still throttle 127.0.0.1.
@@ -260,7 +278,7 @@ test('direct untrusted XFF is ignored, expired or mismatched signed headers are 
 });
 
 test('gateway ignores XFF from untrusted peer CIDR and fail-closed account app rejects unsigned direct /api calls', async (t) => {
-  const { accountUrl, gatewayUrl, post } = await setupProxyStack(t, {
+  const { accountUrl, gatewayUrl, post, webhook } = await setupProxyStack(t, {
     trustedProxyHops: 1,
     trustedProxyCidrs: ['10.0.0.0/8'],
     accountOptions: { requireSignedClientIdentity: true },
@@ -268,7 +286,9 @@ test('gateway ignores XFF from untrusted peer CIDR and fail-closed account app r
 
   // Direct unsigned call to fail-closed account-app is rejected with 400.
   const directUnsigned = await post(accountUrl, '/api/auth/register', {
+    username: 'fail_closed_u',
     email: 'failclosed@example.com',
+    phone: '0901110004',
     password: PASSWORD,
     name: 'Fail Closed',
   });
@@ -277,11 +297,15 @@ test('gateway ignores XFF from untrusted peer CIDR and fail-closed account app r
 
   // Gateway call succeeds because gateway signs client identity; however peer 127.0.0.1 is NOT in 10.0.0.0/8,
   // so spoofed XFF is ignored and 127.0.0.1 is signed consistently across varying XFF values.
-  assert.equal((await post(gatewayUrl, '/api/auth/register', {
+  await registerVerifiedUser(gatewayUrl, {
+    webhook,
+    username: 'fail_closed_u',
     email: 'failclosed@example.com',
+    phone: '0901110004',
     password: PASSWORD,
     name: 'Fail Closed',
-  }, { 'X-Forwarded-For': '203.0.113.10' })).status, 201);
+    headers: { 'X-Forwarded-For': '203.0.113.10' },
+  });
 
   for (let i = 0; i < 5; i += 1) {
     assert.equal((await post(gatewayUrl, '/api/auth/login', {

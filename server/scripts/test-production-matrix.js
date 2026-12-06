@@ -26,6 +26,10 @@ export const REQUIRED_EVIDENCE_SAFETY_SUITES = Object.freeze([
   'server/tests/integration/evidence-upgrade-runtime.test.js',
 ]);
 
+export const REQUIRED_EMAIL_AUTH_SUITES = Object.freeze([
+  'server/tests/integration/email-auth-security.test.js',
+]);
+
 export const REQUIRED_MATRIX_CHECK_IDS = Object.freeze([
   'auth-password-geometry-reload',
   'gis-f03-polygon-reload',
@@ -78,6 +82,7 @@ export const SUITE_SETS = {
     'server/tests/browser-v2/common-access.test.mjs',
     'server/tests/browser-v2/public-catalog.test.mjs',
     'server/tests/browser-v2/auth-account.test.mjs',
+    'server/tests/browser-v2/email-auth-flow.mjs',
     'server/tests/browser-v2/farmer-activity-readback.test.mjs',
     'server/tests/browser-v2/farmer-slice1-flow.test.mjs',
     'server/tests/browser-v2/field-map.test.mjs',
@@ -853,6 +858,11 @@ export async function runProductionMatrix(cfg) {
       const slug = relPath.split('/').pop().replace(/\.m?js$/, '');
       const res = await runSuite(relPath, execRoot, cfg, {}, join(logsDir, `${slug}.log`), secrets);
       suiteResults.push({ ...res, required: true, category: 'evidence-safety' });
+    }
+    for (const relPath of REQUIRED_EMAIL_AUTH_SUITES) {
+      const slug = relPath.split('/').pop().replace(/\.m?js$/, '');
+      const res = await runSuite(relPath, execRoot, cfg, {}, join(logsDir, `${slug}.log`), secrets);
+      suiteResults.push({ ...res, required: true, category: 'email-auth-security' });
     }
     for (const relPath of cfg.suites) {
       const slug = relPath.split('/').pop().replace(/\.m?js$/, '');

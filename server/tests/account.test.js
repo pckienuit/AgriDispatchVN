@@ -59,6 +59,11 @@ const noDb = {
   query() { throw new Error('must not query'); },
   connect() { throw new Error('must not connect'); },
 };
+const configuredOtpEnv = {
+  OTP_DELIVERY_MODE: 'webhook',
+  OTP_WEBHOOK_URL: 'http://127.0.0.1:1/otp',
+  PUBLIC_APP_ORIGIN: 'https://app.example.test',
+};
 
 async function serve(t, options) {
   const server = createAccountApp(options).listen(0, '127.0.0.1');
@@ -74,22 +79,24 @@ const post = (url, path, body, headers = {}) => fetch(`${url}${path}`, {
 });
 
 test('registration rejects role fields and invalid shapes before touching the DB', async (t) => {
-  const url = await serve(t, { pool: noDb, internalServiceToken: SECRET_FOR_APP });
-  const valid = { email: 'farmer@example.com', password: 'correct horse battery', name: 'Nguyen Van An' };
+  const url = await serve(t, { pool: noDb, internalServiceToken: SECRET_FOR_APP, otpEnv: configuredOtpEnv });
+  const valid = { username: 'farmer_an', email: 'farmer@example.com', phone: '0912345678', password: 'correct horse battery', name: 'Nguyen Van An' };
   const bad = [
     { ...valid, roles: ['admin'] },
     { ...valid, role: 'admin' },
+    { ...valid, username: 'ab' },
+    { ...valid, username: 'bad-name' },
+    { ...valid, username: 'nông_dân' },
     { ...valid, email: 'not-an-email' },
     { ...valid, password: 'short' },
     { ...valid, password: 'x'.repeat(129) },
     { ...valid, name: '' },
     { ...valid, name: 'n'.repeat(121) },
     { email: valid.email, password: valid.password },
-    { ...valid, phone: '0912345678' },
-    { phone: '0112345678', password: valid.password, name: valid.name },
-    { phone: '091234567', password: valid.password, name: valid.name },
-    { phone: 912345678, password: valid.password, name: valid.name },
-    { phone: '0912345678x', password: valid.password, name: valid.name },
+    { username: valid.username, email: valid.email, password: valid.password },
+    { username: valid.username, phone: '0112345678', email: valid.email, password: valid.password },
+    { username: valid.username, phone: '091234567', email: valid.email, password: valid.password },
+    { username: valid.username, phone: 912345678, email: valid.email, password: valid.password },
     [valid],
   ];
   for (const body of bad) {
@@ -97,16 +104,72 @@ test('registration rejects role fields and invalid shapes before touching the DB
     assert.equal(response.status, 400, JSON.stringify(body));
     assert.deepEqual(await response.json(), { error: { code: 'INVALID_REQUEST' } });
   }
-  const proto = await post(url, '/api/auth/register', '{"email":"farmer@example.com","password":"correct horse battery","name":"A","__proto__":{"roles":["admin"]}}');
+  const proto = await post(url, '/api/auth/register', '{"username":"farmer_an","email":"farmer@example.com","phone":"0912345678","password":"correct horse battery","__proto__":{"roles":["admin"]}}');
   assert.equal(proto.status, 400);
 });
 
-test('login rejects extra fields and oversized passwords before DB work', async (t) => {
+test('public OTP and reset routes fail closed with 503 before DB work when delivery or origin is unconfigured', async (t) => {
+  const url = await serve(t, { pool: noDb, internalServiceToken: SECRET_FOR_APP, otpEnv: { NODE_ENV: 'production' } });
+  const reg = await post(url, '/api/auth/register', { username: 'farmer_an', email: 'farmer@example.com', phone: '0912345678', password: 'correct horse battery' });
+  assert.equal(reg.status, 503);
+  assert.deepEqual(await reg.json(), { error: { code: 'SERVICE_UNAVAILABLE' } });
+
+  const resend = await post(url, '/api/auth/verify-email/resend', { pendingId: '00000000-0000-4000-8000-000000000001', email: 'farmer@example.com' });
+  assert.equal(resend.status, 503);
+
+  const forgot = await post(url, '/api/auth/forgot-password', { email: 'farmer@example.com' });
+  assert.equal(forgot.status, 503);
+
+  const legacy = await post(url, '/api/auth/legacy-email/start', {
+    legacyIdentifier: '0912345678', password: 'correct horse battery', email: 'farmer@example.com', username: 'farmer_an',
+  });
+  assert.equal(legacy.status, 503);
+
+  const noOriginUrl = await serve(t, {
+    pool: noDb,
+    internalServiceToken: SECRET_FOR_APP,
+    otpEnv: { OTP_DELIVERY_MODE: 'webhook', OTP_WEBHOOK_URL: 'http://127.0.0.1:1/otp' },
+  });
+  assert.equal((await post(noOriginUrl, '/api/auth/forgot-password', { email: 'farmer@example.com' })).status, 503);
+});
+
+test('login rejects phone, username, extra fields, and oversized passwords before DB work', async (t) => {
   const url = await serve(t, { pool: noDb, internalServiceToken: SECRET_FOR_APP });
-  for (const body of [{ email: 'a@example.com', password: 'x', roles: ['admin'] }, { email: 'a@example.com', password: 'x'.repeat(129) }, { email: 'a@example.com' }, { phone: '0912345678', email: 'a@example.com', password: 'x' }, { phone: '+1 202 555 0100', password: 'x' }, { phone: '0912345678' }]) {
+  for (const body of [
+    { email: 'a@example.com', password: 'x', roles: ['admin'] },
+    { email: 'a@example.com', password: 'x'.repeat(129) },
+    { email: 'a@example.com' },
+    { phone: '0912345678', email: 'a@example.com', password: 'x' },
+    { phone: '0912345678', password: 'x' },
+    { username: 'farmer_an', password: 'x' },
+  ]) {
     const response = await post(url, '/api/auth/login', body);
-    assert.equal(response.status, 400);
+    assert.equal(response.status, 400, JSON.stringify(body));
     assert.deepEqual(await response.json(), { error: { code: 'INVALID_REQUEST' } });
+  }
+});
+
+test('verify, reset, and legacy endpoints reject malformed inputs before DB work', async (t) => {
+  const url = await serve(t, { pool: noDb, internalServiceToken: SECRET_FOR_APP, otpEnv: configuredOtpEnv });
+  const badRequests = [
+    ['/api/auth/verify-email', { pendingId: 'bad-uuid', email: 'a@example.com', otp: '123456' }],
+    ['/api/auth/verify-email', { pendingId: '00000000-0000-4000-8000-000000000001', email: 'a@example.com', otp: '12345' }],
+    ['/api/auth/verify-email', { email: 'a@example.com', otp: '123456' }],
+    ['/api/auth/verify-email/resend', { email: 'a@example.com' }],
+    ['/api/auth/forgot-password', { phone: '0912345678' }],
+    ['/api/auth/forgot-password', { identifier: 'a@example.com' }],
+    ['/api/auth/reset-password/validate', { token: 'short' }],
+    ['/api/auth/reset-password', { token: 'short', newPassword: 'correct horse battery' }],
+    ['/api/auth/reset-password', { token: 'a'.repeat(43), newPassword: 'short' }],
+    ['/api/auth/legacy-email/start', { phone: '0912345678', password: 'x', email: 'a@example.com', username: 'farmer_an' }],
+    ['/api/auth/legacy-email/verify', { email: 'a@example.com', otp: '123456' }],
+    ['/api/auth/legacy-email/verify', { challengeId: 'bad-uuid', email: 'a@example.com', otp: '123456' }],
+    ['/api/auth/legacy-email/verify', { challengeId: '00000000-0000-4000-8000-000000000001', email: 'a@example.com', otp: 'abcdef' }],
+  ];
+  for (const [path, body] of badRequests) {
+    const res = await post(url, path, body);
+    assert.equal(res.status, 400, `${path} ${JSON.stringify(body)}`);
+    assert.deepEqual(await res.json(), { error: { code: 'INVALID_REQUEST' } });
   }
 });
 
@@ -114,8 +177,12 @@ test('protected routes reject missing or malformed bearer tokens without DB acce
   const url = await serve(t, { pool: noDb, internalServiceToken: SECRET_FOR_APP });
   const headerSets = [{}, { authorization: 'Basic abc' }, { authorization: 'Bearer short' }, { authorization: `Bearer ${'a'.repeat(43)} extra` }];
   for (const headers of headerSets) {
-    for (const [method, path] of [['GET', '/api/me'], ['POST', '/api/auth/logout']]) {
-      const response = await fetch(`${url}${path}`, { method, headers });
+    for (const [method, path] of [['GET', '/api/me'], ['POST', '/api/auth/logout'], ['POST', '/api/auth/legacy-email/link']]) {
+      const response = await fetch(`${url}${path}`, {
+        method,
+        headers: { ...headers, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
+        body: path.endsWith('/link') ? JSON.stringify({ email: 'a@example.com', username: 'farmer_an' }) : undefined,
+      });
       assert.equal(response.status, 401);
       assert.deepEqual(await response.json(), { error: { code: 'UNAUTHORIZED' } });
     }
@@ -139,8 +206,8 @@ test('database outage returns 503 without leaking driver details', async (t) => 
     async query() { throw new Error('private-db-host password=secret'); },
     async connect() { throw new Error('private-db-host'); },
   };
-  const url = await serve(t, { pool: failing, internalServiceToken: SECRET_FOR_APP });
-  const register = await post(url, '/api/auth/register', { email: 'farmer@example.com', password: 'correct horse battery', name: 'A' });
+  const url = await serve(t, { pool: failing, internalServiceToken: SECRET_FOR_APP, otpEnv: configuredOtpEnv });
+  const register = await post(url, '/api/auth/register', { username: 'farmer_an', email: 'farmer@example.com', phone: '0912345678', password: 'correct horse battery' });
   assert.equal(register.status, 503);
   const login = await post(url, '/api/auth/login', { email: 'farmer@example.com', password: 'correct horse battery' });
   assert.equal(login.status, 503);
@@ -169,8 +236,9 @@ test('oversized and malformed JSON fail with bounded codes', async (t) => {
   assert.deepEqual(await large.json(), { error: { code: 'PAYLOAD_TOO_LARGE' } });
 });
 
-test('app refuses weak internal credential and unbounded session TTL without echoing secrets', () => {
+test('app refuses weak internal credential, weak challenge secret, and unbounded session TTL without echoing secrets', () => {
   assert.throws(() => createAccountApp({ pool: noDb, internalServiceToken: 'short-secret-value' }), (error) => /INTERNAL_SERVICE_TOKEN/.test(error.message) && !error.message.includes('short-secret-value'));
+  assert.throws(() => createAccountApp({ pool: noDb, internalServiceToken: SECRET_FOR_APP, otpEnv: { AUTH_CHALLENGE_SECRET: 'tiny' } }), (error) => /AUTH_CHALLENGE_SECRET/.test(error.message) && !error.message.includes('tiny'));
   assert.throws(() => createAccountApp({ pool: noDb, internalServiceToken: SECRET_FOR_APP, sessionTtlSeconds: 10 }), /SESSION_TTL_SECONDS/);
 });
 

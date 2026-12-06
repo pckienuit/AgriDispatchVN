@@ -7,6 +7,7 @@ import { createServer } from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify, parseArgs } from 'node:util';
+import { registerVerifiedUser, syntheticIdentity } from '../tests/helpers/email-auth-fixture.js';
 
 const exec = promisify(execFile);
 const { AbortSignal } = globalThis;
@@ -44,18 +45,61 @@ async function main() {
   }
   const dbPassword = randomBytes(24).toString('hex');
   const token = randomBytes(24).toString('hex');
+  const otpSecret = randomBytes(24).toString('hex');
   const env = ['DATABASE_URL', 'INTERNAL_SERVICE_TOKEN'].map(name => ({ name, valueFrom: { secretKeyRef: { name: 'runtime', key: name } } }));
   const service = (name, port) => resource('Service', name, { selector: { app: name }, ports: [{ port, targetPort: port }] });
-  const deploy = (name, container) => resource('Deployment', name, { replicas: 1, selector: { matchLabels: { app: name } }, template: { metadata: { labels: { app: name } }, spec: { containers: [container] } } });
-  const app = (name, port, entry) => deploy(name, { name, image: values.image, imagePullPolicy: 'Never', command: ['node', entry], env: [...env, { name: 'PORT', value: String(port) }, { name: 'BUILD_SHA', value: values.sha }, ...(name === 'booking' ? [{ name: 'ACCOUNT_SERVICE_URL', value: 'http://account:3001' }] : [{ name: 'REQUIRE_SIGNED_CLIENT_IDENTITY', value: 'true' }])],
-    securityContext: { runAsNonRoot: true, runAsUser: 1000, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } },
-    readinessProbe: { httpGet: { path: '/ready', port }, periodSeconds: 2 }, livenessProbe: { httpGet: { path: '/health', port }, initialDelaySeconds: 5, periodSeconds: 5 } });
+  const deploy = (name, containers) => resource('Deployment', name, { replicas: 1, selector: { matchLabels: { app: name } }, template: { metadata: { labels: { app: name } }, spec: { containers: Array.isArray(containers) ? containers : [containers] } } });
+  const nonRootReadOnly = { runAsNonRoot: true, runAsUser: 1000, readOnlyRootFilesystem: true, allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } };
+  const otpSinkScript = [
+    "import { Buffer } from 'node:buffer';",
+    "import { createHmac, timingSafeEqual } from 'node:crypto';",
+    "import { createServer } from 'node:http';",
+    "const secret = process.env.OTP_WEBHOOK_SECRET || '';",
+    "const deliveries = [];",
+    "createServer((req, res) => {",
+    "  const url = new URL(req.url, 'http://127.0.0.1:18080');",
+    "  if (req.method === 'GET' && url.pathname === '/health') return res.writeHead(200).end('ok');",
+    "  if (req.method === 'GET' && url.pathname === '/deliveries') {",
+    "    const email = (url.searchParams.get('email') || '').trim().toLowerCase();",
+    "    const purpose = url.searchParams.get('purpose') || '';",
+    "    const hit = deliveries.filter((d) => (!email || d.email === email) && (!purpose || d.purpose === purpose));",
+    "    return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(hit));",
+    "  }",
+    "  if (req.method === 'POST' && url.pathname === '/otp') {",
+    "    const chunks = [];",
+    "    req.on('data', (c) => chunks.push(c));",
+    "    req.on('end', () => {",
+    "      const raw = Buffer.concat(chunks).toString('utf8');",
+    "      const sig = req.headers['x-otp-signature'] || '';",
+    "      const exp = 'sha256=' + createHmac('sha256', secret).update(raw).digest('hex');",
+    "      if (!secret || sig.length !== exp.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(exp))) return res.writeHead(401).end();",
+    "      deliveries.push(JSON.parse(raw));",
+    "      return res.writeHead(202, { 'content-type': 'application/json' }).end('{\"accepted\":true}');",
+    "    });",
+    "    return;",
+    "  }",
+    "  res.writeHead(404).end();",
+    "}).listen(18080, '127.0.0.1');",
+  ].join('');
+  const otpSink = {
+    name: 'otp-sink', image: values.image, imagePullPolicy: 'Never',
+    command: ['node', '--input-type=module', '-e', otpSinkScript],
+    env: [{ name: 'OTP_WEBHOOK_SECRET', valueFrom: { secretKeyRef: { name: 'runtime', key: 'OTP_WEBHOOK_SECRET' } } }],
+    securityContext: nonRootReadOnly,
+    readinessProbe: { httpGet: { path: '/health', port: 18080 }, periodSeconds: 2 },
+  };
+  const app = (name, port, entry) => deploy(name, [
+    { name, image: values.image, imagePullPolicy: 'Never', command: ['node', entry], env: [...env, { name: 'PORT', value: String(port) }, { name: 'BUILD_SHA', value: values.sha }, ...(name === 'booking' ? [{ name: 'ACCOUNT_SERVICE_URL', value: 'http://account:3001' }] : [{ name: 'REQUIRE_SIGNED_CLIENT_IDENTITY', value: 'true' }, { name: 'OTP_DELIVERY_MODE', value: 'webhook' }, { name: 'OTP_WEBHOOK_URL', value: 'http://127.0.0.1:18080/otp' }, { name: 'OTP_WEBHOOK_SECRET', valueFrom: { secretKeyRef: { name: 'runtime', key: 'OTP_WEBHOOK_SECRET' } } }])],
+      securityContext: nonRootReadOnly,
+      readinessProbe: { httpGet: { path: '/ready', port }, periodSeconds: 2 }, livenessProbe: { httpGet: { path: '/health', port }, initialDelaySeconds: 5, periodSeconds: 5 } },
+    ...(name === 'account' ? [otpSink] : []),
+  ]);
   let created = false, forward, restartReadRetries = 0;
   try {
     stage = 'namespace creation';
     await apply([{ apiVersion: 'v1', kind: 'Namespace', metadata: { name: ns } }]); created = true;
     stage = 'database readiness';
-    await apply([resource('Secret', 'runtime', null, { stringData: { DATABASE_URL: `postgresql://fixture:${dbPassword}@db/runtime_test`, INTERNAL_SERVICE_TOKEN: token, POSTGRES_PASSWORD: dbPassword } }),
+    await apply([resource('Secret', 'runtime', null, { stringData: { DATABASE_URL: `postgresql://fixture:${dbPassword}@db/runtime_test`, INTERNAL_SERVICE_TOKEN: token, POSTGRES_PASSWORD: dbPassword, OTP_WEBHOOK_SECRET: otpSecret } }),
       deploy('db', { name: 'db', image: 'postgres:17-alpine', imagePullPolicy: 'Never', env: [{ name: 'POSTGRES_USER', value: 'fixture' }, { name: 'POSTGRES_DB', value: 'runtime_test' }, { name: 'POSTGRES_PASSWORD', valueFrom: { secretKeyRef: { name: 'runtime', key: 'POSTGRES_PASSWORD' } } }], readinessProbe: { exec: { command: ['pg_isready', '-U', 'fixture', '-d', 'runtime_test', '-h', '127.0.0.1'] }, periodSeconds: 2 } }), service('db', 5432)]);
     await kubectl(['-n', ns, 'rollout', 'status', 'deployment/db', '--timeout=90s']);
     stage = 'migration job';
@@ -94,9 +138,31 @@ async function main() {
     }
     stage = 'authenticated HTTP workflow';
     const password = randomBytes(24).toString('base64url');
-    await request('/api/auth/register', { email: 'synthetic-kind@example.com', name: 'Synthetic Kubernetes', password });
+    const identity = syntheticIdentity('kind', { prefix: 'kind', domain: 'example.com', password });
+    const webhook = {
+      deliveries: [],
+      async waitForDelivery({ email, purpose = 'email_verify', timeoutMs = 10000 } = {}) {
+        const waitDeadline = Date.now() + timeoutMs;
+        while (Date.now() < waitDeadline) {
+          const raw = await kubectl([
+            '-n', ns, 'exec', 'deployment/account', '-c', 'otp-sink', '--',
+            'node', '--input-type=module', '-e',
+            `fetch('http://127.0.0.1:18080/deliveries?email='+encodeURIComponent(${JSON.stringify(email)})+'&purpose='+encodeURIComponent(${JSON.stringify(purpose)})).then(r=>r.text()).then(t=>process.stdout.write(t))`,
+          ]);
+          const items = JSON.parse(raw || '[]');
+          if (items.length > 0) return items[items.length - 1];
+          await sleep(200);
+        }
+        throw new Error(`Timed out waiting for Kubernetes OTP delivery (${purpose})`);
+      },
+    };
+    await registerVerifiedUser(`http://127.0.0.1:${port}`, {
+      ...identity,
+      name: 'Synthetic Kubernetes',
+      webhook,
+    });
     stage = 'login HTTP workflow';
-    const auth = (await request('/api/auth/login', { email: 'synthetic-kind@example.com', password })).data.token;
+    const auth = (await request('/api/auth/login', { email: identity.email, password })).data.token;
     stage = 'field HTTP workflow';
     const field = (await request('/api/fields', { name: 'Synthetic Kubernetes field', locality: 'Synthetic', areaM2: 10000 }, auth)).data.field;
     stage = 'account rolling restart';
@@ -114,15 +180,15 @@ async function main() {
         await sleep(500);
       }
     }
-    await writeFile(output, JSON.stringify({ localOnly: true, declaredBuildSha: values.sha, image: values.image, migrationJob: true, nonRootReadOnly: true, unsignedAccountRequestRejected: true, signedGatewayRegisterLogin: true, crossServiceRegisterLogin: true, fieldAndSessionPersistAfterAccountRollingRestart: true, restartReadRetries, uninterruptedAvailabilityVerified: false, cloudIdentityRbacVnetVerified: false }) + '\n', { flag: 'wx', mode: 0o600 });
+    await writeFile(output, JSON.stringify({ localOnly: true, declaredBuildSha: values.sha, image: values.image, migrationJob: true, nonRootReadOnly: true, unsignedAccountRequestRejected: true, signedGatewayRegisterLogin: true, emailVerifiedRegisterLogin: true, crossServiceRegisterLogin: true, fieldAndSessionPersistAfterAccountRollingRestart: true, restartReadRetries, uninterruptedAvailabilityVerified: false, cloudIdentityRbacVnetVerified: false }) + '\n', { flag: 'wx', mode: 0o600 });
     console.log('KUBERNETES_SYSTEM_PASS: local runtime only; cloud identity, RBAC and VNet unverified');
   } catch (error) {
     const network = await kubectl(['-n', ns, 'exec', 'deployment/booking', '--', 'node', '-e', "fetch('http://account:3001/health').then(r=>console.log('ACCOUNT_HEALTH',r.status)).catch(e=>console.log('ACCOUNT_NETWORK',e.cause?.code??e.name))"]).catch(() => 'network diagnostic unavailable');
     console.error(network.trim());
     console.error(await kubectl(['-n', ns, 'get', 'endpointslices', '-o', 'wide']).catch(() => 'endpoint diagnostic unavailable'));
-    console.error(await kubectl(['-n', ns, 'exec', 'deployment/account', '--', 'node', '-e', "console.log('PORT',process.env.PORT);fetch('http://127.0.0.1:3001/health').then(r=>console.log('SELF',r.status)).catch(e=>console.log('SELF',e.cause?.code))"]).catch(() => 'account self check unavailable'));
+    console.error(await kubectl(['-n', ns, 'exec', 'deployment/account', '-c', 'account', '--', 'node', '-e', "console.log('PORT',process.env.PORT);fetch('http://127.0.0.1:3001/health').then(r=>console.log('SELF',r.status)).catch(e=>console.log('SELF',e.cause?.code))"]).catch(() => 'account self check unavailable'));
     for (const name of ['account', 'booking']) {
-      const logs = await kubectl(['-n', ns, 'logs', 'deployment/' + name, '--tail=20']).catch(() => '');
+      const logs = await kubectl(['-n', ns, 'logs', 'deployment/' + name, ...(name === 'account' ? ['-c', 'account'] : []), '--tail=20']).catch(() => '');
       for (const line of logs.split('\n')) {
         const match = /(?:name: '([A-Za-z]+)', code: '([A-Z0-9_]+)')/.exec(line);
         if (match) console.error(`Local ${name} dependency error ${match[1]} ${match[2]}`);

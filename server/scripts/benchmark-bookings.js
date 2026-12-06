@@ -13,6 +13,7 @@ import { createApp } from '../src/app.js';
 import { quoteTotalVnd } from '../src/booking.js';
 import { createPool } from '../src/db.js';
 import { createDisposableDatabase, parseDisposableRoot } from '../tests/helpers/test-db.js';
+import { registerVerifiedUser, startOtpWebhook, syntheticIdentity } from '../tests/helpers/email-auth-fixture.js';
 import { migrate } from './migrate.js';
 import { nearestRank, writeOutputs } from './benchmark-http.js';
 import { seedCatalog } from './seed-catalog.js';
@@ -212,6 +213,13 @@ export async function closeAll(state) {
     await new Promise((resolve) => server.close(() => resolve()));
     cleanup.serversClosed += 1;
   }
+  if (state.webhook) {
+    try {
+      await state.webhook.close();
+    } catch {
+      failed = true;
+    }
+  }
   if (state.pool) {
     try {
       await state.pool.end();
@@ -239,7 +247,7 @@ export async function runBookingBenchmark(input = {}) {
   const deadlineTimer = globalThis.setTimeout(() => deadline.abort(), HARNESS_DEADLINE_MS);
   const runId = randomBytes(6).toString('hex');
   const prefix = `g12-${runId}`;
-  const state = { child: null, pool: null, servers: [] };
+  const state = { child: null, pool: null, servers: [], webhook: null };
   const rows = [];
   const got = new Map();
   const counts = { setup: 0, probe: 0 };
@@ -256,8 +264,9 @@ export async function runBookingBenchmark(input = {}) {
     await seedCatalog(state.pool);
 
     stage = 'start-services';
+    state.webhook = await startOtpWebhook();
     const internalServiceToken = randomBytes(32).toString('base64url');
-    const accountServer = await listen(createAccountApp({ pool: state.pool, internalServiceToken }));
+    const accountServer = await listen(createAccountApp({ pool: state.pool, internalServiceToken, otpEnv: state.webhook.otpEnv }));
     state.servers.push(accountServer);
     const accountUrl = originOf(accountServer);
     const bookingServer = await listen(createApp({ pool: state.pool, accountServiceUrl: accountUrl, internalServiceToken }));
@@ -271,16 +280,20 @@ export async function runBookingBenchmark(input = {}) {
     const unexpected = (code) => Object.assign(new Error('unexpected response'), { code });
 
     stage = 'register';
-    const email = `g12-${runId}@bench.example.test`;
-    const password = randomBytes(18).toString('base64url');
-    const registered = await setupCall({ method: 'POST', url: `${accountUrl}/api/auth/register`, body: { email, password, name: 'Tài khoản tổng hợp G12' } });
-    const userId = parseJson(registered.text)?.user?.id;
-    if (registered.status !== 201 || !userId) throw unexpected(`REGISTER_${registered.status}`);
+    const identity = syntheticIdentity('g12', { prefix: 'g12' });
+    counts.setup += 2;
+    await registerVerifiedUser(accountUrl, {
+      webhook: state.webhook,
+      ...identity,
+      name: 'Tài khoản tổng hợp G12',
+    });
 
     stage = 'login';
-    const login = await setupCall({ method: 'POST', url: `${accountUrl}/api/auth/login`, body: { email, password } });
-    const token = parseJson(login.text)?.token;
-    if (login.status !== 200 || typeof token !== 'string') throw unexpected(`LOGIN_${login.status}`);
+    const login = await setupCall({ method: 'POST', url: `${accountUrl}/api/auth/login`, body: { email: identity.email, password: identity.password } });
+    const loginJson = parseJson(login.text);
+    const token = loginJson?.token;
+    const userId = loginJson?.user?.id;
+    if (login.status !== 200 || typeof token !== 'string' || !userId) throw unexpected(`LOGIN_${login.status}`);
 
     stage = 'create-field';
     const field = await setupCall({ method: 'POST', url: `${bookingUrl}/api/fields`, headers: auth(token), body: { name: 'Ruộng tổng hợp G12', locality: 'Dữ liệu giả lập', areaM2: FIELD_AREA_M2 } });

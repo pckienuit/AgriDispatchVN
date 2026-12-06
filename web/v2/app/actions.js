@@ -13,14 +13,28 @@ export const DEPOSIT_MESSAGES = {
 
 const V2_MESSAGES = {
   ...DEPOSIT_MESSAGES,
-  INVALID_CREDENTIALS: 'Số điện thoại hoặc mật khẩu không đúng.',
-  CONFLICT: 'Số điện thoại này đã có tài khoản. Hãy đăng nhập.',
+  INVALID_CREDENTIALS: 'Email hoặc mật khẩu không đúng.',
+  CONFLICT: 'Tên người dùng đã được sử dụng. Hãy chọn tên người dùng khác.',
+  EMAIL_NOT_VERIFIED: 'Tài khoản cũ chưa xác minh email. Hãy dùng biểu mẫu chuyển đổi tài khoản cũ.',
+  INVALID_RESET_TOKEN: 'Liên kết đặt lại mật khẩu không hợp lệ, đã dùng hoặc đã hết hạn. Hãy yêu cầu liên kết mới.',
+  ALREADY_VERIFIED: 'Tài khoản này đã xác minh email trước đó.',
   FORBIDDEN: 'Tài khoản này không có quyền làm thao tác này.',
   INVALID_STATE: 'Trạng thái đã đổi. Tải lại để xem tình hình mới nhất.',
   VERSION_CONFLICT: 'Nội dung vừa được người khác cập nhật. Tải lại rồi thử lại.',
   INVALID_REQUEST: 'Thông tin chưa hợp lệ. Kiểm tra lại rồi gửi.',
   INVALID_OTP: 'Mã không đúng, đã hết hạn, đã dùng hoặc đã hết lượt thử. Bấm Gửi lại mã để nhận mã mới.',
+  SERVICE_UNAVAILABLE: 'Dịch vụ gửi email hoặc xác thực hiện chưa sẵn sàng. Vui lòng thử lại sau.',
+  IDENTITY_UNAVAILABLE: 'Dịch vụ gửi email hoặc xác thực hiện chưa sẵn sàng. Vui lòng thử lại sau.',
 };
+
+export function isDeliveryUnavailableError(error) {
+  return error instanceof ApiError && (error.code === 'SERVICE_UNAVAILABLE' || error.code === 'IDENTITY_UNAVAILABLE' || error.status === 503);
+}
+
+export function cooldownSecondsFrom(source) {
+  const raw = source?.retryAfter;
+  return Number.isInteger(raw) && raw > 0 ? raw : 0;
+}
 
 export function errorText(error) {
   if (error instanceof ApiError && error.code === 'RATE_LIMITED' && error.retryAfter > 0) {

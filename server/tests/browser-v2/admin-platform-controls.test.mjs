@@ -12,13 +12,14 @@ import { createApp } from '../../src/app.js';
 import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 const log = (...args) => console.log('[admin-platform-controls]', ...args);
 const SHOTS = process.env.ADMIN_PLATFORM_SHOTS || (await mkdtemp(join(tmpdir(), 'agri-admin-platform-shots-')));
 await mkdir(SHOTS, { recursive: true });
-const PASSWORD = 'TestPass!12345';
-const PHONE = '0915000001';
+const ADMIN_IDENTITY = syntheticIdentity(1, { prefix: 'admin_a04' });
+const PASSWORD = ADMIN_IDENTITY.password;
 const NAME = 'Thử quản trị A-04';
 const SAVE_NOTE = `Thử nghiệm bán kính gom cụm ${randomBytes(4).toString('hex')}`;
 const INVALID_JSON_NOTE = 'Thử JSON lỗi';
@@ -33,6 +34,7 @@ const consoleErrors = [];
 const checks = [];
 let browser;
 let origin;
+let webhook;
 
 const dateFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Ho_Chi_Minh', hourCycle: 'h23', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 // Mirrors ui.fmt.dateTime in web/v2/kit/ui.js: "HH:MM ngày DD/MM" in Asia/Ho_Chi_Minh.
@@ -79,8 +81,8 @@ async function adminSession(width) {
   browser = await open({ width, height: width < 760 ? 844 : 900, mobile: width < 760 });
   await browser.go(`${origin}/v2/`);
   await browser.waitFor(`location.hash.startsWith('#/chung/C-01')`);
-  await browser.waitFor('!!document.querySelector("input[name=phone]")');
-  await browser.fill('input[name=phone]', PHONE);
+  await browser.waitFor('!!document.querySelector("input[name=email]")');
+  await browser.fill('input[name=email]', ADMIN_IDENTITY.email);
   await browser.fill('input[name=password]', PASSWORD);
   await browser.click('form button[type=submit]');
   await browser.waitFor(`location.hash.startsWith('#/quan-tri/')`);
@@ -107,16 +109,13 @@ let DEFAULT_VALUES_JSON = '';
 
 try {
   await migrate(pool);
+  webhook = await startOtpWebhook();
   const secret = randomBytes(32).toString('base64url');
-  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 } }));
+  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 }, otpEnv: webhook.otpEnv }));
   origin = await listen(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: secret }));
-  const reg = await api('POST', '/api/auth/register', { body: { phone: PHONE, password: PASSWORD, name: NAME } });
-  assert.equal(reg.status, 201, `register: ${JSON.stringify(reg.data)}`);
-  ADMIN_ID = reg.data.user.id;
-  await pool.query("INSERT INTO account.user_roles(user_id, role) VALUES($1,'admin') ON CONFLICT DO NOTHING", [ADMIN_ID]);
-  const login = await api('POST', '/api/auth/login', { body: { phone: PHONE, password: PASSWORD } });
-  assert.equal(login.status, 200, 'admin login');
-  ADMIN_TOKEN = login.data.token;
+  const adminSessionRes = await createVerifiedSession(origin, { pool, roles: ['admin'], webhook, ...ADMIN_IDENTITY, name: NAME });
+  ADMIN_ID = adminSessionRes.id;
+  ADMIN_TOKEN = adminSessionRes.token;
   log('disposable DB + two-service API ready', { db: db.name });
 
   // ---- 1440 px: A-04 negatives, save, reload readback; A-05 observation ----
@@ -285,6 +284,7 @@ try {
   } finally {
     try {
       await Promise.all(servers.map((server) => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); })));
+      if (webhook) await webhook.close();
       await pool.end();
     } finally {
       await db.drop();

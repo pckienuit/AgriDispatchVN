@@ -38,8 +38,13 @@ code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .btn--block { display: flex; width: 100%; }
 .btn--sm { min-height: var(--ctl-h-sm); padding: 0 var(--sp-3); font-size: var(--fs-sm); }
 .btn-row { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
-.auth-links { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-1); }
-.auth-links .btn { padding-inline: var(--sp-2); font-size: var(--fs-sm); text-decoration: underline; }
+.auth-stack .btn { white-space: normal; text-align: center; padding-block: var(--sp-2); }
+.auth-footer { align-items: stretch; text-align: left; }
+.auth-links { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: var(--sp-1); }
+.auth-links .btn { padding-inline: var(--sp-2); font-size: var(--fs-sm); text-decoration: underline; white-space: normal; text-align: center; }
+.auth-empty-actions { width: 100%; }
+@media (max-width: 559px) { .auth-empty-actions .btn { width: 100%; } }
+.input[readonly] { background: var(--surface-2); color: var(--ink-2); }
 .password-wrap { position: relative; }
 .password-wrap .input { padding-right: calc(var(--ctl-h-sm) + var(--sp-6)); }
 .password-wrap .input::-ms-reveal, .password-wrap .input::-ms-clear { display: none; }

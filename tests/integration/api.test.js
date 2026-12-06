@@ -14,13 +14,21 @@ test('TC-10 đăng nhập hợp lệ, đọc phiên, đăng xuất thu hồi', a
   const f = await fixture(t);
   const u = await f.user(1, { login: false });
   const registered = await sessions(f, u.id);
-  assert.equal(registered.length, 1);
+  assert.equal(registered.length, 0);
   const login = await f.request('POST', '/api/auth/login', { body: u.credentials });
   assert.equal(login.status, 200);
   const { token, expiresAt } = login.body;
   assert.match(token, /^[A-Za-z0-9_-]{43}$/);
   assert.ok(Date.parse(expiresAt) > Date.now());
-  const publicUser = { id: u.id, phone: u.credentials.phone, email: null, name: u.name, roles: ['farmer'] };
+  const publicUser = {
+    id: u.id,
+    username: u.username,
+    phone: u.phone,
+    email: u.credentials.email,
+    emailVerified: true,
+    name: u.name,
+    roles: ['farmer'],
+  };
   assert.deepEqual(login.body.user, publicUser);
   const token_hash = createHash('sha256').update(token).digest('hex');
   assert.deepEqual((await sessions(f, u.id)).filter((row) => row.token_hash !== token_hash), registered);

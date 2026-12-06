@@ -15,6 +15,7 @@ import { createPool } from '../../src/db.js';
 import { migrate } from '../../scripts/migrate.js';
 import { seedCatalog } from '../../scripts/seed-catalog.js';
 import { createDisposableDatabase } from '../helpers/test-db.js';
+import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
 const log = (...args) => console.log('[provider-fleet-jobs]', ...args);
@@ -34,6 +35,7 @@ let db = null;
 let pool = null;
 let origin = null;
 let browser = null;
+let webhook = null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const pageFn = (fn) => browser.ev(`(${fn.toString()})()`);
@@ -45,34 +47,17 @@ async function listen(app) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-async function api(method, path, { token, body } = {}) {
-  const headers = { Accept: 'application/json' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`${origin}${path}`, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(8000),
-  });
-  const text = await res.text();
-  return { status: res.status, data: text ? JSON.parse(text) : null };
-}
-
-async function must(method, path, opts) {
-  const res = await api(method, path, opts);
-  assert.ok(res.status >= 200 && res.status < 300, `${method} ${path} failed (${res.status}): ${JSON.stringify(res.data)}`);
-  return res.data;
-}
-
 async function makeActor(role, n) {
-  const phone = `0917${String(n).padStart(6, '0')}`;
-  const reg = await must('POST', '/api/auth/register', { body: { phone, password: PASSWORD, name: `Thử ${role} ${n}` } });
-  if (role !== 'farmer') {
-    await pool.query('INSERT INTO account.user_roles(user_id, role) VALUES($1,$2) ON CONFLICT DO NOTHING', [reg.user.id, role]);
-  }
-  const login = await must('POST', '/api/auth/login', { body: { phone, password: PASSWORD } });
-  return { role, phone, id: reg.user.id, token: login.token };
+  const ident = syntheticIdentity(n, { prefix: `pfj_${role}` });
+  const s = await createVerifiedSession(origin, {
+    pool,
+    roles: role === 'farmer' ? [] : [role],
+    webhook,
+    ...ident,
+    password: PASSWORD,
+    name: `Thử ${role} ${n}`,
+  });
+  return { role, email: s.email, phone: s.phone, id: s.id, token: s.token };
 }
 
 async function session(person, prefix, { width = 390, height = 844, mobile = true } = {}) {
@@ -84,8 +69,8 @@ async function session(person, prefix, { width = 390, height = 844, mobile = tru
   browser = await open({ width, height, mobile });
   await browser.go(`${origin}/v2/`);
   await browser.waitFor('location.hash.startsWith("#/chung/C-01")');
-  await browser.waitFor('!!document.querySelector("input[name=phone]")');
-  await browser.fill('input[name=phone]', person.phone);
+  await browser.waitFor('!!document.querySelector("input[name=email]")');
+  await browser.fill('input[name=email]', person.email);
   await browser.fill('input[name=password]', PASSWORD);
   await browser.click('form button[type=submit]');
   await browser.waitFor(`location.hash.startsWith(${JSON.stringify(prefix)})`);
@@ -169,7 +154,8 @@ try {
     async remove() { return true; },
   };
 
-  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 } }));
+  webhook = await startOtpWebhook();
+  const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 }, otpEnv: webhook.otpEnv }));
   origin = await listen(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: secret, evidenceStore }));
   log('App and Account services running on loopback HTTP');
 
@@ -422,6 +408,11 @@ try {
       s.close(resolve);
       s.closeAllConnections?.();
     })));
+  } catch (err) {
+    void err;
+  }
+  try {
+    if (webhook) await webhook.close();
   } catch (err) {
     void err;
   }

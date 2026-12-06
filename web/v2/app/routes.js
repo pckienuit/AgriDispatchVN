@@ -28,6 +28,36 @@ const ROLE_PRIORITY = ['admin', 'coop', 'provider', 'operator', 'farmer'];
 const CODE = /^[CFPOHA]-\d{2}$/;
 const PARAM_KEY = /^[a-z][a-z0-9-]{0,23}$/;
 
+export function extractResetTokenFromHash(hash) {
+  if (typeof hash !== 'string') return { token: null, cleanHash: null };
+  const raw = hash.replace(/^#/, '');
+  const q = raw.indexOf('?');
+  if (q < 0) return { token: null, cleanHash: null };
+  const path = raw.slice(0, q);
+  const sp = new URLSearchParams(raw.slice(q + 1));
+  if (!sp.has('token') && !sp.has('resetToken')) return { token: null, cleanHash: null };
+  const rawToken = (sp.get('token') || sp.get('resetToken') || '').trim();
+  sp.delete('token');
+  sp.delete('resetToken');
+  const parts = path.split('/').filter(Boolean);
+  const isC01 = parts.length === 2 && parts[0] === 'chung' && parts[1].toUpperCase() === 'C-01';
+  if (isC01 && rawToken) sp.set('buoc', 'dat-lai-mat-khau');
+  const query = sp.toString();
+  return {
+    token: isC01 && rawToken ? rawToken : null,
+    cleanHash: `#${path}${query ? `?${query}` : ''}`,
+  };
+}
+
+export function consumeResetTokenFromLocation(loc, history) {
+  if (!loc) return null;
+  const { token, cleanHash } = extractResetTokenFromHash(loc.hash || '');
+  if (cleanHash && cleanHash !== loc.hash) {
+    history?.replaceState?.(null, '', `${loc.pathname || ''}${loc.search || ''}${cleanHash}`);
+  }
+  return token;
+}
+
 export function roleBySlug(slug) {
   return Object.hasOwn(ROLE_BY_SLUG, slug) ? ROLE_BY_SLUG[slug] : null;
 }
@@ -49,6 +79,8 @@ export function parseHash(hash) {
   const params = {};
   if (q >= 0) {
     for (const [key, value] of new URLSearchParams(raw.slice(q + 1))) {
+      // Never keep reset tokens in route params even if parseHash runs before cleanup.
+      if (key === 'token' || key === 'resetToken') continue;
       // Login carries an already serialized in-app URL, not a single field value.
       const limit = key === 'tiep' ? 2048 : 200;
       if (PARAM_KEY.test(key) && value.length <= limit && !Object.hasOwn(params, key)) params[key] = value;

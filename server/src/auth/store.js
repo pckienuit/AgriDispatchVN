@@ -28,31 +28,42 @@ export async function withTransaction(pool, fn) {
   }
 }
 
-export async function createUser(client, { email = null, phone = null, name, passwordHash }) {
+export async function createUser(client, { username = null, email = null, phone = null, name, passwordHash, emailVerifiedAt = null }) {
   const { rows } = await client.query(
-    'INSERT INTO account.users (email, phone, name, password_hash) VALUES ($1, $2, $3, $4) RETURNING id',
-    [email, phone, name, passwordHash],
+    `INSERT INTO account.users (username, email, phone, name, password_hash, email_verified_at)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, email_verified_at`,
+    [username, email, phone, name, passwordHash, emailVerifiedAt],
   );
   const id = rows[0].id;
   await client.query("INSERT INTO account.user_roles (user_id, role) VALUES ($1, 'farmer')", [id]);
-  return { id, email, phone, name, roles: ['farmer'] };
+  return { id, username, email, emailVerifiedAt: rows[0].email_verified_at?.toISOString() ?? null, phone, name, roles: ['farmer'] };
 }
 
 // identifier is { email } or { phone }, already normalized by account-app.js.
-export async function findUserByIdentifier(db, identifier) {
+export async function findUserByIdentifier(db, identifier, { emailVerifiedNullOnly = false } = {}) {
   const column = identifier.phone !== undefined ? 'phone' : 'email';
+  const legacyClause = emailVerifiedNullOnly ? ' AND u.email_verified_at IS NULL' : '';
   const { rows } = await db.query(
-    `SELECT u.id, u.email, u.phone, u.name, u.password_hash,
+    `SELECT u.id, u.username, u.email, u.email_verified_at, u.phone, u.name, u.password_hash,
             COALESCE(array_agg(r.role ORDER BY r.role) FILTER (WHERE r.role IS NOT NULL), '{}') AS roles
        FROM account.users u
        LEFT JOIN account.user_roles r ON r.user_id = u.id
-      WHERE u.${column} = $1
+      WHERE u.${column} = $1${legacyClause}
       GROUP BY u.id`,
     [identifier[column]],
   );
   if (!rows[0]) return null;
-  const { id, name, password_hash: passwordHash, roles } = rows[0];
-  return { id, email: rows[0].email, phone: rows[0].phone, name, passwordHash, roles };
+  const row = rows[0];
+  return {
+    id: row.id,
+    username: row.username ?? null,
+    email: row.email,
+    emailVerifiedAt: row.email_verified_at?.toISOString() ?? null,
+    phone: row.phone,
+    name: row.name,
+    passwordHash: row.password_hash,
+    roles: row.roles,
+  };
 }
 
 export async function pruneSessions(db) {
@@ -77,7 +88,7 @@ export async function createSession(client, userId, ttlSeconds, { userAgent, ip 
 
 export async function findSession(db, token) {
   const { rows } = await db.query(
-    `SELECT u.id, u.email, u.phone, u.name, s.id AS session_id, s.expires_at,
+    `SELECT u.id, u.username, u.email, u.email_verified_at, u.phone, u.name, s.id AS session_id, s.expires_at,
             COALESCE(array_agg(r.role ORDER BY r.role) FILTER (WHERE r.role IS NOT NULL), '{}') AS roles
        FROM account.sessions s
        JOIN account.users u ON u.id = s.user_id
@@ -89,7 +100,15 @@ export async function findSession(db, token) {
   if (!rows[0]) return null;
   const row = rows[0];
   return {
-    user: { id: row.id, email: row.email, phone: row.phone, name: row.name, roles: row.roles },
+    user: {
+      id: row.id,
+      username: row.username ?? null,
+      email: row.email,
+      emailVerified: row.email_verified_at !== null,
+      phone: row.phone,
+      name: row.name,
+      roles: row.roles,
+    },
     expiresAt: row.expires_at.toISOString(),
     id: row.session_id,
   };
@@ -118,35 +137,68 @@ export async function revokeSession(db, token) {
   return rowCount === 1;
 }
 
-async function lockResetUser(client, identifier) {
-  const column = identifier.phone === undefined ? 'email' : 'phone';
-  const { rows } = await client.query(`SELECT id, email FROM account.users WHERE ${column} = $1 FOR UPDATE`, [identifier[column]]);
-  return rows[0];
-}
-
-export async function preparePasswordReset(pool, identifier, tokenHash) {
+export async function prepareVerifiedPasswordReset(pool, email, tokenHash) {
   await pool.query(`DELETE FROM account.password_reset_tokens WHERE user_id IN (
     SELECT user_id FROM account.password_reset_tokens WHERE expires_at <= now() LIMIT 100 FOR UPDATE SKIP LOCKED
   )`);
   return withTransaction(pool, async (client) => {
-    const user = await lockResetUser(client, identifier);
+    const { rows } = await client.query(
+      'SELECT id, email FROM account.users WHERE email = $1 AND email_verified_at IS NOT NULL FOR UPDATE',
+      [email],
+    );
+    const user = rows[0];
     if (!user) return null;
-    await client.query(`INSERT INTO account.password_reset_tokens (user_id, token_hash)
-      VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash,
-      expires_at = EXCLUDED.expires_at, used_at = NULL, attempts = 0`, [user.id, tokenHash]);
+    await client.query(
+      `INSERT INTO account.password_reset_tokens (user_id, token_hash)
+       VALUES ($1, $2)
+       ON CONFLICT (user_id) DO UPDATE SET
+         token_hash = EXCLUDED.token_hash,
+         expires_at = EXCLUDED.expires_at,
+         used_at = NULL,
+         attempts = 0`,
+      [user.id, tokenHash],
+    );
     return user;
   });
 }
 
-export function tryPasswordReset(pool, identifier, tokenHash, maxAttempts, hashNewPassword) {
+export async function validateResetToken(db, tokenHash, maxAttempts) {
+  const { rows } = await db.query(
+    `SELECT t.token_hash
+       FROM account.password_reset_tokens t
+       JOIN account.users u ON u.id = t.user_id
+      WHERE t.token_hash = $1
+        AND t.used_at IS NULL
+        AND t.expires_at > now()
+        AND t.attempts < $2
+        AND u.email_verified_at IS NOT NULL`,
+    [tokenHash, maxAttempts],
+  );
+  return Boolean(rows[0]) && timingSafeEqual(Buffer.from(rows[0].token_hash, 'hex'), Buffer.from(tokenHash, 'hex'));
+}
+
+export function tryResetByToken(pool, tokenHash, maxAttempts, hashNewPassword) {
   return withTransaction(pool, async (client) => {
-    const user = await lockResetUser(client, identifier);
-    if (!user) return false;
-    const { rows: [reset] } = await client.query(`UPDATE account.password_reset_tokens SET attempts = attempts + 1
-      WHERE user_id = $1 AND used_at IS NULL AND expires_at > clock_timestamp() AND attempts < $2
-      RETURNING token_hash`, [user.id, maxAttempts]);
-    if (!reset || !timingSafeEqual(Buffer.from(reset.token_hash, 'hex'), Buffer.from(tokenHash, 'hex'))) return false;
-    await replacePassword(client, user.id, await hashNewPassword(), null);
+    const { rows } = await client.query(
+      `SELECT t.user_id, t.token_hash
+         FROM account.password_reset_tokens t
+         JOIN account.users u ON u.id = t.user_id
+        WHERE t.token_hash = $1
+          AND u.email_verified_at IS NOT NULL
+        FOR UPDATE OF t, u`,
+      [tokenHash],
+    );
+    const row = rows[0];
+    if (!row) return false;
+    const { rows: [consumed] } = await client.query(
+      `UPDATE account.password_reset_tokens
+          SET attempts = attempts + 1, used_at = clock_timestamp()
+        WHERE user_id = $1 AND token_hash = $2 AND used_at IS NULL AND expires_at > clock_timestamp() AND attempts < $3
+        RETURNING token_hash`,
+      [row.user_id, tokenHash, maxAttempts],
+    );
+    if (!consumed || !timingSafeEqual(Buffer.from(consumed.token_hash, 'hex'), Buffer.from(tokenHash, 'hex'))) return false;
+    await replacePassword(client, row.user_id, await hashNewPassword(), null);
     return true;
   });
 }

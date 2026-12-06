@@ -94,7 +94,8 @@ export function createApiClient({ fetchImpl = globalThis.fetch, getToken = () =>
       throw new ApiError(response.status, code, { uncertain, ...(field ? { field } : {}), ...(retryAfter > 0 ? { retryAfter } : {}) });
     }
     if (parsed === null) throw new ApiError(response.status, 'BAD_RESPONSE');
-    return { status: response.status, data: parsed };
+    const retryAfter = Number.parseInt(response.headers?.get?.('Retry-After') ?? '', 10);
+    return { status: response.status, data: parsed, ...(retryAfter > 0 ? { retryAfter } : {}) };
   }
   async function transfer(path,file) {
     const upload=file!==undefined;

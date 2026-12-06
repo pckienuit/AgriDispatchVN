@@ -149,6 +149,54 @@ test('gateway uses rightmost trustedProxyHops from X-Forwarded-For and enforces 
   assert.deepEqual(seen[1], { present: true, ok: true, address: '127.0.0.1' });
 });
 
+test('gateway allowlists new email auth routes and blocks unapproved methods/paths', async (t) => {
+  const seen = [];
+  const url = await fixture(t, (req, res) => { seen.push(`${req.method} ${req.path}`); res.json({ ok: true }); });
+  for (const path of [
+    '/api/auth/verify-email',
+    '/api/auth/verify-email/resend',
+    '/api/auth/reset-password/validate',
+    '/api/auth/legacy-email/start',
+    '/api/auth/legacy-email/link',
+    '/api/auth/legacy-email/verify',
+  ]) {
+    const res = await fetch(url + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(res.status, 200, path);
+  }
+  assert.equal((await fetch(url + '/api/auth/reset-password?token=abc')).status, 404);
+  assert.equal((await fetch(url + '/api/auth/verify-email')).status, 404);
+  assert.equal(seen.length, 6);
+});
+
+test('gateway enforces crossOriginWrite on public auth routes even with Authorization and resists Host poisoning with allowedOrigin', async (t) => {
+  let calls = 0;
+  const url = await fixture(t, (req, res) => { calls++; res.json({ ok: true }); }, { allowedOrigin: 'https://app.example.test' });
+  for (const path of [
+    '/api/auth/register',
+    '/api/auth/login',
+    '/api/auth/verify-email',
+    '/api/auth/verify-email/resend',
+    '/api/auth/forgot-password',
+    '/api/auth/reset-password',
+    '/api/auth/reset-password/validate',
+    '/api/auth/legacy-email/start',
+    '/api/auth/legacy-email/verify',
+  ]) {
+    const cross = await fetch(url + path, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer spoofed',
+        Origin: 'https://evil.example',
+      },
+      body: '{}',
+    });
+    assert.equal(cross.status, 403, path);
+    assert.deepEqual(await cross.json(), { error: { code: 'CROSS_ORIGIN_REQUEST' } });
+  }
+  assert.equal(calls, 0);
+});
+
 test('gateway validates internalServiceToken, trustedProxyHops and trustedProxyCidrs options', () => {
   assert.throws(() => createAccountGateway({ accountServiceUrl: 'http://127.0.0.1:3001', internalServiceToken: 'short' }), /INTERNAL_SERVICE_TOKEN/);
   assert.throws(() => createAccountGateway({ accountServiceUrl: 'http://127.0.0.1:3001', trustedProxyHops: -1 }), /trustedProxyHops/);
