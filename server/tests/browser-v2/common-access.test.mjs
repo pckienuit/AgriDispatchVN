@@ -144,11 +144,31 @@ async function runFlow(width) {
   assert.deepEqual(await invalid(), []);
   await b.fill('input[name=password]', 'short');
   await b.click(submit);
-  await b.waitText('Mật khẩu cần ít nhất 12 ký tự.');
+  await b.waitText('Mật khẩu cần ít nhất 12 byte UTF-8.');
   assert.deepEqual(await invalid(), ['password']);
-  assert.deepEqual(await described('password'), ['Ít nhất 12 ký tự.', 'Mật khẩu cần ít nhất 12 ký tự.'], `${tag} register password hint or error not linked`);
+  assert.deepEqual(await described('password'), ['Từ 12 đến 128 byte UTF-8 (ít nhất 12 ký tự không dấu).', 'Mật khẩu cần ít nhất 12 byte UTF-8.'], `${tag} register password hint or error not linked`);
   await b.fill('input[name=password]', 'short-but-edited');
-  assert.deepEqual(await described('password'), ['Ít nhất 12 ký tự.'], `${tag} edited password still linked to the error`);
+  assert.deepEqual(await described('password'), ['Từ 12 đến 128 byte UTF-8 (ít nhất 12 ký tự không dấu).'], `${tag} edited password still linked to the error`);
+  // 6 x 2-byte UTF-8 chars = 12 bytes -> UI must allow registering with real API
+  if (width === 390) {
+    const utf8Phone = '0914000088';
+    await b.fill('input[name=phone]', utf8Phone);
+    await b.fill('input[name=name]', 'Thử UTF8 12 byte');
+    await b.fill('input[name=password]', 'á'.repeat(6));
+    await b.click(submit);
+    await b.waitFor("location.hash.startsWith('#/nong-dan/F-01')");
+    await b.ev("fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' })");
+    await b.send('Network.clearBrowserCookies');
+    await b.send('Page.reload');
+    await b.waitFor('document.readyState === "complete"');
+    await b.hash('#/chung/C-01?buoc=dang-ky');
+    await b.waitFor('!!document.querySelector("input[name=phone]")');
+    await b.fill('input[name=phone]', '0914000099');
+    await b.fill('input[name=name]', NAME);
+    await b.fill('input[name=password]', 'ệ'.repeat(43));
+    await b.click(submit);
+    await b.waitText('Mật khẩu tối đa 128 byte UTF-8.');
+  }
   await b.hash(resume);
 
   // Password box: same width and left edge as the phone box, toggle inside it, on top, at least 44 px, and it works.

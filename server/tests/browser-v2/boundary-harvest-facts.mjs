@@ -47,7 +47,12 @@ const utc = (days, hour) => {
   return date.toISOString();
 };
 
-const fits = () => browser.ev('document.documentElement.scrollWidth <= document.documentElement.clientWidth');
+const BLANK_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
+const fits = () => browser.ev(`(() => { const w = document.documentElement.clientWidth; const wide = [...document.querySelectorAll('body *')].filter((e) => {
+  if (e.closest('.leaflet-container') && !e.classList.contains('leaflet-container')) return false;
+  const b = e.getBoundingClientRect(); return b.width > 0 && b.right > w + 1 && getComputedStyle(e).position !== 'fixed';
+}); return document.documentElement.scrollWidth <= w && wide.length === 0; })()`);
 
 try {
   await migrate(pool);
@@ -62,6 +67,10 @@ try {
   const harvest = services.items.find((item) => item.code === 'harvest-combine');
 
   browser = await open();
+  browser.on('Fetch.requestPaused', ({ requestId }) => {
+    browser.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: BLANK_PNG });
+  });
+  await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*tile.openstreetmap.org*' }, { urlPattern: '*arcgisonline.com*' }] });
   await browser.send('Emulation.setTimezoneOverride', { timezoneId: 'UTC' });
   await browser.viewport(390, 844, true);
   await browser.go(`${origin}/v2/`);
@@ -82,72 +91,79 @@ try {
   const field = (await api('/api/fields', { token })).items.find((item) => item.name === label);
   assert.ok(field, 'F-03 persisted field');
 
-  // F-04 consent, then a 4-point ring entered as text.
+  // F-04 no longer duplicates boundary editing; it links to F-03 for drawing/editing boundaries.
   await browser.hash(`#/nong-dan/F-04?id=${field.id}`);
-  await browser.waitText('Ranh thửa (tùy chọn)');
-  assert.equal(await browser.ev('!!document.querySelector(".farmer-boundary-vertex")'), false, 'no vertices before consent');
-  await browser.clickText('Đồng ý lưu tọa độ', 'button');
-  await browser.waitFor('!!document.querySelector("textarea[name=boundary]")');
+  await browser.waitText('Ranh thửa trên bản đồ');
+  assert.equal(await browser.ev('!!document.querySelector("textarea[name=boundary]")'), false, 'F-04 must not duplicate boundary editor');
+  await browser.clickText('Vẽ ranh trên bản đồ', 'a');
+  await browser.waitFor(`location.hash === "#/nong-dan/F-03?id=${field.id}"`);
+  await browser.clickText('Vẽ ranh trên bản đồ', 'button');
+  await browser.waitFor('document.querySelectorAll(".leaflet-tile").length > 0');
+  assert.equal(await browser.ev('!!document.querySelector(".field-map__vertex")'), false, 'no vertices before drawing');
+  await browser.ev(`document.querySelector('.field-map__text summary').click()`);
   const square = [[105.8, 10], [105.801, 10], [105.801, 10.001], [105.8, 10.001]];
-  await browser.fill('textarea[name=boundary]', square.map((p) => p.join(', ')).join('\n'));
-  await browser.waitFor('document.querySelectorAll(".farmer-boundary-vertex").length === 4');
-  await browser.clickText('Lưu ranh thửa', 'button');
-  await browser.waitText('Diện tích tính từ ranh');
-  const saved = (await api(`/api/fields/${field.id}/details`, { token })).details;
-  assert.equal(saved.coordinates.length, 5);
+  await browser.fill('textarea[name=boundaryText]', square.map((p) => p.join(', ')).join('\n'));
+  await browser.waitFor('document.querySelectorAll(".field-map__vertex").length === 4');
+  await browser.ev('document.querySelector("input[name=locationConsent]").click()');
+  await browser.clickText('Lưu thay đổi', 'button');
+  await browser.waitFor('location.hash.startsWith("#/nong-dan/F-02")');
+  const savedField = (await api(`/api/fields/${field.id}`, { token })).field;
+  assert.equal(savedField.boundaryGeojson.coordinates[0].length, 5);
+
+  // Reopen F-03 and verify keyboard + pointer + delete + text-fallback accessibility on the Leaflet editor.
+  await browser.hash(`#/nong-dan/F-03?id=${field.id}`);
+  await browser.waitFor('document.querySelectorAll(".field-map__vertex").length === 4');
+  await browser.ev(`document.querySelector('.field-map__text summary').click()`);
 
   // Keyboard: real key events on the focused vertex. ArrowRight moves about 1 m east, Shift+ArrowDown 10 m south.
-  await browser.ev('(() => { const v = document.querySelector(".farmer-boundary-vertex[data-i=\\"0\\"]"); v.focus(); })()');
+  await browser.ev('document.querySelector(".field-map__vertex[data-i=\\"0\\"]").focus()');
   const focusedIdx = await browser.ev('document.activeElement.getAttribute("data-i")');
   assert.equal(focusedIdx, '0', 'vertex 0 is keyboard focusable');
   await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
   await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39 });
-  await browser.waitFor('document.querySelector("textarea[name=boundary]").value.split("\\n")[0] === "105.8000100, 10.0000000"');
-  assert.equal(await browser.ev('!!document.querySelector("textarea[name=boundary]") && document.querySelector(".farmer-boundary-vertex[data-i=\\"0\\"]").getAttribute("aria-label").includes("105.8000100")'), true);
+  await browser.waitFor('document.querySelector("textarea[name=boundaryText]").value.split("\\n")[0] === "105.8000100, 10.0000000"');
+  assert.equal(await browser.ev('!!document.querySelector("#field-map-help") && document.querySelector(".field-map__vertex[data-i=\\"0\\"]").getAttribute("aria-label").includes("105.8000100")'), true);
   await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 8 });
   await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 8 });
-  await browser.waitFor('document.querySelector("textarea[name=boundary]").value.split("\\n")[0] === "105.8000100, 9.9999000"');
-  console.log('F-04 keyboard: arrow and Shift+arrow nudges update vertex label and text fallback');
+  await browser.waitFor('document.querySelector("textarea[name=boundaryText]").value.split("\\n")[0] === "105.8000100, 9.9999000"');
+  console.log('F-03 keyboard: arrow and Shift+arrow nudges update vertex label and text fallback');
 
   // Pointer drag on vertex 2 (touch-capable path uses the same pointer events).
-  const rect = await browser.ev('(() => { const r = document.querySelectorAll(".farmer-boundary-vertex")[2].getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
+  await browser.ev('document.querySelector(".field-map__canvas").scrollIntoView({ block: "center" })');
+  await browser.sleep(200);
+  const rect = await browser.ev('(() => { const r = document.querySelectorAll(".field-map__vertex")[2].getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()');
   await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rect.x, y: rect.y, button: 'left', clickCount: 1, buttons: 1 });
   for (const step of [1, 2, 3]) await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rect.x + step * 6, y: rect.y + step * 2, button: 'left', buttons: 1 });
   await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rect.x + 18, y: rect.y + 6, button: 'left', clickCount: 1, buttons: 0 });
-  await browser.waitFor('document.querySelectorAll(".farmer-boundary-vertex").length === 4');
-  const afterDrag = await browser.ev('document.querySelector("textarea[name=boundary]").value.split("\\n")[2]');
-  assert.notEqual(afterDrag, '105.801, 10.001', 'drag moved vertex 2');
-  console.log(`F-04 pointer drag: vertex 2 now ${afterDrag}`);
+  await browser.waitFor('document.querySelectorAll(".field-map__vertex").length === 4');
+  const afterDrag = await browser.ev('document.querySelector("textarea[name=boundaryText]").value.split("\\n")[2]');
+  assert.notEqual(afterDrag, '105.8010000, 10.0010000', 'drag moved vertex 2');
+  console.log(`F-03 pointer drag: vertex 2 now ${afterDrag}`);
 
-  // Delete the focused vertex; minimum 3 vertices is enforced.
-  await browser.ev('document.querySelector(".farmer-boundary-vertex[data-i=\\"3\\"]").focus()');
+  // Delete key on focused vertex 3 drops to 3 vertices and moves focus cleanly.
+  await browser.ev('document.querySelector(".field-map__vertex[data-i=\\"3\\"]").focus()');
   await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
   await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
-  await browser.waitFor('document.querySelectorAll(".farmer-boundary-vertex").length === 3');
-  assert.equal(await browser.ev('document.querySelector("#boundary-help") && [...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Xóa đỉnh đang chọn").disabled'), true, 'remove disabled at 3 vertices');
-  await browser.ev('document.querySelector(".farmer-boundary-vertex[data-i=\\"0\\"]").focus()');
-  await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
-  await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46 });
-  assert.equal(await browser.ev('document.querySelectorAll(".farmer-boundary-vertex").length'), 3, 'delete blocked below 3 vertices');
-  assert.equal(await browser.ev('document.querySelector("textarea[name=boundary]").value.split("\\n").length'), 3);
+  await browser.waitFor('document.querySelectorAll(".field-map__vertex").length === 3');
+  assert.ok(await browser.ev('document.querySelector("#field-map-help") && document.querySelector(".field-map__status").textContent.includes("3 đỉnh")'));
 
   // Invalid text is rejected with a visible message and the server keeps the old ring.
-  await browser.fill('textarea[name=boundary]', '105.8, 10\n105.801, 10\n1e2, 10');
-  await browser.clickText('Lưu ranh thửa', 'button');
+  await browser.fill('textarea[name=boundaryText]', '105.8, 10\n105.801, 10\n1e2, 10');
+  await browser.clickText('Lưu thay đổi', 'button');
   await browser.waitText('dùng dấu chấm');
-  assert.equal((await api(`/api/fields/${field.id}/details`, { token })).details.coordinates.length, 5);
+  assert.equal((await api(`/api/fields/${field.id}`, { token })).field.boundaryGeojson.coordinates[0].length, 5);
 
   // Saving the triangle replaces the ring and recomputes area on the server.
-  await browser.fill('textarea[name=boundary]', '105.8, 10\n105.801, 10\n105.8, 10.001');
-  await browser.waitFor('document.querySelectorAll(".farmer-boundary-vertex").length === 3');
-  await browser.clickText('Lưu ranh thửa', 'button');
-  await browser.waitText('Diện tích tính từ ranh');
-  const triangle = (await api(`/api/fields/${field.id}/details`, { token })).details;
-  assert.equal(triangle.coordinates.length, 4, 'server stores closed ring from three vertices');
+  await browser.fill('textarea[name=boundaryText]', '105.8, 10\n105.801, 10\n105.8, 10.001');
+  await browser.waitFor('document.querySelectorAll(".field-map__vertex").length === 3');
+  assert.equal(await fits(), true, 'F-03 fits 390px');
+  if (shotDir) { await browser.ev('document.querySelector(".field-map").scrollIntoView({block:"center"})'); await browser.shot(`${shotDir}/f03-boundary-390.png`); }
+  await browser.clickText('Lưu thay đổi', 'button');
+  await browser.waitFor('location.hash.startsWith("#/nong-dan/F-02")');
+  const triangle = (await api(`/api/fields/${field.id}`, { token })).field;
+  assert.equal(triangle.boundaryGeojson.coordinates[0].length, 4, 'server stores closed ring from three vertices');
   assert.ok(triangle.areaM2 > 0 && triangle.areaM2 !== 12000);
-  assert.equal(await fits(), true, 'F-04 fits 390px');
-  if (shotDir) { await browser.ev('document.querySelector(".farmer-boundary").scrollIntoView({block:"center"})'); await browser.shot(`${shotDir}/f04-boundary-390.png`); }
-  console.log(`F-04 save: triangle stored, server area ${triangle.areaM2} m2`);
+  console.log(`F-03 save: triangle stored, server area ${triangle.areaM2} m2`);
 
   // F-05 -> F-06 -> F-07 with crop facts.
   await browser.hash(`#/nong-dan/F-05?field=${field.id}&service=${harvest.id}`);

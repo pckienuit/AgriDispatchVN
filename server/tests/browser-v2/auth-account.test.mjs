@@ -22,7 +22,8 @@ const PHONE = '0914000011';
 const NAME = 'Thử tài khoản C-02';
 const PASSWORDS = ['TestPass!12345', 'NewPass!Reset-01', 'NewPass!Change-02'];
 const CODE_SENT = 'Nếu tài khoản tồn tại và nhận được mã, hãy kiểm tra kênh đã đăng ký.';
-const BAD_CODE = 'Mã không đúng, đã hết hạn, đã dùng hoặc đã nhập sai quá 5 lần. Bấm Gửi lại mã để nhận mã mới.';
+// INVALID_OTP copy from web/v2/app/actions.js V2_MESSAGES: the attempt cap is "hết lượt thử", not a fixed count.
+const BAD_CODE = 'Mã không đúng, đã hết hạn, đã dùng hoặc đã hết lượt thử. Bấm Gửi lại mã để nhận mã mới.';
 const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
 const pool = createPool(db.url);
 const servers = [];
@@ -150,7 +151,7 @@ async function forgotAndReset() {
   await b.fill('input[name=otp]', second.otp);
   await b.fill('input[name=newPassword]', 'short');
   await b.click('form button[type=submit]');
-  await b.waitText('Mật khẩu mới cần ít nhất 12 ký tự.');
+  await b.waitText('Mật khẩu mới cần ít nhất 12 byte UTF-8.');
   await b.fill('input[name=newPassword]', PASSWORDS[1]);
   await b.click('form button[type=submit]');
   await b.waitText('Mọi phiên đăng nhập cũ của tài khoản đã bị đăng xuất.');
@@ -204,6 +205,18 @@ async function sessionsAndChange() {
   assert.equal((await api('GET', '/api/me', { token: third })).status, 401, 'other device kept after change');
   assert.equal(await passwordWorks(PASSWORDS[2]), true, 'new password refused after change');
   assert.equal(await passwordWorks(PASSWORDS[1]), false, 'previous password still works after change');
+
+  // 6 x 2-byte UTF-8 chars (12 UTF-8 bytes) accepted on change-password too
+  const utf8Pass = 'á'.repeat(6);
+  await b.fill('input[name=currentPassword]', PASSWORDS[2]);
+  await b.fill('input[name=newPassword]', utf8Pass);
+  await b.click('form:has(#change-password-error) button[type=submit]');
+  await b.waitFor("document.getElementById('toasts')?.textContent.includes('Đã đổi mật khẩu và đăng xuất các thiết bị khác')");
+  assert.equal(await passwordWorks(utf8Pass), true, '6-char 12-byte UTF-8 password accepted after change');
+  await b.fill('input[name=currentPassword]', utf8Pass);
+  await b.fill('input[name=newPassword]', PASSWORDS[2]);
+  await b.click('form:has(#change-password-error) button[type=submit]');
+  await b.waitFor("document.getElementById('toasts')?.textContent.includes('Đã đổi mật khẩu và đăng xuất các thiết bị khác')");
 
   // Reload keeps a valid session.
   await b.send('Page.reload');

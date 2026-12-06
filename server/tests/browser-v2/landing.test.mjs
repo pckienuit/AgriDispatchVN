@@ -95,7 +95,12 @@ async function capturePage(b, width, height) {
 async function clickRoute(b, selector, hash, screen) {
   await b.click(selector);
   await b.waitFor(`location.pathname === '/v2/' && location.hash === ${JSON.stringify(hash)}`);
-  await b.waitText(screen);
+  if (screen) await b.waitText(screen);
+}
+
+// C-01 copy changes with design passes; the auth capability is the stable contract: one phone, one password, one submit.
+async function assertSignInForm(b) {
+  await b.waitFor('!!document.querySelector("input[name=phone]") && !!document.querySelector("input[name=password]") && !!document.querySelector("form button[type=submit]")');
 }
 
 try {
@@ -208,7 +213,8 @@ try {
       await clickRoute(b, '.hero__hint a', '#/chung/C-05', 'Danh mục dịch vụ');
       await b.go(landing);
       if (width === 390) await b.click('.menu-toggle');
-      await clickRoute(b, '#site-nav a[href$="C-01"]', '#/chung/C-01', 'Đăng nhập bằng số điện thoại');
+      await clickRoute(b, '#site-nav a[href$="C-01"]', '#/chung/C-01', null);
+      await assertSignInForm(b);
       await b.go(landing);
       await clickRoute(b, '.bundle-note a', '#/chung/C-01?buoc=dang-ky', 'Tài khoản mới có vai trò nông dân');
 

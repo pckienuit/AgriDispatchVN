@@ -79,7 +79,7 @@ const vertexCount = () => browser.ev(`document.querySelectorAll('.field-map__ver
 const textPoints = () => browser.ev(`document.querySelector('textarea[name=boundaryText]').value`)
   .then((v) => v.trim() ? v.trim().split('\n').map((line) => line.split(',').map(Number)) : []);
 const formError = () => browser.ev(`(() => { const m = document.querySelector('#main form > .msg--error:not([hidden])'); return m ? m.textContent.trim() : null; })()`);
-const fieldRows = async (ownerId) => (await pool.query('SELECT id, area_m2, calculated_area_m2, boundary_geojson FROM dispatch.fields WHERE owner_id=$1', [ownerId])).rows;
+const fieldRows = async (ownerId) => (await pool.query('SELECT id, province_code, commune_code, area_m2, calculated_area_m2, boundary_geojson FROM dispatch.fields WHERE owner_id=$1', [ownerId])).rows;
 // Like cdp.layout(), but tiles and panes clipped inside the Leaflet container are not page overflow.
 const assertLayout = async (label) => {
   const layout = await browser.ev(`(() => { const w = innerWidth; const wide = [...document.querySelectorAll('body *')].filter((e) => {
@@ -145,23 +145,22 @@ async function runAt(width) {
   await browser.clickText('Vẽ ranh trên bản đồ', 'button');
   await browser.waitFor(`!!document.querySelector('.leaflet-container')`);
   await browser.waitFor(`document.querySelectorAll('.leaflet-tile').length > 0`);
-  await check(`${w} satellite layer is the default and shows the Esri credit`, async () => {
-    assert.ok(tileUrls.some((u) => u.includes('arcgisonline.com')), 'no satellite tile requested');
-    assert.ok(!tileUrls.some((u) => u.includes('openstreetmap.org')), 'OSM loaded before it was chosen');
-    assert.match(await browser.ev(`document.querySelector('.leaflet-control-attribution').textContent`), /Esri/);
+  await check(`${w} OSM layer is the default and shows OpenStreetMap credit`, async () => {
+    assert.ok(tileUrls.some((u) => /^https:\/\/[abc]\.tile\.openstreetmap\.org\//.test(u)), 'no OSM tile requested');
+    assert.ok(!tileUrls.some((u) => u.includes('arcgisonline.com')), 'Esri loaded without license verification');
+    assert.match(await browser.ev(`document.querySelector('.leaflet-control-attribution').textContent`), /OpenStreetMap/);
+    assert.equal(await browser.ev(`[...document.querySelectorAll('.seg button')].find((b) => b.textContent === 'Bản đồ OSM').getAttribute('aria-pressed')`), 'true');
     await assertLayout(`${w} F-03 map`);
   });
-  await browser.shot(join(SHOTS, `${width}-1-f03-satellite.png`));
+  await browser.shot(join(SHOTS, `${width}-1-f03-osm.png`));
 
-  await check(`${w} switching to OSM loads OSM tiles and its credit`, async () => {
-    await browser.clickText('Bản đồ OSM', 'button');
-    await browser.waitFor(`document.querySelector('.leaflet-control-attribution').textContent.includes('OpenStreetMap')`);
-    assert.ok(tileUrls.some((u) => /^https:\/\/[abc]\.tile\.openstreetmap\.org\//.test(u)), 'no OSM tile requested');
+  await check(`${w} satellite gate blocks unverified Esri tiles and explains the gate clearly`, async () => {
+    await browser.clickText('Ảnh vệ tinh', 'button');
+    assert.ok(!tileUrls.some((u) => u.includes('arcgisonline.com')), 'Esri tile requested while unverified');
+    assert.match(await browser.ev(`document.querySelector('.field-map__gate').textContent`), /xác minh/i);
     assert.equal(await browser.ev(`[...document.querySelectorAll('.seg button')].find((b) => b.textContent === 'Bản đồ OSM').getAttribute('aria-pressed')`), 'true');
-    assert.doesNotMatch(await browser.ev(`document.querySelector('.leaflet-control-attribution').textContent`), /Esri/);
   });
-  await browser.shot(join(SHOTS, `${width}-2-f03-osm.png`));
-  await browser.clickText('Ảnh vệ tinh', 'button');
+  await browser.shot(join(SHOTS, `${width}-2-f03-sat-gate.png`));
 
   // Bowtie order: corners crossed, the ring intersects itself.
   for (const [fx, fy] of [[0.3, 0.3], [0.7, 0.7], [0.7, 0.3], [0.3, 0.7]]) await clickMap(fx, fy);
@@ -216,19 +215,41 @@ async function runAt(width) {
     assert.deepEqual(await textPoints(), drawn);
   });
 
+  await check(`${w} invalid textarea after valid ring blocks submit instead of saving stale points`, async () => {
+    await browser.ev(`document.querySelector('.field-map__text summary').click()`);
+    await browser.fill('textarea[name=boundaryText]', '105.8, khong_hop_le');
+    await browser.waitFor(`!document.querySelector('.field-map__text .msg--error').hidden`);
+    await browser.ev(`document.querySelector('input[name=name]').form.requestSubmit()`);
+    await browser.waitFor(`!!document.querySelector('#main form > .msg--error:not([hidden])')`);
+    assert.equal((await fieldRows(farmer.id)).length, 0, 'must not save stale valid ring when textarea is invalid');
+    await browser.fill('textarea[name=boundaryText]', drawn.map(([x, y]) => `${x}, ${y}`).join('\n'));
+    await browser.waitFor(`document.querySelector('.field-map__text .msg--error').hidden`);
+  });
+
+  await check(`${w} single territory code is refused; paired provinceCode/communeCode saves and shows on F-02`, async () => {
+    await browser.fill('input[name=provinceCode]', 'CT');
+    await browser.ev(`document.querySelector('input[name=name]').form.requestSubmit()`);
+    await browser.waitFor(`(document.querySelector('#main form > .msg--error:not([hidden])')?.textContent || '').includes('Mã tỉnh và Mã xã')`);
+    await browser.fill('input[name=provinceCode]', 'ct');
+    await browser.fill('input[name=communeCode]', 'test-xa');
+  });
+
   const previewArea = expectedArea(drawn);
   await browser.ev(`document.querySelector('input[name=locationConsent]').click()`);
   await browser.ev(`document.querySelector('input[name=name]').form.requestSubmit()`);
   await browser.waitFor(`location.hash.startsWith('#/nong-dan/F-02')`);
   let field;
-  await check(`${w} save: server stores the ring and its own area, equal to the preview; F-02 shows it`, async () => {
+  await check(`${w} save: server stores the ring, territory codes and its own area; F-02 shows it`, async () => {
     const rows = await fieldRows(farmer.id);
     assert.equal(rows.length, 1);
     field = rows[0];
+    assert.equal(field.province_code, 'CT');
+    assert.equal(field.commune_code, 'TEST-XA');
     assert.equal(field.calculated_area_m2, previewArea);
     assert.equal(Number(field.area_m2), previewArea);
     assert.deepEqual(field.boundary_geojson.coordinates[0], [...drawn, drawn[0]]);
     await browser.waitText(`${fmtNum(previewArea)} m²`);
+    await browser.waitText('CT/TEST-XA');
     await assertLayout(`${w} F-02 after save`);
   });
   await browser.shot(join(SHOTS, `${width}-5-f02-after-save.png`));
@@ -302,9 +323,10 @@ try {
   log('disposable DB + two-service API ready', { db: db.name });
 
   await runAt(390);
+  await runAt(1024);
   await runAt(1440);
 
-  await check('no uncaught page errors and no console errors at 390 or 1440', async () => {
+  await check('no uncaught page errors and no console errors at 390, 1024 or 1440', async () => {
     assert.deepEqual(pageErrors, [], `uncaught page errors: ${pageErrors.join(' | ')}`);
     assert.deepEqual(consoleErrors, [], `console errors: ${consoleErrors.join(' | ')}`);
   });

@@ -5,13 +5,27 @@ import { labels as R } from '../kit/labels.js';
 import { apiButton, apiForm, assumedBadge, errorText } from '../app/actions.js';
 import { url } from '../app/routes.js';
 import { farmerDepositScreen } from './deposits.js';
-import { boundaryEditor } from './field-boundary.js';
 import { areaText, fieldMap, ringOf } from './field-map.js';
+import { acceptanceEvidenceCard, disputeEvidenceCard, inspectionEvidenceCard } from '../kit/evidence-upload.js';
 
 const h = ui.h;
 const fmt = ui.fmt;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TERRITORY_CODE_RE = /^[A-Z0-9-]{2,32}$/;
+
+export function validateTerritoryPair(provinceRaw, communeRaw, hadSaved = false) {
+  const provinceCode = String(provinceRaw || '').trim().toUpperCase();
+  const communeCode = String(communeRaw || '').trim().toUpperCase();
+  if ((provinceCode && !communeCode) || (!provinceCode && communeCode)) {
+    throw new Error('Nhập đủ cả Mã tỉnh và Mã xã, hoặc để trống cả hai.');
+  }
+  if (provinceCode && (!TERRITORY_CODE_RE.test(provinceCode) || !TERRITORY_CODE_RE.test(communeCode))) {
+    throw new Error('Mã tỉnh và Mã xã gồm 2 đến 32 ký tự A-Z, 0-9 hoặc dấu gạch nối (-).');
+  }
+  if (provinceCode && communeCode) return { provinceCode, communeCode };
+  return hadSaved ? { provinceCode: null, communeCode: null } : {};
+}
 const MAX_FIELD_AREA_M2 = 10000000;
 const MAX_BOOKING_SPAN_MS = 30 * 24 * 60 * 60 * 1000;
 const LOCAL_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
@@ -100,10 +114,6 @@ const PROPOSAL_EVENT_LABELS = {
   RESOLVED: 'Hai bên đã đồng ý',
   CLOSED_UNRESOLVED: 'Đóng chưa giải quyết',
 };
-
-const IMAGE_TYPES = { 'image/jpeg': 'JPEG', 'image/png': 'PNG' };
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
-const EVIDENCE_PAGE = 20;
 
 // Trang thai trong bo nho phien (khong dung browser storage).
 const mem = {
@@ -779,7 +789,7 @@ async function fieldsScreen(ctx) {
       const active = bookings.find((b) => b.fieldId === f.id && b.state !== 'CANCELLED');
       return ui.card({
         title: f.name,
-        subtitle: f.locality,
+        subtitle: f.provinceCode && f.communeCode ? `${f.locality} · Mã địa bàn ${f.provinceCode}/${f.communeCode}` : f.locality,
         body: h('div', { class: 'stack-sm' },
           h('div', { class: 'farmer-area num' }, fmt.area(f.areaM2 / 10000, mem.congM2)),
           h('div', { class: 'small muted num' }, `${fmt.num(f.areaM2, 0)} m²`),
@@ -819,6 +829,8 @@ async function addFieldScreen(ctx) {
 
   const nameInput = ui.input({ name: 'name', maxlength: 120, value: saved?.name });
   const localityInput = ui.input({ name: 'locality', maxlength: 200, value: saved?.locality });
+  const provinceInput = ui.input({ name: 'provinceCode', maxlength: 32, mono: true, value: saved?.provinceCode ?? '' });
+  const communeInput = ui.input({ name: 'communeCode', maxlength: 32, mono: true, value: saved?.communeCode ?? '' });
   const areaInput = ui.input({ name: 'areaM2', inputmode: 'numeric', mono: true, value: saved ? String(saved.areaM2) : undefined });
   const preview = h('p', { class: 'small muted' }, 'Nhập diện tích bằng m² để xem quy đổi sang ha và công.');
   const areaField = ui.field({ label: 'Diện tích (m²)', hint: 'Số nguyên dương, ví dụ 12960 cho 10 công tầm cắt', input: areaInput, required: true });
@@ -877,6 +889,8 @@ async function addFieldScreen(ctx) {
         : ui.note({ tone: 'info', text: 'Có thể lưu tên, địa phương và diện tích trước. Ranh trên bản đồ là tùy chọn, chỉ lưu sau khi đồng ý lưu vị trí.' }),
       ui.field({ label: 'Tên thửa ruộng', hint: 'Ví dụ: Thửa Bờ Bắc Kênh 5 (tối đa 120 ký tự)', input: nameInput, required: true }),
       ui.field({ label: 'Địa phương', hint: 'Xã, huyện, tỉnh (tối đa 200 ký tự)', input: localityInput, required: true }),
+      ui.field({ label: 'Mã tỉnh (tùy chọn)', hint: 'Không bắt buộc; nhập cùng Mã xã theo địa bàn HTX/quản trị cấp (ví dụ CT).', input: provinceInput }),
+      ui.field({ label: 'Mã xã (tùy chọn)', hint: 'Không bắt buộc; cần có đủ cặp mã để đơn từ thửa này vào gợi ý gom cụm của HTX.', input: communeInput }),
       areaField,
       preview,
       ui.card({ title: 'Ranh thửa trên bản đồ', body: mapBody }),
@@ -887,7 +901,8 @@ async function addFieldScreen(ctx) {
       const locality = String(data.get('locality') || '').trim();
       if (!name || [...name].length > 120) throw new Error('Nhập tên thửa ruộng (tối đa 120 ký tự).');
       if (!locality || [...locality].length > 200) throw new Error('Nhập địa phương của thửa (tối đa 200 ký tự).');
-      const body = { name, locality };
+      const territory = validateTerritoryPair(data.get('provinceCode'), data.get('communeCode'), Boolean(saved?.provinceCode || saved?.communeCode));
+      const body = { name, locality, ...territory };
       if (mapCtl) {
         const result = mapCtl.measure();
         if (!result.ok) throw new Error(`${result.text} Sửa ranh, hoặc bấm "Bỏ ranh, chỉ nhập diện tích".`);
@@ -915,6 +930,9 @@ async function addFieldScreen(ctx) {
         if (error instanceof ApiError && error.code === 'VALIDATION_FAILED' && error.field === 'boundaryGeojson') {
           throw new Error('Máy chủ không nhận ranh này. Kiểm tra đỉnh trùng, cạnh cắt nhau và diện tích.', { cause: error });
         }
+        if (error instanceof ApiError && error.code === 'VALIDATION_FAILED' && (error.field === 'provinceCode' || error.field === 'communeCode')) {
+          throw new Error('Mã tỉnh hoặc mã xã không hợp lệ. Nhập cặp 2 đến 32 ký tự A-Z, 0-9 hoặc dấu gạch nối (-).', { cause: error });
+        }
         throw error;
       }
     },
@@ -936,8 +954,12 @@ async function fieldAccessScreen(ctx) {
   if (!isUuid(id)) return ui.empty({ title: 'Chưa chọn thửa ruộng', text: 'Mở điều kiện tiếp cận từ danh sách thửa.', action: back });
   const path = `/api/fields/${id}/details`;
   let data;
+  let fieldRes;
   try {
-    ({ data } = await ctx.api.request('GET', path, { auth: true }));
+    [{ data }, { data: fieldRes }] = await Promise.all([
+      ctx.api.request('GET', path, { auth: true }),
+      ctx.api.request('GET', `/api/fields/${id}`, { auth: true }),
+    ]);
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) {
       if (!ctx.stale()) ui.clearToasts();
@@ -947,6 +969,8 @@ async function fieldAccessScreen(ctx) {
   }
   if (ctx.stale()) return h('div');
   const access = data.details.access;
+  const field = fieldRes.field;
+  const ringPts = field?.boundaryGeojson?.coordinates?.[0]?.slice(0, -1) ?? data.details.coordinates ?? null;
   const fields = [
     ['roadWidthM', 'Bề rộng đường vào', [['2.5', '2,5 m'], ['3.5', '3,5 m'], ['4.5', '4,5 m']], access.roadWidthM],
     ['bridgeLoadT', 'Tải trọng cầu', [['none', 'Không có cầu'], ['4', '4 tấn'], ['8', '8 tấn'], ['12', '12 tấn']], access.bridgeLoadT ?? (access.roadWidthM === null ? '' : 'none')],
@@ -971,9 +995,44 @@ async function fieldAccessScreen(ctx) {
       ctx.rerender();
     },
   });
+  const boundarySummary = ringPts?.length
+    ? `Đã lưu ranh thửa (${ringPts.length} đỉnh, ${areaText(field?.areaM2 ?? data.details.areaM2)}).`
+    : data.details.locationConsent
+      ? 'Đã đồng ý lưu tọa độ; thửa này chưa có ranh trên bản đồ.'
+      : 'Chưa lưu ranh thửa. Vẽ hoặc sửa ranh thửa trên bản đồ ở màn Sửa thửa (F-03).';
+  const boundaryActions = h('div', { class: 'btn-row' },
+    ui.button({
+      label: ringPts?.length ? 'Sửa ranh trên bản đồ' : 'Vẽ ranh trên bản đồ',
+      kind: 'secondary',
+      icon: 'map-trifold',
+      href: fUrl('F-03', { id }),
+    }),
+    data.details.locationConsent ? ui.button({
+      label: 'Rút đồng ý lưu tọa độ',
+      kind: 'ghost',
+      onClick() {
+        ui.confirm({
+          title: 'Xóa tọa độ của mọi thửa?',
+          text: 'Ranh đã vẽ của tất cả thửa sẽ bị xóa; diện tích đã lưu vẫn giữ nguyên.',
+          confirmLabel: 'Rút đồng ý lưu tọa độ',
+          tone: 'danger',
+          async onConfirm() {
+            await ctx.api.request('DELETE', '/api/location-consent', { auth: true });
+            if (ctx.stale()) return;
+            ctx.toast('Đã rút đồng ý và xóa tọa độ đã lưu', 'info');
+            ctx.rerender();
+          },
+        });
+      },
+    }) : null);
+
   return wrap(ui.screenHead({ title: 'Đường vào và đất ruộng', actions: [back] }),
     ui.card({ title: 'Điều kiện tiếp cận', subtitle: 'Thông tin do chủ ruộng khai báo. Không thay đổi diện tích hoặc ranh thửa.', body: form }),
-    boundaryEditor(ctx, path, data.details));
+    ui.card({
+      title: 'Ranh thửa trên bản đồ',
+      subtitle: 'Việc vẽ và chỉnh ranh thửa được gộp về màn Sửa thửa để tránh nhập hai nơi.',
+      body: h('div', { class: 'stack-sm' }, h('p', { class: 'muted' }, boundarySummary), boundaryActions),
+    }));
 }
 
 /* ---------- F-05 Dat dich vu & F-06 Bang gia truoc khi xac nhan ---------- */
@@ -1667,6 +1726,11 @@ async function readinessScreen(ctx) {
       historyList),
   });
 
+  const inspectionEvCard = await inspectionEvidenceCard(ctx, id, {
+    subtitle: 'Ảnh thẩm định thực địa do HTX cung cấp.',
+  });
+  if (ctx.stale()) return h('div');
+
   return wrap(
     orderHead(booking),
     htxCard,
@@ -1703,6 +1767,7 @@ async function readinessScreen(ctx) {
           onDone: () => ctx.rerender(),
         }) : null),
     }),
+    inspectionEvCard,
     ui.button({ label: 'Quay lại chi tiết đơn', kind: 'secondary', block: true, href: fUrl('F-07', { id }), icon: 'arrow-left' }),
   );
 }
@@ -1724,6 +1789,10 @@ async function acceptanceScreen(ctx) {
   const { acceptance, permissions } = accRes.data;
   const blocked = Boolean(permissions?.blockedByDispute);
   const canConsent = permissions?.party === 'owner' && !blocked && Boolean(acceptance) && !acceptance.agreed && !acceptance.consents?.owner;
+  const acceptanceEvCard = await acceptanceEvidenceCard(ctx, id, {
+    subtitle: 'Ảnh bổ trợ hồ sơ nghiệm thu sau khi hoàn thành ca máy.',
+  });
+  if (ctx.stale()) return h('div');
 
   return wrap(
     orderHead(booking),
@@ -1777,6 +1846,7 @@ async function acceptanceScreen(ctx) {
         title: 'Chưa có đề nghị nghiệm thu',
         text: 'Sau khi thợ lái hoàn thành ca máy, chủ máy sẽ gửi số đo và số tiền để bạn kiểm tra.',
       }),
+    acceptanceEvCard,
     h('div', { class: 'btn-row' },
       ui.button({ label: 'Chi tiết đơn', kind: 'secondary', href: fUrl('F-07', { id }), icon: 'arrow-left' }),
       ui.button({ label: 'Mở khiếu nại', kind: 'secondary', href: fUrl('F-13', { booking: id }), icon: 'warning' })),
@@ -1920,206 +1990,6 @@ async function settlementScreen(ctx) {
 }
 
 /* ---------- F-13 Khieu nai ---------- */
-
-function validateImageFile(file) {
-  if (!file) return 'Chọn ảnh trước khi tải lên.';
-  if (!Object.hasOwn(IMAGE_TYPES, file.type)) return 'Chỉ nhận ảnh JPEG hoặc PNG.';
-  if (!Number.isSafeInteger(file.size) || file.size <= 0) return 'Tệp ảnh trống hoặc không đọc được dung lượng.';
-  if (file.size > MAX_IMAGE_BYTES) return 'Ảnh vượt quá 5 MB.';
-  return null;
-}
-
-function evidenceSection(ctx, disputeId) {
-  const box = h('div', { class: 'stack-sm' });
-  const thumbs = new Map();
-  const downloads = new Map();
-  let cleanupRegistered = false;
-
-  function cleanupUrls() {
-    for (const u of thumbs.values()) globalThis.URL.revokeObjectURL(u);
-    thumbs.clear();
-    for (const [u, tm] of downloads.entries()) {
-      globalThis.clearTimeout(tm);
-      globalThis.URL.revokeObjectURL(u);
-    }
-    downloads.clear();
-  }
-
-  async function loadPage(offset = 0) {
-    ui.clear(box);
-    box.append(ui.loading('Đang tải bằng chứng ảnh'));
-    try {
-      const { data } = await ctx.api.request('GET', `/api/disputes/${disputeId}/evidence?limit=${EVIDENCE_PAGE}&offset=${offset}`, { auth: true });
-      if (ctx.stale() || !box.isConnected) return;
-      draw(data);
-    } catch (error) {
-      if (ctx.stale() || !box.isConnected) return;
-      ui.clearToasts();
-      ui.clear(box);
-      box.append(ui.errorState({ text: errorText(error), retry: () => loadPage(offset) }));
-    }
-  }
-
-  function draw(page) {
-    if (!cleanupRegistered) {
-      cleanupRegistered = true;
-      ui._cleanups.push(cleanupUrls);
-    }
-    cleanupUrls();
-    ui.clear(box);
-
-    box.append(ui.note({
-      tone: 'info',
-      text: 'Chỉ nhận ảnh JPEG hoặc PNG tối đa 5 MB. Hãy xóa thông tin nhạy cảm trước khi tải lên.',
-    }));
-
-    if (!page.storageAvailable) {
-      box.append(ui.note({ tone: 'warn', text: 'Kho lưu trữ ảnh chưa được cấu hình trên máy chủ.' }));
-    } else if (page.canUpload) {
-      let chosenFile = null;
-      const statusEl = h('p', { class: 'small muted' }, 'Chưa chọn ảnh.');
-      const uploadFeedback = h('p', { class: 'msg msg--error', role: 'alert', hidden: true });
-      const fileIn = h('input', {
-        type: 'file',
-        accept: 'image/jpeg,image/png',
-        class: 'farmer-file__in',
-        'aria-label': 'Chọn ảnh bằng chứng (JPEG hoặc PNG)',
-      });
-      const uploadBtn = ui.button({ label: 'Tải ảnh bằng chứng lên', kind: 'secondary', block: true, disabled: true, icon: 'camera' });
-      let uploading = false;
-
-      fileIn.addEventListener('change', () => {
-        const f = fileIn.files?.[0] || null;
-        const err = validateImageFile(f);
-        uploadFeedback.hidden = true;
-        if (err) {
-          ui.clearToasts();
-          chosenFile = null;
-          uploadBtn.disabled = true;
-          uploadFeedback.textContent = err;
-          uploadFeedback.hidden = false;
-          statusEl.textContent = 'Ảnh chưa hợp lệ.';
-          return;
-        }
-        chosenFile = f;
-        uploadBtn.disabled = uploading;
-        statusEl.textContent = `Đã chọn ${IMAGE_TYPES[f.type]} (${Math.max(1, Math.round(f.size / 1024))} KB).`;
-      });
-
-      uploadBtn.addEventListener('click', async () => {
-        if (uploading || !chosenFile) return;
-        uploading = true;
-        uploadBtn.disabled = true;
-        uploadFeedback.hidden = true;
-        try {
-          await ctx.api.upload(`/api/disputes/${disputeId}/evidence`, chosenFile);
-          ctx.toast('Đã tải ảnh bằng chứng lên', 'ok');
-          await loadPage(0);
-        } catch (error) {
-          if (!ctx.stale() && uploadFeedback.isConnected) ui.clearToasts();
-          uploadFeedback.textContent = errorText(error);
-          uploadFeedback.hidden = false;
-          uploading = false;
-          uploadBtn.disabled = !chosenFile;
-        }
-      });
-
-      box.append(
-        h('div', { class: 'farmer-file' },
-          ui.button({ label: 'Chọn ảnh bằng chứng', icon: 'image', kind: 'secondary', block: true }),
-          fileIn),
-        statusEl,
-        uploadBtn,
-        uploadFeedback,
-      );
-    } else {
-      box.append(ui.note({ tone: 'info', text: 'Vụ việc đã đóng hoặc tài khoản hiện tại không có quyền thêm ảnh mới.' }));
-    }
-
-    const items = page.items || [];
-    if (!items.length) {
-      box.append(h('p', { class: 'muted small' }, 'Chưa có ảnh bằng chứng nào.'));
-      return;
-    }
-
-    items.forEach((item, idx) => {
-      const thumbSlot = h('div');
-      const cardMsg = h('p', { class: 'msg msg--error', role: 'alert', hidden: true });
-      const viewThumbBtn = ui.button({
-        label: 'Xem ảnh thu nhỏ',
-        kind: 'secondary',
-        size: 'sm',
-        icon: 'image',
-        onClick: async () => {
-          cardMsg.hidden = true;
-          viewThumbBtn.disabled = true;
-          try {
-            const blob = await ctx.api.binary(`/api/evidence/${item.id}/thumbnail`);
-            if (!thumbSlot.isConnected) return;
-            const objUrl = globalThis.URL.createObjectURL(blob);
-            if (thumbs.has(item.id)) globalThis.URL.revokeObjectURL(thumbs.get(item.id));
-            thumbs.set(item.id, objUrl);
-            const w = Math.min(240, item.width);
-            ui.clear(thumbSlot);
-            thumbSlot.append(h('img', {
-              src: objUrl,
-              alt: `Ảnh bằng chứng ${page.offset + idx + 1}`,
-              width: w,
-              height: Math.round((item.height * w) / item.width),
-            }));
-          } catch (error) {
-            if (!ctx.stale() && cardMsg.isConnected) ui.clearToasts();
-            cardMsg.textContent = error?.code === 'THUMBNAIL_PENDING' ? 'Ảnh thu nhỏ đang được tạo, thử lại sau.' : errorText(error);
-            cardMsg.hidden = false;
-          } finally {
-            if (viewThumbBtn.isConnected) viewThumbBtn.disabled = false;
-          }
-        },
-      });
-      const downloadBtn = ui.button({
-        label: 'Tải ảnh gốc',
-        kind: 'secondary',
-        size: 'sm',
-        icon: 'arrow-line-down',
-        onClick: async () => {
-          cardMsg.hidden = true;
-          downloadBtn.disabled = true;
-          try {
-            const blob = await ctx.api.binary(`/api/evidence/${item.id}/content`);
-            if (!box.isConnected) return;
-            const objUrl = globalThis.URL.createObjectURL(blob);
-            const a = h('a', { href: objUrl, download: `bang-chung-${item.id}.${item.contentType === 'image/png' ? 'png' : 'jpg'}` });
-            box.append(a);
-            a.click();
-            a.remove();
-            downloads.set(objUrl, globalThis.setTimeout(() => {
-              globalThis.URL.revokeObjectURL(objUrl);
-              downloads.delete(objUrl);
-            }, 1000));
-          } catch (error) {
-            if (!ctx.stale() && cardMsg.isConnected) ui.clearToasts();
-            cardMsg.textContent = errorText(error);
-            cardMsg.hidden = false;
-          } finally {
-            if (downloadBtn.isConnected) downloadBtn.disabled = false;
-          }
-        },
-      });
-
-      box.append(ui.card({
-        title: `Ảnh ${page.offset + idx + 1}`,
-        subtitle: `${IMAGE_TYPES[item.contentType] || item.contentType} · ${item.width} x ${item.height} px · ${formatIso(item.createdAt)}`,
-        body: h('div', { class: 'stack-sm' },
-          h('div', { class: 'btn-row' }, viewThumbBtn, downloadBtn),
-          cardMsg,
-          thumbSlot),
-      }));
-    });
-  }
-
-  loadPage(0);
-  return ui.section('Bằng chứng ảnh', box);
-}
 
 function mediationStatusCard(dispute, escalations = []) {
   const level = dispute.mediationLevel === 'ADMIN' ? 'ADMIN' : 'HTX';
@@ -2418,7 +2288,7 @@ async function disputesScreen(ctx) {
           now: idx === mergedEvents.length - 1,
         })))
         : h('p', { class: 'muted' }, 'Chưa có diễn biến.')),
-      evidenceSection(ctx, id),
+      await disputeEvidenceCard(ctx, id),
       ui.button({ label: 'Danh sách khiếu nại', kind: 'secondary', block: true, href: fUrl('F-13'), icon: 'arrow-left' }),
     );
   }

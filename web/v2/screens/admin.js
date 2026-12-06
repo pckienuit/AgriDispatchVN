@@ -4,6 +4,7 @@ import { ApiError } from '../../api.js';
 import { ui } from '../kit/ui.js';
 import { apiButton, apiForm, errorText } from '../app/actions.js';
 import { url } from '../app/routes.js';
+import { renderServiceManagement } from './service-management.js';
 
 const h = ui.h;
 const PAGE = 20;
@@ -98,6 +99,9 @@ const REFUSALS = {
   ROLE_OVERLAP: 'Tài khoản có vai trò kiêm nhiệm xung đột lợi ích với vụ việc này.',
   MACHINE_CONFLICT: 'Tài khoản có sở hữu máy móc liên quan đến đơn này.',
   HTX_NOT_RELATED: 'HTX không phụ trách đơn này.',
+  REPORT_NOT_REVIEWABLE_OR_CONFLICT: 'Báo cáo này đã được xử lý trước đó hoặc bạn có liên quan đến tin tuyển/báo cáo.',
+  JOB_NOT_OPEN: 'Tin tuyển này đã đóng trước đó.',
+  REPORTER_NOT_ALLOWED: 'Tài khoản này không được phép thực hiện thao tác báo cáo tin tuyển.',
 };
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -432,30 +436,57 @@ function certificatePage(data, expectedOffset) {
 
 function certificateReviewCard(ctx, cert) {
   const [label, tone] = CERT_STATUS[cert.verificationStatus] || [cert.verificationStatus, 'outline'];
+  const certAlert = h('p', { class: 'msg msg--error', role: 'alert', tabindex: '-1', hidden: true });
   const actions = cert.verificationStatus === 'UNVERIFIED'
-    ? h('div', { class: 'btn-row' },
-      apiButton({
-        label: 'Xác minh chứng chỉ',
-        icon: 'seal-check',
-        kind: 'primary',
-        size: 'sm',
-        confirm: { title: 'Xác nhận xác minh chứng chỉ', text: `Đánh dấu "${cert.name}" là đã xác minh nội bộ? Việc này không phải chứng nhận pháp lý.`, confirmLabel: 'Xác minh' },
-        run: () => ctx.api.request('POST', `/api/admin/workforce/certifications/${cert.id}/review`, { auth: true, body: { status: 'VERIFIED' } }),
-        onDone: () => ctx.rerender(),
-      }),
-      apiButton({
-        label: 'Không xác minh',
-        icon: 'x-circle',
-        kind: 'danger',
-        size: 'sm',
-        confirm: { title: 'Xác nhận không xác minh', text: `Ghi nhận "${cert.name}" không đủ bằng chứng để xác minh? Thợ lái vẫn thấy trạng thái này.`, confirmLabel: 'Không xác minh' },
-        run: () => ctx.api.request('POST', `/api/admin/workforce/certifications/${cert.id}/review`, { auth: true, body: { status: 'REJECTED' } }),
-        onDone: () => ctx.rerender(),
-      }))
+    ? h('div', { class: 'stack-sm' },
+      h('div', { class: 'btn-row' },
+        apiButton({
+          label: 'Xác minh chứng chỉ',
+          icon: 'seal-check',
+          kind: 'primary',
+          size: 'sm',
+          confirm: { title: 'Xác nhận xác minh chứng chỉ', text: `Đánh dấu "${cert.name}" là đã xác minh nội bộ? Việc này không phải chứng nhận pháp lý.`, confirmLabel: 'Xác minh' },
+          async run() {
+            certAlert.hidden = true;
+            try {
+              return await ctx.api.request('POST', `/api/admin/workforce/certifications/${cert.id}/review`, { auth: true, body: { status: 'VERIFIED' } });
+            } catch (err) {
+              if (ctx.stale()) return null;
+              ui.clearToasts();
+              certAlert.textContent = apiRefusalMessage(err);
+              certAlert.hidden = false;
+              certAlert.focus?.();
+              return null;
+            }
+          },
+          onDone: (res) => { if (res && !ctx.stale()) ctx.rerender(); },
+        }),
+        apiButton({
+          label: 'Không xác minh',
+          icon: 'x-circle',
+          kind: 'danger',
+          size: 'sm',
+          confirm: { title: 'Xác nhận không xác minh', text: `Ghi nhận "${cert.name}" không đủ bằng chứng để xác minh? Thợ lái vẫn thấy trạng thái này.`, confirmLabel: 'Không xác minh' },
+          async run() {
+            certAlert.hidden = true;
+            try {
+              return await ctx.api.request('POST', `/api/admin/workforce/certifications/${cert.id}/review`, { auth: true, body: { status: 'REJECTED' } });
+            } catch (err) {
+              if (ctx.stale()) return null;
+              ui.clearToasts();
+              certAlert.textContent = apiRefusalMessage(err);
+              certAlert.hidden = false;
+              certAlert.focus?.();
+              return null;
+            }
+          },
+          onDone: (res) => { if (res && !ctx.stale()) ctx.rerender(); },
+        })),
+      certAlert)
     : ui.note({ tone: cert.verificationStatus === 'VERIFIED' ? 'success' : 'info', text: cert.reviewedAt ? `Đã quyết định lúc ${fmtTime(cert.reviewedAt)}.` : 'Đã có quyết định.' });
   return h('li', { class: 'stack-sm' },
     h('div', { class: 'row row--between row--top row--nowrap' },
-      h('strong', null, cert.name),
+      h('strong', { class: 'admin-wrap-text' }, cert.name),
       ui.badge(label, tone)),
     ui.kv([
       ['Thợ lái', h('span', { class: 'mono', title: cert.operatorId }, shortId(cert.operatorId))],
@@ -563,7 +594,7 @@ async function roleRequestsScreen(ctx) {
     ? roleRequestDecisionCard(ctx, selected)
     : ui.empty({ icon: 'seal-check', title: 'Chưa chọn yêu cầu', text: 'Chọn một yêu cầu ở danh sách để xem và quyết định.' });
 
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'stack admin-screen' },
     ui.screenHead({
       title: 'Duyệt hồ sơ vai trò',
       sub: 'Quản trị viên duyệt từng yêu cầu xin vai trò chủ máy, thợ lái hoặc HTX. Không tự duyệt yêu cầu của chính mình.',
@@ -1267,7 +1298,7 @@ async function disputeReviewScreen(ctx) {
     ? await disputeDetailNode(ctx, selectedId)
     : ui.empty({ icon: 'gavel', title: 'Chưa chọn vụ việc', text: 'Chọn một vụ việc ở danh sách để xem diễn biến, chuyển cấp, gán người hòa giải hoặc đề xuất phương án.' });
 
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'stack admin-screen' },
     ui.screenHead({
       title: 'Trọng tài tranh chấp',
       sub: 'Phân biệt hàng chờ HTX và Quản trị. Vụ việc cấp HTX cần lập biên bản chuyển cấp trước khi gán Quản trị viên độc lập; nền tảng không giữ hay chuyển tiền.',
@@ -1282,6 +1313,25 @@ async function disputeReviewScreen(ctx) {
 }
 
 async function platformParametersScreen(ctx) {
+  const section = ctx.params.muc === 'dich-vu' ? 'services' : 'params';
+  const switcher = ui.tabs({
+    active: section,
+    items: [
+      { value: 'params', label: 'Tham số vận hành' },
+      { value: 'services', label: 'Danh mục dịch vụ & đơn giá' },
+    ],
+    onChange(next) {
+      ctx.go(url('quan-tri', 'A-04', { muc: next === 'services' ? 'dich-vu' : null }));
+    },
+  });
+
+  if (section === 'services') {
+    return h('div', { class: 'stack admin-screen' },
+      ui.screenHead({ title: 'Danh mục dịch vụ và đơn giá', sub: 'Quản trị viên tạo, chỉnh sửa và ngừng mở dịch vụ giá thật (real-labelled). Dữ liệu mô phỏng giữ nguyên nhãn riêng.' }),
+      switcher,
+      await renderServiceManagement(ctx));
+  }
+
   const { data } = await ctx.api.request('GET', '/api/admin/platform-parameters', { auth: true });
   const rows = Object.entries(data.effective.values || {}).map(([key, value]) => [key, String(value)]);
   const note = ui.textarea({ name: 'note', rows: 2, maxlength: 500 });
@@ -1290,49 +1340,136 @@ async function platformParametersScreen(ctx) {
     let values; try { values = JSON.parse(String(fd.get('values') || '')); } catch { throw new Error('JSON chưa hợp lệ.'); }
     await ctx.api.request('PUT', '/api/admin/platform-parameters', { auth: true, body: { values, note: String(fd.get('note') || '') } });
   }, onDone() { if (!ctx.stale()) { ctx.toast('Đã lưu phiên bản tham số.', 'ok'); ctx.rerender(); } } });
-  return h('div', { class: 'stack' }, ui.screenHead({ title: 'Tham số vận hành', sub: 'Các giá trị là giả định được gắn nhãn. Không cấu hình thu phí thật.' }), ui.card({ title: `Phiên bản ${data.effective.version}`, subtitle: data.effective.createdAt ? fmtTime(data.effective.createdAt) : 'Chưa lưu phiên bản', body: h('div', { class: 'stack' }, ui.kv(rows), form) }), ui.card({ title: 'Lịch sử phiên bản', body: ui.table({ rows: data.history, cols: [{ key: 'version', label: 'Phiên bản' }, { key: 'note', label: 'Lý do' }, { key: 'created_at', label: 'Thời điểm' }] }) }));
+  return h('div', { class: 'stack admin-screen' },
+    ui.screenHead({ title: 'Tham số vận hành', sub: 'Các giá trị là giả định được gắn nhãn. Không cấu hình thu phí thật.' }),
+    switcher,
+    ui.card({ title: `Phiên bản ${data.effective.version}`, subtitle: data.effective.createdAt ? fmtTime(data.effective.createdAt) : 'Chưa lưu phiên bản', body: h('div', { class: 'stack' }, ui.kv(rows), form) }),
+    ui.card({ title: 'Lịch sử phiên bản', body: ui.table({
+      rows: data.history,
+      emptyTitle: 'Chưa có phiên bản tham số đã lưu',
+      emptyText: 'Các thay đổi tham số giả định sẽ được lưu theo phiên bản tại đây.',
+      cols: [
+        { key: 'version', label: 'Phiên bản' },
+        { key: 'note', label: 'Lý do', render: (r) => h('span', { class: 'admin-wrap-text' }, r.note || '') },
+        { key: 'created_at', label: 'Thời điểm', render: (r) => h('span', { class: 'small muted', title: r.created_at }, isInstant(r.created_at) ? fmtTime(r.created_at) : String(r.created_at || '')) },
+      ],
+    }) }));
 }
 
 async function complianceScreen(ctx) {
   const { data } = await ctx.api.request('GET', '/api/admin/compliance-status', { auth: true });
-  return h('div', { class: 'stack' }, ui.screenHead({ title: 'Trạng thái tuân thủ', sub: 'Danh sách sự kiện đã lưu để theo dõi vận hành.' }), ui.banner({ tone: 'warn', title: 'Không phải chứng nhận pháp lý', text: 'Trạng thái này chỉ đọc nhật ký dữ liệu hiện có. Không đánh giá hoặc xác nhận tuân thủ pháp luật.' }), ui.table({ rows: data.items, cols: [{ key: 'source', label: 'Nguồn' }, { key: 'action', label: 'Sự kiện' }, { key: 'to_status', label: 'Trạng thái' }, { key: 'created_at', label: 'Thời điểm' }] }));
+  const items = Array.isArray(data?.items) ? data.items : [];
+  return h('div', { class: 'stack admin-screen' },
+    ui.screenHead({ title: 'Trạng thái tuân thủ', sub: 'Danh sách sự kiện đã lưu để theo dõi vận hành.' }),
+    ui.banner({ tone: 'warn', title: 'Không phải chứng nhận pháp lý', text: 'Trạng thái này chỉ đọc nhật ký dữ liệu hiện có. Không đánh giá hoặc xác nhận tuân thủ pháp luật.' }),
+    ui.table({
+      rows: items,
+      emptyTitle: 'Chưa có sự kiện tuân thủ nào',
+      emptyText: 'Nhật ký thay đổi tham số, tuyển dụng và báo cáo tin tuyển sẽ hiện tại đây.',
+      cols: [
+        { key: 'source', label: 'Nguồn', render: (r) => h('span', { class: 'admin-wrap-text' }, r.source || '') },
+        { key: 'action', label: 'Sự kiện', render: (r) => h('span', { class: 'admin-wrap-text' }, r.action || '') },
+        { key: 'to_status', label: 'Trạng thái', render: (r) => h('span', { class: 'admin-wrap-text' }, r.to_status || '') },
+        { key: 'created_at', label: 'Thời điểm', render: (r) => h('span', { class: 'small muted', title: r.created_at }, isInstant(r.created_at) ? fmtTime(r.created_at) : String(r.created_at || '')) },
+      ],
+    }));
 }
 
 async function jobReportsScreen(ctx) {
   const limit = 20;
   const rawOffset = Number(ctx.params.offset ?? 0);
   const offset = Number.isInteger(rawOffset) && rawOffset >= 0 && rawOffset <= 10000 ? rawOffset : 0;
-  const { data } = await ctx.api.request('GET', `/api/admin/job-reports?limit=${limit}&offset=${offset}`, { auth: true });
-  const statuses = { OPEN: 'Chờ xem xét', REVIEWED: 'Đã xem xét', DISMISSED: 'Đã bác báo cáo' };
-  const cards = data.items.map((r) => {
+  let data;
+  try {
+    ({ data } = await ctx.api.request('GET', `/api/admin/job-reports?limit=${limit}&offset=${offset}`, { auth: true }));
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 403 || err.status === 401)) {
+      return ui.empty({ icon: 'lock', title: 'Không có quyền xem báo cáo tin tuyển', text: apiRefusalMessage(err) });
+    }
+    return ui.errorState({ title: 'Chưa tải được danh sách báo cáo', text: apiRefusalMessage(err), retry: () => ctx.rerender() });
+  }
+  const items = Array.isArray(data?.items) ? data.items : null;
+  if (!items) throw badResponse();
+  const statuses = { OPEN: ['Chờ xem xét', 'warn'], REVIEWED: ['Đã xem xét', 'ok'], DISMISSED: ['Đã bác báo cáo', 'outline'] };
+  const cards = items.map((r) => {
     const note = ui.textarea({ name: 'reviewNote', rows: 2, maxlength: 1000 });
+    const reviewAlert = h('p', { class: 'msg msg--error', role: 'alert', tabindex: '-1', hidden: true });
     const decide = (label, status) => apiButton({
       label, kind: 'secondary',
-      run: () => ctx.api.request('POST', `/api/admin/job-reports/${r.id}/review`, { auth: true, body: { status, note: note.value } }),
-      onDone: () => ctx.rerender(),
+      async run() {
+        reviewAlert.hidden = true;
+        const noteText = note.value.trim();
+        if ([...noteText].length > 1000) {
+          ui.clearToasts();
+          reviewAlert.textContent = 'Ghi chú xét duyệt tối đa 1000 ký tự.';
+          reviewAlert.hidden = false;
+          note.focus();
+          return null;
+        }
+        try {
+          return await ctx.api.request('POST', `/api/admin/job-reports/${r.id}/review`, { auth: true, body: { status, note: noteText } });
+        } catch (err) {
+          if (ctx.stale()) return null;
+          ui.clearToasts();
+          reviewAlert.textContent = apiRefusalMessage(err);
+          reviewAlert.hidden = false;
+          reviewAlert.focus?.();
+          return null;
+        }
+      },
+      onDone: (res) => { if (res && !ctx.stale()) ctx.rerender(); },
     });
     const review = r.status === 'OPEN' ? h('div', { class: 'stack-sm' },
       ui.field({ label: 'Ghi chú xét duyệt', input: note }),
-      h('div', { class: 'btn-row' }, decide('Ghi nhận đã xem xét', 'REVIEWED'), decide('Bác báo cáo', 'DISMISSED'))) : null;
+      h('div', { class: 'btn-row' }, decide('Ghi nhận đã xem xét', 'REVIEWED'), decide('Bác báo cáo', 'DISMISSED')),
+      reviewAlert) : null;
     const reason = ui.textarea({ name: 'closeReason', rows: 2, maxlength: 1000 });
+    const closeAlert = h('p', { class: 'msg msg--error', role: 'alert', tabindex: '-1', hidden: true });
     const close = r.job_status === 'OPEN' ? h('div', { class: 'stack-sm' },
-      ui.field({ label: 'Lý do đóng tin', input: reason, required: true }),
+      ui.field({ label: 'Lý do đóng tin', hint: 'Bắt buộc, từ 1 đến 1000 ký tự.', input: reason, required: true }),
       apiButton({
         label: 'Đóng tin tuyển', kind: 'danger',
         confirm: { title: 'Đóng tin tuyển?', text: 'Tin ngừng nhận hồ sơ mới. Các đề nghị đã được nhận vẫn giữ nguyên.' },
-        run: () => ctx.api.request('POST', `/api/admin/jobs/${r.job_id}/close`, { auth: true, body: { reason: reason.value.trim() } }),
-        onDone: () => ctx.rerender(),
-      })) : null;
-    return ui.card({ title: r.title, body: h('div', { class: 'stack-sm' },
-      h('div', { class: 'row' }, ui.badge(statuses[r.status] ?? 'Chưa rõ', 'outline'), ui.badge(r.job_status === 'OPEN' ? 'Tin đang mở' : 'Tin đã đóng', 'outline')),
-      h('p', null, r.reason), r.review_note ? h('p', { class: 'muted' }, `Ghi chú: ${r.review_note}`) : null, review, close) });
+        async run() {
+          closeAlert.hidden = true;
+          const text = reason.value.trim();
+          if (!text || [...text].length > 1000) {
+            ui.clearToasts();
+            closeAlert.textContent = 'Nhập lý do đóng tin từ 1 đến 1000 ký tự.';
+            closeAlert.hidden = false;
+            reason.focus();
+            return null;
+          }
+          try {
+            return await ctx.api.request('POST', `/api/admin/jobs/${r.job_id}/close`, { auth: true, body: { reason: text } });
+          } catch (err) {
+            if (ctx.stale()) return null;
+            ui.clearToasts();
+            closeAlert.textContent = apiRefusalMessage(err);
+            closeAlert.hidden = false;
+            closeAlert.focus?.();
+            return null;
+          }
+        },
+        onDone: (res) => { if (res && !ctx.stale()) ctx.rerender(); },
+      }),
+      closeAlert) : null;
+    const [stLabel, stTone] = statuses[r.status] ?? ['Chưa rõ', 'outline'];
+    return ui.card({ title: h('span', { class: 'admin-wrap-text' }, r.title), body: h('div', { class: 'stack-sm' },
+      h('div', { class: 'row' }, ui.badge(stLabel, stTone), ui.badge(r.job_status === 'OPEN' ? 'Tin đang mở' : 'Tin đã đóng', r.job_status === 'OPEN' ? 'info' : 'outline')),
+      h('p', { class: 'admin-wrap-text' }, r.reason),
+      r.review_note ? h('p', { class: 'muted admin-wrap-text' }, `Ghi chú: ${r.review_note}`) : null,
+      review,
+      close) });
   });
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'stack admin-screen' },
     ui.screenHead({ title: 'Báo cáo tin tuyển', sub: 'Xem xét báo cáo không tự đóng tin hoặc thay đổi đề nghị đã được nhận.' }),
-    cards.length ? cards : ui.empty({ title: 'Không có báo cáo trên trang này', text: 'Báo cáo do thợ gửi sẽ hiện tại đây.' }),
+    ui.summaryLine([['Trang', Math.floor(offset / limit) + 1], ['Hiển thị', items.length], ['Chờ xem xét', items.filter((r) => r.status === 'OPEN').length]]),
+    cards.length ? cards : ui.empty({ icon: 'flag', title: 'Không có báo cáo trên trang này', text: 'Báo cáo do thợ gửi sẽ hiện tại đây.' }),
     h('div', { class: 'btn-row' },
-      offset > 0 ? ui.button({ label: 'Trang trước', href: ctx.url('quan-tri', 'A-06', { offset: Math.max(0, offset - limit) }) }) : null,
-      cards.length === limit && offset + limit <= 10000 ? ui.button({ label: 'Trang sau', href: ctx.url('quan-tri', 'A-06', { offset: offset + limit }) }) : null));
+      offset > 0 ? ui.button({ label: 'Trang trước', icon: 'arrow-left', href: ctx.url('quan-tri', 'A-06', { offset: Math.max(0, offset - limit) || null }) }) : null,
+      cards.length === limit && offset + limit <= 10000 ? ui.button({ label: 'Trang sau', icon: 'arrow-right', href: ctx.url('quan-tri', 'A-06', { offset: offset + limit }) }) : null,
+      ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() })));
 }
 
 export const screens = [

@@ -2,8 +2,10 @@
 // Chi goi API hien co; khong gia lap GPS, telemetry, dat coc hay chuyen tien trong he thong.
 import { ApiError } from '../../api.js';
 import { ui } from '../kit/ui.js';
+import { acceptanceEvidenceCard, disputeEvidenceCard, shiftEvidenceCard } from '../kit/evidence-upload.js';
 import { apiForm, assumedBadge, errorText } from '../app/actions.js';
 import { bankAccountCard, bankAccountReminder, providerDepositList } from './deposits.js';
+import { renderServiceManagement } from './service-management.js';
 
 const h = ui.h;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -1181,9 +1183,31 @@ async function claim(ctx) {
         }))));
 }
 
-/* ---------- P-04: Đội máy ---------- */
+/* ---------- P-04: Đội máy & Dịch vụ ---------- */
 
 async function fleet(ctx) {
+  const section = ctx.params?.muc === 'dich-vu' ? 'services' : 'machines';
+  const switcher = ui.tabs({
+    active: section,
+    items: [
+      { value: 'machines', label: 'Đội máy' },
+      { value: 'services', label: 'Dịch vụ & đơn giá' },
+    ],
+    onChange(next) {
+      ctx.go(ctx.url('chu-may', 'P-04', { muc: next === 'services' ? 'dich-vu' : null }));
+    },
+  });
+
+  if (section === 'services') {
+    return h('div', { class: 'stack' },
+      ui.screenHead({
+        title: 'Dịch vụ và đơn giá của chủ máy',
+        sub: 'Khai báo dịch vụ giá thật (real-labelled). Chủ máy chỉ chỉnh sửa hoặc ngừng mở dịch vụ do mình tạo; dữ liệu mô phỏng giữ nguyên nhãn riêng.',
+      }),
+      switcher,
+      await renderServiceManagement(ctx));
+  }
+
   const machines = await loadMachines(ctx);
   let selectedType = 'harvester';
 
@@ -1232,6 +1256,7 @@ async function fleet(ctx) {
       title: 'Đội máy',
       sub: `${machines.length} máy đã khai báo`,
     }),
+    switcher,
     ui.summaryLine([
       ['Tổng số máy', machines.length],
       ['Đang sẵn sàng', machines.filter((m) => m.status === 'available').length],
@@ -1397,16 +1422,23 @@ async function shiftsScreen(ctx) {
   const requestedId = ctx.params.id ? ctx.params.id.toLowerCase() : null;
   const currentSummary = (requestedId ? shifts.find((s) => s.id === requestedId) : null) || shifts[0];
   let detail = null;
+  let shiftEvCard = null;
   let pkgForDetail = currentSummary ? pkgById.get(currentSummary.packageId) : null;
   if (currentSummary) {
-    const [shiftRes, pkgRes] = await Promise.all([
+    const [shiftRes, pkgRes, evCard] = await Promise.all([
       ctx.api.request('GET', `/api/shifts/${currentSummary.id}`, { auth: true }),
       currentSummary.packageId
         ? ctx.api.request('GET', `/api/packages/${currentSummary.packageId}`, { auth: true }).catch(() => null)
         : Promise.resolve(null),
+      shiftEvidenceCard(ctx, currentSummary.id, {
+        title: 'Ảnh hiện trường ca máy',
+        subtitle: 'Ảnh do thợ lái tải lên trong ca (chỉ xem).',
+      }),
     ]);
+    if (ctx.stale()) return h('div');
     detail = shiftRes.data?.shift || currentSummary;
     if (pkgRes?.data?.package) pkgForDetail = pkgRes.data.package;
+    shiftEvCard = evCard;
   }
 
   const svcForDetail = pkgForDetail ? servicesById.get(pkgForDetail.serviceId) : null;
@@ -1507,7 +1539,8 @@ async function shiftsScreen(ctx) {
                 };
               }))
               : h('p', { class: 'muted' }, 'Chưa có sự kiện nào.'),
-          }))
+          }),
+          shiftEvCard)
         : null));
 }
 
@@ -1618,6 +1651,11 @@ async function money(ctx) {
   }
 
   const selected = (requestedId ? settlements.find((s) => s.bookingId === requestedId) : null) || settlements[0];
+  const acceptanceEvCard = await acceptanceEvidenceCard(ctx, selected.bookingId, {
+    title: 'Ảnh hồ sơ nghiệm thu',
+    subtitle: 'Ảnh bổ trợ hiện trường; không phải bằng chứng thanh toán.',
+  });
+  if (ctx.stale()) return h('div');
 
   let totalConfirmed = 0n;
   let totalReportedCount = 0;
@@ -1807,6 +1845,7 @@ async function money(ctx) {
               : null,
             proposeForm),
         }),
+        acceptanceEvCard,
         ui.card({
           title: 'Ghi nhận chuyển tiền ngoài hệ thống',
           subtitle: 'Chủ máy chỉ xác nhận sau khi đối chiếu khoản chuyển ngoài ứng dụng.',
@@ -2148,16 +2187,15 @@ async function disputeScreen(ctx) {
 
   let detailRes;
   let proposalsRes;
-  let evidenceRes;
   try {
-    [detailRes, proposalsRes, evidenceRes] = await Promise.all([
+    [detailRes, proposalsRes] = await Promise.all([
       ctx.api.request('GET', `/api/disputes/${targetId}`, { auth: true }),
       ctx.api.request('GET', `/api/disputes/${targetId}/proposals`, { auth: true }),
-      ctx.api.request('GET', `/api/disputes/${targetId}/evidence`, { auth: true }),
     ]);
   } catch (err) {
+    if (ctx.stale()) return h('div');
     if (err instanceof ApiError && err.status === 404) {
-      if (!ctx.stale()) ui.clearToasts();
+      ui.clearToasts();
       return ui.empty({
         icon: 'magnifying-glass',
         title: 'Không tìm thấy vụ khiếu nại',
@@ -2166,13 +2204,15 @@ async function disputeScreen(ctx) {
     }
     throw err;
   }
+  if (ctx.stale()) return h('div');
 
   const dispute = detailRes.data?.dispute;
   const events = Array.isArray(detailRes.data?.events) ? detailRes.data.events : [];
   const proposals = Array.isArray(proposalsRes.data?.proposals) ? proposalsRes.data.proposals : [];
-  const evidenceItems = (evidenceRes.data?.items ?? []).filter((ev) => ev.status === 'UPLOADED');
-  const canUploadEvidence = Boolean(evidenceRes.data?.canUpload && evidenceRes.data?.storageAvailable && dispute.status === 'OPEN');
-  const storageAvailable = Boolean(evidenceRes.data?.storageAvailable);
+  const disputeEvCard = await disputeEvidenceCard(ctx, dispute.id, {
+    title: 'Chứng cứ hình ảnh',
+  });
+  if (ctx.stale()) return h('div');
 
   const acts = disputeActions(ctx.user.id, dispute);
   const latestProposal = proposals.length ? proposals[proposals.length - 1] : null;
@@ -2211,69 +2251,6 @@ async function disputeScreen(ctx) {
       },
     })
     : null;
-
-  const fileIn = h('input', { class: 'input', type: 'file', name: 'file', accept: 'image/jpeg,image/png' });
-  const uploadForm = canUploadEvidence
-    ? apiForm({
-      fields: [
-        ui.field({ label: 'Ảnh chứng cứ (JPEG hoặc PNG)', input: fileIn, required: true }),
-      ],
-      submitLabel: 'Tải ảnh chứng cứ lên',
-      submitKind: 'secondary',
-      async run() {
-        const file = fileIn.files[0];
-        if (!file) throw new Error('Chọn một tệp ảnh trước khi tải lên.');
-        try {
-          return await ctx.api.upload(`/api/disputes/${dispute.id}/evidence`, file);
-        } catch (error) {
-          throw withMappedRefusal(error);
-        }
-      },
-      onDone() {
-        ctx.toast('Đã tải ảnh chứng cứ lên', 'ok');
-        ctx.rerender();
-      },
-    })
-    : null;
-
-  const evidenceBox = h('div', { class: 'stack-sm' });
-  if (!evidenceItems.length) {
-    evidenceBox.appendChild(h('p', { class: 'muted' }, 'Chưa có ảnh chứng cứ nào được tải lên.'));
-  } else {
-    for (const ev of evidenceItems) {
-      const thumbHolder = h('div', { class: 'row' },
-        h('span', { class: 'small muted' }, `${ev.contentType} · ${Math.round((ev.byteSize || 0) / 1024)} KB · ${ev.status}`));
-      const loadBtn = ui.button({
-        label: 'Xem ảnh',
-        icon: 'image',
-        size: 'sm',
-        kind: 'secondary',
-        async onClick() {
-          loadBtn.disabled = true;
-          try {
-            // UPLOADED guarantees the original, not a generated thumbnail.
-            const blob = await ctx.api.binary(`/api/evidence/${ev.id}/content`);
-            if (ctx.stale()) return;
-            const url = URL.createObjectURL(blob);
-            ui._cleanups.push(() => URL.revokeObjectURL(url));
-            thumbHolder.textContent = '';
-            thumbHolder.appendChild(h('div', { class: 'stack-sm' },
-              h('img', { src: url, alt: `Chứng cứ ${shortId(ev.id)}`, style: 'max-width:220px;border-radius:8px' }),
-              h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', class: 'small' }, 'Mở ảnh gốc')));
-          } catch (err) {
-            if (ctx.stale()) return;
-            ctx.toast(err.message || 'Không tải được ảnh chứng cứ', 'err');
-            loadBtn.disabled = false;
-          }
-        },
-      });
-      evidenceBox.appendChild(h('div', { class: 'provider-box stack-sm' },
-        h('div', { class: 'row row--between' },
-          h('span', { class: 'small mono' }, shortId(ev.id)),
-          loadBtn),
-        thumbHolder));
-    }
-  }
 
   return h('div', { class: 'stack' },
     ui.screenHead({
@@ -2369,11 +2346,7 @@ async function disputeScreen(ctx) {
               })
               : null),
         }),
-        ui.card({
-          title: 'Chứng cứ hình ảnh',
-          subtitle: storageAvailable ? null : 'Lưu trữ ảnh chưa cấu hình trên môi trường này.',
-          body: h('div', { class: 'stack' }, evidenceBox, uploadForm),
-        }))));
+        disputeEvCard)));
 }
 
 export const screens = [

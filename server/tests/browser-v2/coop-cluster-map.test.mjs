@@ -141,11 +141,12 @@ async function runAt(width) {
   await browser.hash('#/htx/H-02');
   await browser.waitText('Vị trí thửa trên bản đồ');
   await browser.waitFor(`document.querySelectorAll('.leaflet-marker-icon.map-pin').length === 4`);
-  await check(`${w} H-02 shows one pin per located field and says how many are not on the map`, async () => {
+  await check(`${w} H-02 shows one pin per located field and uses OSM default with Esri gate notice`, async () => {
     assert.equal(await pins(), 4);
     await browser.waitText('1 đơn chưa hiện trên bản đồ');
-    assert.ok(tileUrls.some((u) => u.includes('arcgisonline.com')), 'no satellite tile requested');
-    assert.ok(await browser.ev(`[...document.querySelectorAll('.leaflet-control-layers label')].some((l) => l.textContent.includes('Bản đồ OSM'))`), 'no OSM layer choice');
+    assert.ok(tileUrls.some((u) => u.includes('openstreetmap.org')), 'no OSM tile requested');
+    assert.ok(!tileUrls.some((u) => u.includes('arcgisonline.com')), 'Esri loaded while unverified');
+    assert.match(await browser.ev(`document.querySelector('.field-map__gate').textContent`), /Esri/);
     const titles = await browser.ev(`[...document.querySelectorAll('.leaflet-marker-icon.map-pin')].map((m) => m.title).sort()`);
     assert.deepEqual(titles.map((t) => t.split(',')[0]), ['Thửa A', 'Thửa B', 'Thửa C', 'Thửa D']);
     await assertLayout(`${w} H-02`);
@@ -197,9 +198,12 @@ async function runAt(width) {
   });
   await browser.shot(join(SHOTS, `${width}-3-h03-create-offline.png`));
 
-  await check(`${w} retrying by hand creates the package with exactly the chosen cluster`, async () => {
+  await check(`${w} retrying by hand creates the package with exactly the chosen cluster and single H-04 CTA`, async () => {
     await browser.clickText('Tạo gói việc', '.actionbar button');
     await browser.waitFor(`location.hash.startsWith('#/htx/H-05')`);
+    await browser.waitText('Chào việc');
+    const headerOrBarCtas = await browser.ev(`[...document.querySelectorAll('.shead a, .actionbar a')].filter((a) => a.textContent.includes('Thẩm định thực địa')).length`);
+    assert.equal(headerOrBarCtas, 1, 'H-05 must not duplicate "Thẩm định thực địa" in both header and action bar');
     assert.deepEqual(new Set((await packageRows(cluster)).map((r) => r.booking_id)), new Set(cluster));
     assert.deepEqual(await packageRows([bookings.D, bookings.E]), []);
   });

@@ -10,17 +10,29 @@ Gọi API cùng origin bằng cookie phiên HttpOnly `agri_session` của DEV-53
 
 | Thao tác | Request | Kết quả |
 | --- | --- | --- |
-| Tải ảnh lên | `POST /api/disputes/:id/evidence`, body là byte ảnh, `Content-Type: image/jpeg` hoặc `image/png` | `201 { evidence }` khi lưu mới, `200 { evidence }` nếu cùng người tải lại đúng nội dung đã lưu trong hồ sơ |
-| Danh sách | `GET /api/disputes/:id/evidence?limit=20&offset=0` | `200 { items, limit, offset, canUpload, storageAvailable }` |
+| Tải ảnh lên (khiếu nại) | `POST /api/disputes/:id/evidence`, body là byte ảnh, `Content-Type: image/jpeg` hoặc `image/png` | `201 { evidence }` khi lưu mới, `200 { evidence }` nếu cùng người tải lại đúng nội dung đã lưu trong hồ sơ |
+| Danh sách (khiếu nại) | `GET /api/disputes/:id/evidence?limit=20&offset=0` | `200 { items, limit, offset, canUpload, storageAvailable }` |
+| Tải ảnh lên (thẩm định) | `POST /api/bookings/:id/inspection-evidence`, body là byte ảnh | `201 { evidence }` hoặc `200 { evidence }` |
+| Danh sách (thẩm định) | `GET /api/bookings/:id/inspection-evidence?limit=20&offset=0` | `200 { items, limit, offset, canUpload, storageAvailable }` |
+| Tải ảnh lên (ca máy) | `POST /api/shifts/:id/evidence`, body là byte ảnh | `201 { evidence }` hoặc `200 { evidence }` |
+| Danh sách (ca máy) | `GET /api/shifts/:id/evidence?limit=20&offset=0` | `200 { items, limit, offset, canUpload, storageAvailable }` |
+| Tải ảnh lên (nghiệm thu) | `POST /api/bookings/:id/acceptance-evidence`, body là byte ảnh | `201 { evidence }` hoặc `200 { evidence }` |
+| Danh sách (nghiệm thu) | `GET /api/bookings/:id/acceptance-evidence?limit=20&offset=0` | `200 { items, limit, offset, canUpload, storageAvailable }` |
 | Tải bản gốc | `GET /api/evidence/:id/content` | `200`, byte ảnh gốc, `Content-Disposition: attachment` |
 | Xem ảnh thu nhỏ | `GET /api/evidence/:id/thumbnail` | `200`, JPEG tối đa 320 × 320 pixel, giữ tỷ lệ, xử lý hướng ảnh và bỏ EXIF khi tạo. `Content-Disposition: inline` |
 
-`evidence` và từng phần tử `items` gồm `id`, `status`, `contentType`, `byteSize`, `width`, `height`, `createdAt`. API chỉ trả mục `UPLOADED` và không trả URL Blob, SAS hay khoá lưu trữ. Request upload không dùng JSON, multipart hoặc `Content-Encoding` nén. Giới hạn mỗi ảnh 5 MiB, tối đa 4096 pixel mỗi cạnh; tối đa 10 ảnh đang tải hoặc đã lưu cho mỗi hồ sơ.
+`evidence` và từng phần tử `items` gồm `id`, `status`, `contentType`, `byteSize`, `width`, `height`, `createdAt`. API chỉ trả mục `UPLOADED` và không trả URL Blob, SAS hay khoá lưu trữ. Request upload không dùng JSON, multipart hoặc `Content-Encoding` nén. Giới hạn mỗi ảnh 5 MiB, tối đa 4096 pixel mỗi cạnh; tối đa 10 ảnh đang tải hoặc đã lưu cho mỗi ngữ cảnh hồ sơ (`(context_type, target_id)`).
 
-Chỉ bên khiếu nại và bên bị khiếu nại được tải ảnh lên khi hồ sơ còn `OPEN`. Hai bên và người hoà giải đang được phân công, còn đủ điều kiện, được xem danh sách và lấy ảnh. Quản trị viên không phụ trách hồ sơ không có quyền mở ảnh. Hồ sơ ngoài phạm vi trả `404 NOT_FOUND`; người hoà giải có quyền đọc nhưng tải ảnh lên nhận `403 FORBIDDEN`.
+Quyền theo ngữ cảnh:
+- **Khiếu nại (`DISPUTE`)**: Chỉ bên khiếu nại và bên bị khiếu nại được tải ảnh lên khi hồ sơ còn `OPEN` (`409 DISPUTE_NOT_OPEN`). Hai bên và người hoà giải đang được phân công, còn đủ điều kiện, được xem danh sách và lấy ảnh. Quản trị viên không phụ trách hồ sơ không có quyền mở ảnh. Hồ sơ ngoài phạm vi trả `404 NOT_FOUND`; người hoà giải có quyền đọc nhưng tải ảnh lên nhận `403 FORBIDDEN`.
+- **Thẩm định thực địa (`INSPECTION`, theo `bookingId`)**: HTX phụ trách đơn và gói (`coop`, `coordinator_id`/`coop_id`) được đọc và tải ảnh lên khi đơn đang `GROUPED`/`ASSIGNED` trong gói `OPEN`/`CLAIMED` (`409 BOOKING_UNAVAILABLE`) và chưa bắt đầu ca máy (`409 SHIFT_STARTED`). Chủ ruộng sở hữu đơn (`farmer`) chỉ được xem (`403 FORBIDDEN` khi tải lên). Tài khoản ngoài phạm vi nhận `404 NOT_FOUND`.
+- **Ca máy (`SHIFT`, theo `shiftId`)**: Thợ lái được gán (`operator`) được tải ảnh lên khi ca đang `RUNNING` hoặc `PAUSED` (`409 SHIFT_ALREADY_COMPLETED` khi ca đã kết thúc). HTX của gói và chủ máy nhận gói chỉ được xem (`403 FORBIDDEN` khi tải lên). Tài khoản ngoài phạm vi nhận `404 NOT_FOUND`.
+- **Nghiệm thu (`ACCEPTANCE`, theo `bookingId`)**: Chủ đơn (vai trò `farmer` hoặc `coop`) và chủ máy nhận gói được đọc và tải ảnh lên khi đơn `ASSIGNED` thuộc gói `CLAIMED`, ca đã `COMPLETED` (`409 SHIFT_NOT_COMPLETED`), không có khiếu nại `OPEN`/`CLOSED_UNRESOLVED` (`409 DISPUTE_OPEN`), hai bên chưa đồng ý đủ phiên bản nghiệm thu mới nhất (`409 ACCEPTANCE_AGREED`) và hai bên không trùng tài khoản (`409 PARTY_CONFLICT`). HTX của gói chỉ được xem (`403 FORBIDDEN` khi tải lên). Tài khoản ngoài phạm vi nhận `404 NOT_FOUND`. Ảnh nghiệm thu chỉ là hồ sơ hiện trường bổ trợ, không phải bằng chứng thanh toán hay xác nhận tự động.
+
+Quản trị viên không có quyền đọc/ghi mặc định trên mọi ngữ cảnh: chỉ khi được phân công làm người hoà giải độc lập hiện tại của hồ sơ khiếu nại thì mới đọc được ảnh khiếu nại. Ở bước hoàn tất upload, server kiểm lại quyền và điều kiện hiện tại; nếu hồ sơ đổi trạng thái trong lúc đang ghi ảnh (mở khiếu nại, đồng ý nghiệm thu, ca bắt đầu hoặc kết thúc), server trả `409` với mã tương ứng và đánh dấu lần tải đó `FAILED`, không công bố ảnh.
 
 - `400 INVALID_IMAGE`, `413 PAYLOAD_TOO_LARGE`, `415 UNSUPPORTED_MEDIA_TYPE`: đổi ảnh hoặc định dạng trước khi thử lại.
-- `409 UPLOAD_PENDING`, `DISPUTE_NOT_OPEN` hoặc `EVIDENCE_LIMIT`: tải lại danh sách để kiểm tra trạng thái; không tự động gửi lại liên tục.
+- `409 UPLOAD_PENDING`, `DISPUTE_NOT_OPEN`, `EVIDENCE_LIMIT` hoặc mã điều kiện theo ngữ cảnh (`BOOKING_UNAVAILABLE`, `SHIFT_STARTED`, `SHIFT_ALREADY_COMPLETED`, `SHIFT_NOT_COMPLETED`, `DISPUTE_OPEN`, `ACCEPTANCE_AGREED`, `PARTY_CONFLICT`, `STATE_CHANGED`): tải lại danh sách để kiểm tra trạng thái; không tự động gửi lại liên tục.
 - `404 THUMBNAIL_PENDING`: chỉ hiện khi thumbnail chưa có và server không tạo tại chỗ. Có thể thử lại hoặc tải bản gốc nếu vẫn có quyền. `404 CONTENT_UNAVAILABLE` nghĩa là không tìm thấy bản gốc đã ghi nhận.
 - `503 STORAGE_UNAVAILABLE`: không báo tải thành công. Nếu mất phản hồi, gọi lại danh sách trước khi cho phép gửi ảnh mới.
 

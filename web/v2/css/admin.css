@@ -99,3 +99,72 @@
 
 /* Màn chung C-01 đến C-04 */
 .common-actionbar .actionbar__in { flex-wrap: wrap; gap: 8px; }
+
+/* A-01..A-06: chuẩn vùng chạm >= 44px ở cả 1440px và 390px, chống tràn thẻ/bảng/lý do dài */
+:is(.admin-screen, .app--desk:has(.nav a[href^="#/quan-tri/"]) #main) {
+  --ctl-h: 44px;
+  --ctl-h-sm: 44px;
+}
+:is(.admin-screen, .app--desk:has(.nav a[href^="#/quan-tri/"]) #main) :is(.btn, .seg button, .pick, summary) {
+  min-height: 44px;
+  min-width: 44px;
+}
+.admin-wrap-text,
+.admin-screen .card p,
+.admin-screen .pick__title,
+.admin-screen .pick__meta,
+.admin-screen .table td {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.admin-screen .card__head {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.admin-screen .card__head > div {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+.admin-screen .seg {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.admin-screen .seg button {
+  flex: 1 1 auto;
+  padding: 6px 12px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.25;
+}
+.admin-screen .badge {
+  white-space: normal;
+  max-width: 100%;
+}
+.service-mgmt .badge {
+  white-space: nowrap;
+}
+.service-mgmt .kv {
+  grid-template-columns: minmax(120px, 150px) minmax(0, 1fr);
+}
+.service-edit-box {
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-frame);
+  background: var(--surface-2);
+}
+@media (max-width: 760px) {
+  .service-mgmt .kv {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .admin-screen .row--nowrap {
+    flex-wrap: wrap;
+  }
+  .admin-screen .btn-row > .action {
+    width: 100%;
+  }
+  .admin-screen .table--stack td {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}

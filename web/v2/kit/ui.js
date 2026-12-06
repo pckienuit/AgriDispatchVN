@@ -949,6 +949,7 @@ const doc = root.document;
     var backNode = o.back && !o.isRoot
       ? ui.button({ href: o.back.href, kind: 'ghost', icon: 'arrow-left', ariaLabel: o.back.label || 'Quay lại' })
       : null;
+    var notifNode = o.notif !== undefined ? o.notif : (ui._notifSlot ? ui._notifSlot(o) : null);
     var appCls = 'frame app app--desk role-' + (o.size || 'desk') + (o.action ? ' app--has-action' : '') + (showNarrowTab ? ' app--has-tab' : '');
     var wrapClass = 'wrap' + (o.focused ? ' wrap--focused' : '');
     var appNode = h('div', { class: appCls },
@@ -959,6 +960,7 @@ const doc = root.document;
         navList.length ? h('nav', { class: 'nav', 'aria-label': 'Điều hướng chính' }, navList.map(function (n) {
           return h('a', { href: n.href, 'aria-current': n.current ? 'page' : null }, n.label);
         })) : null,
+        notifNode ? h('div', { class: 'topbar__notif' }, notifNode) : null,
         o.who ? h('div', { class: 'topbar__who' }, o.who) : null)),
       o.offline ? ui.offlineBar(o.offline) : null,
       o.title ? h('div', { class: wrapClass + ' mbar' }, backNode, h('h1', { tabindex: '-1' }, o.title)) : null,
@@ -967,6 +969,26 @@ const doc = root.document;
       tabBuilt.scrim);
     ui.bindReserve(appNode);
     return appNode;
+  };
+  ui._notifSlot = null;
+  ui.setNotificationSlot = function (fn) {
+    ui._notifSlot = typeof fn === 'function' ? fn : null;
+  };
+  ui.unreadBell = function (o) {
+    o = o || {};
+    var count = Number.isInteger(o.count) && o.count > 0 ? o.count : 0;
+    var text = count > 99 ? '99+' : String(count);
+    var aria = count > 0 ? 'Thông báo, ' + count + ' chưa đọc' : 'Thông báo';
+    var badge = h('span', { class: 'notif-badge', hidden: count === 0, data: { unread: String(count) } }, text);
+    return h(o.href ? 'a' : 'button', {
+      class: 'btn btn--ghost shell-notif',
+      href: o.href || null,
+      type: o.href ? null : 'button',
+      'aria-label': aria,
+      title: aria,
+      'aria-current': o.current ? 'page' : null,
+      on: o.onClick ? { click: o.onClick } : null
+    }, ui.icon('bell'), badge);
   };
   ui.offlineBar = function () { return h('div', { class: 'offline-bar', role: 'status' }, ui.icon('wifi-slash'), 'Mất kết nối mạng. Thao tác chưa được gửi; thử lại khi có mạng.'); };
 

@@ -4,6 +4,7 @@ import { createApiClient } from '../../api.js';
 import { ui } from '../kit/ui.js';
 import { ROLES, codeAllowedInRole, homeSlugFor, navFor, parseHash, url } from './routes.js';
 import { errorText } from './actions.js';
+import { createNotificationController, installTopbarHook } from './notification-stream.js';
 import { registry } from './registry.js';
 
 const doc = globalThis.document;
@@ -24,6 +25,20 @@ const api = createApiClient({
     if (session.user) signOut('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
   },
 });
+const notif = createNotificationController({
+  api,
+  url,
+  onUnauthorized: () => {
+    if (session.user) signOut('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
+  },
+});
+let activeRoleSlug = 'chung';
+let activeScreenCode = null;
+installTopbarHook(ui, notif, {
+  getRoleSlug: () => activeRoleSlug,
+  getUser: () => session.user,
+  getCurrentCode: () => activeScreenCode,
+});
 
 function signIn(data) {
   sessionRevision++;
@@ -31,12 +46,14 @@ function signIn(data) {
   globalThis.clearTimeout(session.timer);
   const left = Date.parse(data.expiresAt) - Date.now();
   if (left > 0 && left < 2 ** 31) session.timer = globalThis.setTimeout(() => signOut('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'), left);
+  void notif.syncAccount(data.user);
 }
 
 function signOut(message) {
   sessionRevision++;
   session.user = null;
   globalThis.clearTimeout(session.timer);
+  notif.resetAll();
   if (message) ui.toast(message, 'error');
   loc.hash = url('chung', 'C-01');
 }
@@ -55,8 +72,12 @@ async function logout() {
 
 // Reload the signed-in user (roles change after an admin approves a role request).
 async function refreshUser() {
+  const rev = sessionRevision;
   const { data } = await api.request('GET', '/api/me', { auth: true });
-  session.user = data.user;
+  if (rev === sessionRevision && data?.user) {
+    session.user = data.user;
+    void notif.syncAccount(data.user);
+  }
   return data.user;
 }
 
@@ -84,6 +105,8 @@ function frame(route, screen, body, action) {
     { href: '/landing/', label: 'Giới thiệu' },
     { href: url('chung', 'C-05'), label: 'Danh mục dịch vụ', current: code === 'C-05' || code === 'C-06' },
   ] : nav;
+  activeRoleSlug = role.slug === 'chung' ? (homeSlugFor(session.user) || 'chung') : role.slug;
+  activeScreenCode = code || null;
   return ui.deskFrame({ size: role.frame, title, back, nav: desktopNav, tabs: nav, who, body, action, isRoot,
     focused: ['C-01', 'C-04', 'C-06'].includes(code) });
 }
@@ -103,9 +126,10 @@ function makeCtx(route, screen, mySeq) {
     h,
     user: session.user,
     built,
+    notif,
     session: { signIn, signOut, logout, refreshUser, homeHash, isSignedIn: () => Boolean(session.user) },
     url,
-    go: (hash) => { loc.hash = hash; },
+    go: (targetHash) => { if (mySeq === seq) loc.hash = targetHash; },
     rerender: () => { if (mySeq === seq) render(true); },
     stale: () => mySeq !== seq || loc.hash !== hash,
     toast: ui.toast,
@@ -113,7 +137,7 @@ function makeCtx(route, screen, mySeq) {
     setAction(node) {
       const old = actionNode;
       actionNode = node || null;
-      if (!ctx.mounted || old === actionNode) return;
+      if (ctx.stale() || !ctx.mounted || old === actionNode) return;
       if (old && old.parentNode && actionNode) {
         if (old.classList.contains('actionbar--above-tab')) actionNode.classList.add('actionbar--above-tab');
         old.parentNode.replaceChild(actionNode, old);
@@ -274,6 +298,7 @@ async function render(keepFocus) {
   try {
     const out = screen.render(ctx);
     if (out && typeof out.then === 'function') {
+      if (ctx.stale()) return;
       if (!keepFocus) {
         // Take only the loading frame's timers and listeners aside, so timers the screen starts while loading survive.
         const t = ui._timers.length, c = ui._cleanups.length;

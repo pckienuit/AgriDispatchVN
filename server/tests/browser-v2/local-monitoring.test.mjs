@@ -233,9 +233,12 @@ try {
   await browser.hash('#/nong-dan/F-07');
   console.log('PASS mobile F-10 no overflow; H-10 route not found');
 
-  // 7. Outage: gateway stops while farmer screen is open. Must show network error, never stale or fabricated telemetry.
+  // 7. Outage: gateway stops accepting connections while the farmer screen is open. Must show network error, never
+  // stale or fabricated telemetry. Stop accepting and drop idle keep-alive sockets, but let the open SSE response
+  // drain: severing it on purpose would add an ERR_INCOMPLETE_CHUNKED_ENCODING console entry unrelated to the outage.
   const outageFrom = browser.consoleErrors.length;
-  await new Promise((resolve) => { appServer.close(resolve); appServer.closeAllConnections(); });
+  appServer.close();
+  appServer.closeIdleConnections();
   await browser.hash(`#/nong-dan/F-10?id=${b1.id}`);
   await browser.waitText('Không kết nối được máy chủ');
   assert.equal((await bodyText()).includes('Chỉ số máy mô phỏng'), false, 'outage shows no telemetry card');

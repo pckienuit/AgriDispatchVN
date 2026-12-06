@@ -1,6 +1,7 @@
 // Màn thợ lái (O-01, O-03, O-04, O-05, O-06, O-07, O-08) trên API thật.
 
 import { ui } from '../kit/ui.js';
+import { shiftEvidenceCard } from '../kit/evidence-upload.js';
 import { apiButton, apiForm, DEPOSIT_MESSAGES } from '../app/actions.js';
 import { ApiError } from '../../api.js';
 
@@ -330,6 +331,7 @@ function shiftTimeline(shift) {
 
 async function renderShiftDetail(ctx, shiftId) {
   const { data } = await ctx.api.request('GET', `/api/shifts/${shiftId}`, { auth: true });
+  if (ctx.stale()) return h('div');
   const shift = data?.shift;
   if (!shift) {
     return ui.empty({
@@ -348,6 +350,11 @@ async function renderShiftDetail(ctx, shiftId) {
   }
 
   const timelineItems = shiftTimeline(shift);
+  const evidenceCard = await shiftEvidenceCard(ctx, shift.id, {
+    subtitle: shift.canOperate ? 'Chụp hoặc chọn ảnh hiện trường khi đang chạy hoặc tạm dừng ca.' : 'Chế độ chỉ xem.',
+  });
+  if (ctx.stale()) return h('div');
+
   return h('div', { class: 'stack' },
     h('div', { class: 'btn-row' },
       ui.button({ label: 'Về danh sách ca hôm nay', icon: 'arrow-left', kind: 'ghost', href: ctx.url('tho-lai', 'O-01') }),
@@ -366,6 +373,7 @@ async function renderShiftDetail(ctx, shiftId) {
         ]),
         !shift.canOperate ? ui.note({ tone: 'info', text: 'Bạn chỉ có quyền xem ca này.' }) : null),
     }),
+    evidenceCard,
     timelineItems.length ? ui.card({ title: 'Nhật ký ca', body: ui.timeline(timelineItems) }) : null);
 }
 
@@ -386,14 +394,23 @@ async function today(ctx) {
     ctx.api.request('GET', '/api/shift-packages?limit=100&offset=0', { auth: true }),
     ctx.api.request('GET', '/api/shifts?limit=100&offset=0', { auth: true }),
   ]);
+  if (ctx.stale()) return h('div');
   const packages = Array.isArray(pkgRes.data?.packages) ? pkgRes.data.packages : [];
   const shifts = Array.isArray(shiftRes.data?.shifts) ? shiftRes.data.shifts : [];
 
   const activeShift = shifts.find((s) => s.canOperate && (s.status === 'RUNNING' || s.status === 'PAUSED'));
   let activeDetail = null;
+  let activeEvidenceCard = null;
   if (activeShift) {
-    const { data } = await ctx.api.request('GET', `/api/shifts/${activeShift.id}`, { auth: true });
+    const [{ data }, evCard] = await Promise.all([
+      ctx.api.request('GET', `/api/shifts/${activeShift.id}`, { auth: true }),
+      shiftEvidenceCard(ctx, activeShift.id, {
+        subtitle: 'Tải ảnh hiện trường trong lúc đang chạy hoặc tạm dừng ca.',
+      }),
+    ]);
+    if (ctx.stale()) return h('div');
     activeDetail = data?.shift || activeShift;
+    activeEvidenceCard = evCard;
   }
 
   const history = shifts.filter((s) => !activeShift || s.id !== activeShift.id);
@@ -408,18 +425,22 @@ async function today(ctx) {
       }));
     }
     const timelineItems = shiftTimeline(activeDetail);
-    activeSection = h('section', { class: 'card op-hero' },
-      h('div', { class: 'card__head' },
-        h('div', null,
-          h('h2', null, activeDetail.status === 'RUNNING' ? 'Ca đang làm' : 'Ca đang tạm dừng'),
-          h('p', { class: 'small muted' }, `Bắt đầu ${ui.fmt.dateTime(Date.parse(activeDetail.startedAt))}`)),
-        ui.shiftBadge(activeDetail.status)),
-      ui.kv([
-        ['Mã ca', activeDetail.id.slice(0, 8)],
-        ['Mã gói', activeDetail.packageId.slice(0, 8)],
-      ]),
-      timelineItems.length ? ui.timeline(timelineItems) : null,
-      ui.link('Mở chi tiết ca', ctx.url('tho-lai', 'O-01', { id: activeDetail.id }), 'caret-right'));
+    activeSection = h('div', { class: 'stack' },
+      h('section', { class: 'card op-hero' },
+        h('div', { class: 'card__head' },
+          h('div', null,
+            h('h2', null, activeDetail.status === 'RUNNING' ? 'Ca đang làm' : 'Ca đang tạm dừng'),
+            h('p', { class: 'small muted' }, `Bắt đầu ${ui.fmt.dateTime(Date.parse(activeDetail.startedAt))}`)),
+          ui.shiftBadge(activeDetail.status)),
+        ui.kv([
+          ['Mã ca', activeDetail.id.slice(0, 8)],
+          ['Mã gói', activeDetail.packageId.slice(0, 8)],
+        ]),
+        timelineItems.length ? ui.timeline(timelineItems) : null,
+        h('div', { class: 'btn-row' },
+          ui.link('Mở chi tiết ca', ctx.url('tho-lai', 'O-01', { id: activeDetail.id }), 'caret-right'),
+          ui.link('Mở buồng lái', ctx.url('tho-lai', 'O-02', { id: activeDetail.id }), 'tractor'))),
+      activeEvidenceCard);
   }
 
   const pendingCards = packages.map((pkg) => {

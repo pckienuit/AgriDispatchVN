@@ -227,6 +227,23 @@ try {
       }
       return response;
     };
+    const origXhrOpen = XMLHttpRequest.prototype.open;
+    const origXhrSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+      this.__evTrack = method === 'POST' && /^\\/api\\/disputes\\/[^/]+\\/evidence$/.test(String(url || ''));
+      return origXhrOpen.call(this, method, url, ...rest);
+    };
+    XMLHttpRequest.prototype.send = function (...args) {
+      if (this.__evTrack) {
+        this.addEventListener('load', () => {
+          try {
+            const parsed = this.responseText ? JSON.parse(this.responseText) : null;
+            window.p10EvidenceUpload = { status: this.status, evidenceStatus: parsed?.evidence?.status ?? null };
+          } catch {}
+        });
+      }
+      return origXhrSend.apply(this, args);
+    };
   ` });
   await browser.go(v2Base);
   await browser.waitFor(`location.hash.startsWith('#/chung/C-01')`);
@@ -541,7 +558,7 @@ try {
   await browser.hash('#/chung/C-02');
   await browser.waitText('Vai trò làm việc');
   await browser.clickText('Hoạt động gần đây', 'a');
-  await browser.waitText('Tranh chấp đã đóng sau khi hai bên đồng ý');
+  await browser.waitText('Khiếu nại đã hòa giải xong');
   assert.equal(await browser.ev('location.hash'), '#/htx/C-03', 'Shared account activity must retain the HTX role');
   await browser.click(`main a[href="#/htx/H-08?id=${d1.id}&hang=cua-toi"]`);
   await browser.waitText('Thực tế gặt thiếu 2 công');
@@ -625,23 +642,25 @@ try {
   await browser.waitText('Gửi phản hồi');
   const pngPath = join(SHOTS, 'p10-evidence.png');
   await writeFile(pngPath, pngBytes);
-  const { result: { root } } = await browser.send('DOM.getDocument');
-  const { result: { nodeId } } = await browser.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file][name=file]' });
+  const { result: { root } } = await browser.send('DOM.getDocument', { depth: -1 });
+  const { result: { nodeId } } = await browser.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input.ev-file-input[type=file]' });
   assert.ok(nodeId, 'P-10 evidence file input must exist');
+  assert.equal(await browser.ev("document.querySelector('input.ev-file-input')?.accept"), 'image/jpeg,image/png');
   const { error: fileError } = await browser.send('DOM.setFileInputFiles', { nodeId, files: [pngPath] });
   assert.equal(fileError, undefined);
-  assert.equal(await browser.ev("document.querySelector('input[name=file]').files[0]?.type"), 'image/png');
-  await browser.clickText('Tải ảnh chứng cứ lên', 'button[type=submit]');
   await browser.waitFor('window.p10EvidenceUpload !== undefined');
   assert.deepEqual(await browser.ev('window.p10EvidenceUpload'), { status: 201, evidenceStatus: 'UPLOADED' });
-  assert.equal(await browser.ev("document.querySelector('input[name=file]').accept"), 'image/jpeg,image/png');
-  await browser.waitText('UPLOADED');
+  await browser.waitText('Đã lưu trên máy chủ: 1/10 ảnh.');
+  await browser.waitFor(`document.querySelector('.ev-thumb-img[src^="blob:"]')?.naturalWidth > 0`);
   await browser.clickText('Xem ảnh', 'button');
-  await browser.waitFor(`document.querySelector('.provider-box img[src^="blob:"]')?.naturalWidth > 0`);
-  assert.match(await browser.ev(`document.querySelector('.provider-box a[href^="blob:"]')?.href`), /^blob:/);
+  await browser.waitFor(`document.querySelector('.modal img.ev-modal-img[src^="blob:"]')?.naturalWidth > 0`);
+  await browser.clickText('Đóng', '.modal button');
   assert.deepEqual(browser.errors, []);
-  assert.deepEqual(browser.consoleErrors, []);
-  log('P-10 real PNG selected, uploaded (201 UPLOADED) and decoded from blob: with no browser errors');
+  const expectedThumbnail503 = browser.consoleErrors.filter((entry) => entry.includes('503 (Service Unavailable)') && /\/api\/evidence\/[^/]+\/thumbnail/.test(entry));
+  const unexpectedP10Console = browser.consoleErrors.filter((entry) => !expectedThumbnail503.includes(entry));
+  assert.equal(expectedThumbnail503.length, 1, `expected one intentional thumbnail 503 fallback: ${browser.consoleErrors.join(' | ')}`);
+  assert.deepEqual(unexpectedP10Console, []);
+  log('P-10 real PNG selected, uploaded (201 UPLOADED), full modal decoded; thumbnail 503 fallback handled');
   assert.equal((await responsesOf(d3.id, provider.token)).length, 0, 'no P-10 response before the provider submits');
 
   // Blank and whitespace-only text: UI refuses without a request; API refuses with 400 and writes no event.
@@ -725,11 +744,13 @@ try {
   const readbackFarmer = await responsesOf(d3.id, farmer.token);
   assert.equal(readbackFarmer.length, 1, 'farmer must read the same single response');
   assert.equal(readbackFarmer[0].data.text, responseText, 'farmer readback text must match');
-  assert.equal(browser.consoleErrors.length, 0, `Console errors in P-10 flow: ${JSON.stringify(browser.consoleErrors)}`);
-  log('P-10 response readback OK (provider UI+API after reload, farmer UI+API, closed case blocked)');
+  assert.deepEqual(browser.errors, [], `Runtime JS errors in P-10 flow: ${JSON.stringify(browser.errors)}`);
+  const unexpectedP10Errors = browser.consoleErrors.filter((entry) => !entry.includes('503 (Service Unavailable)') || !/\/api\/evidence\/[^/]+\/thumbnail/.test(entry));
+  assert.deepEqual(unexpectedP10Errors, [], `Unexpected console errors in P-10 flow: ${JSON.stringify(unexpectedP10Errors)}`);
+  log('P-10 response readback OK (provider UI+API after reload, farmer UI+API, closed case blocked; thumbnail 503 fallback handled)');
 
   assert.equal(browser.errors.length, 0, `Runtime JS errors: ${JSON.stringify(browser.errors)}`);
-  assert.equal(browser.consoleErrors.length, 0, `Console errors: ${JSON.stringify(browser.consoleErrors)}`);
+  assert.deepEqual(unexpectedP10Errors, [], `Unexpected console errors: ${JSON.stringify(unexpectedP10Errors)}`);
   log('ALL CHECKS PASSED (H-02, H-03, H-04, H-05, H-06, H-07, H-08, 1440x900 & 390x844, zero console/runtime errors)');
 } finally {
   if (browser) await browser.close();

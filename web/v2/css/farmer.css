@@ -96,4 +96,6 @@
 .field-map__vertex.is-selected { background: var(--fb-warn-bg); border-color: var(--fb-danger-ink); }
 .field-map__vertex:focus-visible { outline: 3px solid var(--accent-hover); outline-offset: 2px; }
 .field-map__text summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; }
-.field-map .leaflet-control-attribution { font-size: 11px; max-width: 100%; white-space: normal; }
+.field-map__help, .field-map__gate { margin: 0; }
+.field-map .leaflet-control-attribution { font-size: 12px; max-width: 100%; white-space: normal; }
+.farmer .select { min-width: 0; max-width: 100%; }

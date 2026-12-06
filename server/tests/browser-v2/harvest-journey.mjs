@@ -154,39 +154,43 @@ try {
   console.log('V2_FIELD_ACCESS_PASS: access details persist without location consent or area change');
 
   const boundaryField = (await api('/api/fields', { actor: farmer, body: { name: `${label} ranh`, locality: 'Xã thử nghiệm', areaM2: 1000 } })).field;
+  const boundaryMapRoute = `#/nong-dan/F-03?id=${boundaryField.id}`;
   const boundaryRoute = `#/nong-dan/F-04?id=${boundaryField.id}`;
   const boundaryApi = `/api/fields/${boundaryField.id}/details`;
   const points = [[105.8, 10], [105.801, 10], [105.801, 10.001], [105.8, 10.001]];
+  await browser.on('Fetch.requestPaused', ({ requestId }) => {
+    browser.send('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: 'image/png' }], body: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=' });
+  });
+  await browser.send('Fetch.enable', { patterns: [{ urlPattern: '*tile.openstreetmap.org*' }, { urlPattern: '*arcgisonline.com*' }] });
   await browser.hash(boundaryRoute);
-  await browser.waitText('Ranh thửa');
+  await browser.waitText('Ranh thửa trên bản đồ');
   assert.equal(await browser.ev('!!document.querySelector("textarea[name=boundary]")'), false);
-  await browser.clickText('Đồng ý lưu tọa độ', 'button');
-  await browser.waitFor('!!document.querySelector("textarea[name=boundary]")');
-  await browser.fill('textarea[name=boundary]', [points[0], points[2], points[1], points[3]].map((pt) => pt.join(', ')).join('\n'));
-  const rejectedBoundaryLog = browser.consoleErrors.length;
-  await browser.clickText('Lưu ranh thửa', 'button');
-  await browser.waitText('Ranh không hợp lệ');
-  assert.deepEqual(browser.consoleErrors.slice(rejectedBoundaryLog), [
-    `Failed to load resource: the server responded with a status of 400 (Bad Request) ${origin}${boundaryApi}`,
-  ]);
-  browser.consoleErrors.splice(rejectedBoundaryLog, 1);
-  assert.equal((await api(boundaryApi, { actor: farmer })).details.coordinates, null);
-  await browser.fill('textarea[name=boundary]', points.map((pt) => pt.join(', ')).join('\n'));
-  await browser.clickText('Lưu ranh thửa', 'button');
-  await browser.waitText('Diện tích tính từ ranh');
-  const savedBoundary = (await api(boundaryApi, { actor: farmer })).details;
-  assert.deepEqual(savedBoundary.coordinates, [...points, points[0]]);
-  assert.ok(savedBoundary.areaM2 > 12000 && savedBoundary.areaM2 < 12500);
-  assert.equal(savedBoundary.access.roadWidthM, null);
-  assert.equal(await browser.ev('!!document.querySelector(".farmer-boundary-outline polygon")'), true);
+  await browser.clickText('Vẽ ranh trên bản đồ', 'a');
+  await browser.waitFor(`location.hash === "${boundaryMapRoute}"`);
+  await browser.clickText('Vẽ ranh trên bản đồ', 'button');
+  await browser.waitFor('document.querySelectorAll(".leaflet-tile").length > 0');
+  await browser.ev(`document.querySelector('.field-map__text summary').click()`);
+  await browser.fill('textarea[name=boundaryText]', [points[0], points[2], points[1], points[3]].map((pt) => pt.join(', ')).join('\n'));
+  await browser.ev('document.querySelector("input[name=locationConsent]").click()');
+  await browser.clickText('Lưu thay đổi', 'button');
+  await browser.waitText('Ranh chưa hợp lệ');
+  assert.equal((await api(`/api/fields/${boundaryField.id}`, { actor: farmer })).field.boundaryGeojson, null);
+  await browser.fill('textarea[name=boundaryText]', points.map((pt) => pt.join(', ')).join('\n'));
+  await browser.waitFor('document.querySelectorAll(".field-map__vertex").length === 4');
+  await browser.clickText('Lưu thay đổi', 'button');
+  await browser.waitFor('location.hash.startsWith("#/nong-dan/F-02")');
+  const savedBoundaryField = (await api(`/api/fields/${boundaryField.id}`, { actor: farmer })).field;
+  assert.deepEqual(savedBoundaryField.boundaryGeojson.coordinates[0], [...points, points[0]]);
+  assert.ok(savedBoundaryField.areaM2 > 12000 && savedBoundaryField.areaM2 < 12500);
+  await browser.hash(boundaryMapRoute);
+  await browser.waitFor('document.querySelectorAll(".field-map__vertex").length === 4');
   assert.equal(await browser.ev('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), true);
   if (process.env.BOUNDARY_SCREENSHOT) {
-    await browser.ev('document.querySelector(".farmer-boundary").scrollIntoView({block:"center"})');
+    await browser.ev('document.querySelector(".field-map").scrollIntoView({block:"center"})');
     await browser.shot(process.env.BOUNDARY_SCREENSHOT);
   }
-  await browser.hash('#/nong-dan/F-02');
   await browser.hash(boundaryRoute);
-  await browser.waitText('Diện tích tính từ ranh');
+  await browser.waitText('Rút đồng ý lưu tọa độ');
   await browser.ev('document.scrollingElement.scrollTop = document.scrollingElement.scrollHeight');
   assert.equal(await browser.ev(`(() => {
     const button = [...document.querySelectorAll('button')].find(node => node.textContent.trim() === 'Rút đồng ý lưu tọa độ');
@@ -196,15 +200,17 @@ try {
   await browser.clickText('Rút đồng ý lưu tọa độ', 'button');
   await browser.waitFor('!!document.querySelector("[role=dialog]")');
   await browser.clickText('Rút đồng ý lưu tọa độ', '[role=dialog] button');
-  await browser.waitText('Đồng ý lưu tọa độ');
+  await browser.waitText('Vẽ ranh trên bản đồ');
   const withdrawn = (await api(boundaryApi, { actor: farmer })).details;
   assert.equal(withdrawn.locationConsent, false);
   assert.equal(withdrawn.coordinates, null);
-  assert.equal(withdrawn.areaM2, savedBoundary.areaM2);
+  assert.equal(withdrawn.areaM2, savedBoundaryField.areaM2);
   assert.equal((await pool.query('SELECT boundary FROM dispatch.fields WHERE id = $1', [boundaryField.id])).rows[0].boundary, null);
-  await browser.clickText('Đồng ý lưu tọa độ', 'button');
-  await browser.waitFor('document.querySelector("textarea[name=boundary]")?.value === ""');
-  assert.deepEqual((await api(boundaryApi, { actor: farmer })).details, { ...withdrawn, locationConsent: true });
+  assert.equal((await api(`/api/fields/${boundaryField.id}`, { actor: farmer })).field.boundaryGeojson, null);
+  await browser.hash(boundaryMapRoute);
+  await browser.waitText('Vẽ ranh trên bản đồ');
+  await browser.clickText('Vẽ ranh trên bản đồ', 'button');
+  await browser.waitFor('!!document.querySelector("input[name=locationConsent]") && !document.querySelector("input[name=locationConsent]").closest("label").hidden');
   console.log('V2_BOUNDARY_PASS: consent, invalid polygon, area, persistence and withdrawal');
 
   await browser.hash(`#/nong-dan/F-05?field=${field.id}&service=${harvest.id}`);

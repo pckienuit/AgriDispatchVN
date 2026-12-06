@@ -399,7 +399,7 @@ export function createDispatchRouter({ pool, authenticate }) {
         ORDER BY b.created_at DESC, b.id DESC LIMIT $2 OFFSET $3`,
       [req.actor.id, limit, offset],
     );
-    res.json({
+    res.set('Cache-Control', 'no-store').json({
       items: rows.map((row) => ({
         id: row.id,
         fieldName: row.field_name,

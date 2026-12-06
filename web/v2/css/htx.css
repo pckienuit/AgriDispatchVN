@@ -149,3 +149,5 @@
     --map-h: 44dvh;
   }
 }
+
+.htx .leaflet-control-attribution { font-size: 12px; max-width: 100%; white-space: normal; }

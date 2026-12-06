@@ -179,12 +179,13 @@ async function call(path, token) {
   if (token) headers.authorization = `Bearer ${token}`;
   const res = await fetch(`${ctx.url}${path}`, { headers });
   const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null };
+  return { status: res.status, cache: res.headers.get('cache-control'), body: text ? JSON.parse(text) : null };
 }
 
 test('GET /api/dispatch/bookings: coop sees only own REQUESTED delegated bookings', async () => {
   const res = await call('/api/dispatch/bookings', 'seam-coop-a');
   assert.equal(res.status, 200);
+  assert.equal(res.cache, 'no-store');
   assert.deepEqual(res.body.limit, 20);
   assert.deepEqual(res.body.offset, 0);
   assert.deepEqual(res.body.items.map((item) => item.id).sort(), [ids.reqA1, ids.reqA2].sort());

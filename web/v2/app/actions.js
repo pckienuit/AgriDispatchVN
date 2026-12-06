@@ -19,7 +19,7 @@ const V2_MESSAGES = {
   INVALID_STATE: 'Trạng thái đã đổi. Tải lại để xem tình hình mới nhất.',
   VERSION_CONFLICT: 'Nội dung vừa được người khác cập nhật. Tải lại rồi thử lại.',
   INVALID_REQUEST: 'Thông tin chưa hợp lệ. Kiểm tra lại rồi gửi.',
-  INVALID_OTP: 'Mã không đúng, đã hết hạn, đã dùng hoặc đã nhập sai quá 5 lần. Bấm Gửi lại mã để nhận mã mới.',
+  INVALID_OTP: 'Mã không đúng, đã hết hạn, đã dùng hoặc đã hết lượt thử. Bấm Gửi lại mã để nhận mã mới.',
 };
 
 export function errorText(error) {

@@ -200,7 +200,11 @@ test('HTX suggestions use spherical diameters, enforce scope and never write boo
   assert.deepEqual((await call('GET', `${clustersPath}?minAreaHa=4`, 'coop')).data.items, []);
   assert.deepEqual((await call('GET', clustersPath, 'otherCoop')).data.items, []);
   // H-02 map: the queue exposes a centroid only under the same consent and territory gate.
-  const queue = async () => new Map((await call('GET', '/api/dispatch/bookings?limit=100', 'coop')).data.items.map((i) => [i.id, i.centroid]));
+  const queue = async () => {
+    const res = await call('GET', '/api/dispatch/bookings?limit=100', 'coop');
+    assert.equal(res.cache, 'no-store');
+    return new Map(res.data.items.map((i) => [i.id, i.centroid]));
+  };
   const located = await queue();
   assert.deepEqual(located.get(a), first.members.find((m) => m.bookingId === a).centroid);
   assert.equal([...located.values()].filter((c) => c === null).length, 1, 'only the field without a boundary has no centroid');

@@ -35,6 +35,8 @@ Thông tin đăng nhập mẫu chỉ dành local, không dùng cho production. C
 | `npm start` | Chạy server không watch |
 | `npm test` | Unit test và test HTTP/config bằng `node:test` |
 | `npm run test:integration` | Test DB và migration thật, cần `TEST_DATABASE_URL` |
+| `npm run test:production-matrix -- --mode dev44` | Gate DEV-44: PG17 có deadline, evidence safety integration suites bắt buộc, snapshot nguồn đóng băng, matrix role/viewport/theme và report inventory fail-closed. Kết quả upload chỉ chứng minh local disk, không phải Azure. |
+| `npm run test:production-matrix -- --mode all` | Các suite browser-v2 trong inventory hiện hành cùng gate evidence safety. `all` là inventory browser-v2, không phải mọi test toàn repo. |
 | `npm run lint` | Chạy `eslint .` |
 | `npm run db:migrate` | Áp dụng migration |
 

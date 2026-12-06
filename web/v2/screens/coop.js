@@ -5,6 +5,7 @@ import { ui } from '../kit/ui.js';
 import { coopDepositCallCard } from './deposits.js';
 import { pinMap } from './field-map.js';
 import { telemetryCard } from './local-monitoring.js';
+import { inspectionEvidenceCard, shiftEvidenceCard } from '../kit/evidence-upload.js';
 
 const h = ui.h;
 
@@ -634,8 +635,11 @@ async function queueScreen(ctx) {
       title: 'Vị trí thửa trên bản đồ',
       subtitle: 'Mỗi điểm là tâm một thửa đang chờ gom, theo bộ lọc ở trên. Gom cụm theo khoảng cách ở Bàn gom cụm.',
       body: h('div', { class: 'stack-sm' }, map.el, unlocated ? h('p', { class: 'small muted' },
-        `${unlocated} đơn chưa hiện trên bản đồ vì thửa chưa có ranh, chủ ruộng chưa đồng ý lưu tọa độ hoặc thửa ngoài xã HTX được giao.`) : null),
-    }) : null,
+        `${unlocated} đơn chưa hiện trên bản đồ vì thửa chưa có ranh, thiếu mã tỉnh/xã thuộc địa bàn HTX được giao, hoặc chủ ruộng chưa đồng ý lưu tọa độ.`) : null),
+    }) : (items.length && unlocated ? ui.note({
+      tone: 'info',
+      text: `${unlocated} đơn chưa hiện trên bản đồ vì thửa chưa có ranh, thiếu mã tỉnh/xã thuộc địa bàn HTX được giao, hoặc chủ ruộng chưa đồng ý lưu tọa độ.`,
+    }) : null),
     ui.card({
       title: 'Đơn chờ gom cụm',
       subtitle: 'Đơn đã được gom vào gói chuyển sang danh sách gói việc tại Bàn gom cụm.',
@@ -804,8 +808,10 @@ async function groupScreen(ctx) {
       disabled: preview.count === 0,
       onClick() {
         selectedIds.clear();
+        activeCluster = null;
         for (const box of checkboxes.values()) box.checked = false;
         createFeedback.hidden = true;
+        paintPins();
         paintPreview();
       },
     });
@@ -976,7 +982,7 @@ async function groupScreen(ctx) {
       h('span', null, h('i', { class: 'map-pin--ok' }), 'Thuộc cụm đang xem'),
       h('span', null, h('i', { class: 'map-pin--idle' }), 'Đơn chờ gom khác')) : null,
     unlocated ? h('p', { class: 'small muted' },
-      `${unlocated} đơn chưa hiện trên bản đồ vì thửa chưa có ranh, chủ ruộng chưa đồng ý lưu tọa độ hoặc thửa ngoài xã HTX được giao.`) : null);
+      `${unlocated} đơn chưa hiện trên bản đồ vì thửa chưa có ranh, thiếu mã tỉnh/xã thuộc địa bàn HTX được giao, hoặc chủ ruộng chưa đồng ý lưu tọa độ.`) : null);
 
   return h('div', { class: 'stack htx' },
     ui.screenHead({
@@ -1148,14 +1154,8 @@ async function packageDetailScreen(ctx) {
       badges: [packageStatusBadge(pkg.status)],
       actions: [
         ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() }),
-        bookingIds.length ? ui.button({
-          label: 'Thẩm định thực địa',
-          icon: 'binoculars',
-          kind: 'secondary',
-          href: url('htx', 'H-04', { pkg: pkg.id, id: bookingIds[0] }),
-        }) : null,
         ui.button({ label: 'Về bàn gom cụm', icon: 'arrow-left', kind: 'ghost', href: url('htx', 'H-03') }),
-      ].filter(Boolean),
+      ],
     }),
     ui.summaryLine([
       ['Trạng thái', PACKAGE_STATUS[pkg.status]?.[0] || pkg.status],
@@ -1168,11 +1168,7 @@ async function packageDetailScreen(ctx) {
           title: 'Trạng thái nhận gói',
           body: h('div', { class: 'stack-sm' },
             statusNote,
-            shift
-              ? h('div', { class: 'row row--between' },
-                h('span', null, 'Ca máy đã bắt đầu: ', ui.shiftBadge(shift.status)),
-                ui.button({ label: 'Mở giám sát ca', icon: 'binoculars', kind: 'secondary', size: 'sm', href: url('htx', 'H-06', { id: shift.id }) }))
-              : null),
+            shift ? h('p', null, 'Ca máy đã bắt đầu: ', ui.shiftBadge(shift.status)) : null),
         }),
         ui.card({
           title: 'Thông tin gói việc',
@@ -1307,6 +1303,9 @@ async function shiftsScreen(ctx) {
       await telemetryCard(ctx, 'shift', detailShift.id).catch(() => {
         if (!ctx.stale()) ui.clearToasts();
         return ui.errorState({ title: 'Chưa tải được chỉ số mô phỏng', retry: () => ctx.rerender() });
+      }),
+      await shiftEvidenceCard(ctx, detailShift.id, {
+        lockedText: 'HTX chỉ xem ảnh hiện trường ca máy do thợ lái tải lên.',
       }),
       ui.card({
         title: 'Nhật ký sự kiện ca máy',
@@ -1719,7 +1718,7 @@ async function inspectionScreen(ctx) {
     return 'Nông dân chưa gửi xác nhận ruộng sẵn sàng (F-08) nên máy chủ chưa cho phép ghi nhận thẩm định.';
   }
 
-  function renderDetailPanel() {
+  async function renderDetailPanel() {
     if (!selectedBookingId || !activeInspection) {
       return ui.empty({
         icon: 'clipboard-text',
@@ -1897,8 +1896,14 @@ async function inspectionScreen(ctx) {
             };
           }))
           : h('p', { class: 'muted' }, 'Chưa có lần thẩm định nào cho đơn này.'),
+      }),
+      await inspectionEvidenceCard(ctx, selectedBookingId, {
+        subtitle: 'Ảnh thẩm định thực địa trước khi bắt đầu ca máy.',
       }));
   }
+
+  const detailPanelNode = await renderDetailPanel();
+  if (ctx.stale()) return h('div');
 
   return h('div', { class: 'stack htx' },
     ui.screenHead({
@@ -1950,8 +1955,8 @@ async function inspectionScreen(ctx) {
             });
           })),
         }),
-        renderDetailPanel())
-      : renderDetailPanel());
+        detailPanelNode)
+      : detailPanelNode);
 }
 
 /* ---------- H-08: Hòa giải cấp HTX ---------- */

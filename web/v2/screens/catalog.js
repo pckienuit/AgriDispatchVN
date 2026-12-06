@@ -83,6 +83,7 @@ async function detail(ctx) {
   else order = ui.banner({ tone: 'info', title: 'Đặt dịch vụ cần vai trò nông dân', text: 'Xin thêm vai trò ở mục Tài khoản.', action: ui.button({ label: 'Tài khoản và vai trò', href: url('chung', 'C-02') }) });
   return h('div', { class: 'stack service-catalog' },
     ui.card({ title: h('span', { class: 'service-title' }, ui.icon(serviceIcon(service)), service.name), body: h('div', { class: 'stack-sm' },
+      service.description ? h('p', null, service.description) : null,
       h('dl', { class: 'catalog-price' },
         h('div', null, h('dt', { class: 'small muted' }, 'Đơn giá'), h('dd', { class: 'catalog-price__amount' }, price(service))),
         h('div', null, h('dt', { class: 'small muted' }, 'Nguồn giá'), h('dd', null, chip(service)))),
