@@ -50,6 +50,7 @@ const DEFAULT_THROTTLE = {
   loginEmailMax: 5,
   loginIpMax: 30,
   registerIpMax: 10,
+  registerMailboxMax: 20,
   resendCooldownSeconds: 30,
   emailGlobalMax: 200,
 };
@@ -58,6 +59,7 @@ const THROTTLE_BOUNDS = {
   loginEmailMax: [1, 1000],
   loginIpMax: [1, 1000],
   registerIpMax: [1, 1000],
+  registerMailboxMax: [1, 1000],
   resendCooldownSeconds: [0, 3600],
   emailGlobalMax: [1, 10000],
 };
@@ -224,12 +226,16 @@ export function createAccountApp({ pool, buildSha = 'development', log, otpEnv =
   // ponytail: bounded in-process delivery; restart can drop a pending message. Use a durable queue if delivery must survive restart.
   const MAX_PENDING_DELIVERIES = 16;
   let pendingDeliveries = 0;
-  function enqueueOtpDelivery(task, onFailure, failureLabel) {
-    if (pendingDeliveries >= MAX_PENDING_DELIVERIES) {
+  function reserveDeliverySlot() {
+    if (pendingDeliveries >= MAX_PENDING_DELIVERIES) return false;
+    pendingDeliveries += 1;
+    return true;
+  }
+  function enqueueOtpDelivery(task, onFailure, failureLabel, reserved = false) {
+    if (!reserved && !reserveDeliverySlot()) {
       if (onFailure) setImmediate(() => { void onFailure().catch(() => {}); });
       return false;
     }
-    pendingDeliveries += 1;
     setImmediate(() => {
       void task()
         .catch(async () => {
@@ -333,8 +339,9 @@ export function createAccountApp({ pool, buildSha = 'development', log, otpEnv =
       if (existingPii[0] || pendingDeliveries >= MAX_PENDING_DELIVERIES) {
         return { neutralOnly: true, pendingId: randomUUID() };
       }
-      const emailSendAllowed = await allowed('register-email', email, 5, client);
-      const globalAllowed = emailSendAllowed && await allowed('email-outbound-global', 'global', throttle.emailGlobalMax, client);
+      const emailSendAllowed = await allowed('register-email', JSON.stringify([email, clientKey(req)]), 5, client);
+      const mailboxAllowed = emailSendAllowed && await allowed('email-verify-mailbox', email, throttle.registerMailboxMax, client);
+      const globalAllowed = mailboxAllowed && await allowed('email-outbound-global', 'global', throttle.emailGlobalMax, client);
       if (!globalAllowed) {
         return { neutralOnly: true, pendingId: randomUUID() };
       }
@@ -379,6 +386,9 @@ export function createAccountApp({ pool, buildSha = 'development', log, otpEnv =
     }
 
     const result = await withTransaction(pool, async (client) => {
+      // Shared email lock orders pending verify against legacy bind (same email) and avoids the 40P01
+      // cycle between the pending row lock and the users(email) unique index.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('email-auth:' || $1, 0))", [email]);
       const { rows: [pending] } = await client.query(
         `SELECT id, email, username, phone, name, password_hash, total_attempts,
                 (expires_at > clock_timestamp()) AS alive
@@ -440,48 +450,59 @@ export function createAccountApp({ pool, buildSha = 'development', log, otpEnv =
     const email = normalizeEmail(req.body.email);
     if (!deliverOtp) throw new HttpError(503, 'SERVICE_UNAVAILABLE');
     if (!(await allowed('verify-resend-ip', clientKey(req), 15))) throw rateLimited();
+    if (!reserveDeliverySlot()) {
+      res.status(202).json({ status: 'pending', expiresInSeconds: EMAIL_OTP_TTL_SECONDS });
+      return;
+    }
 
-    const issued = await withTransaction(pool, async (client) => {
-      const { rows: [eligible] } = await client.query(
-        `SELECT p.id
-           FROM account.pending_registrations p
-          WHERE p.id = $1
-            AND p.email = $2
-            AND p.expires_at > clock_timestamp()
-            AND p.send_count < 4
-            AND p.last_sent_at <= clock_timestamp() - ($3::integer * interval '1 second')
-            AND NOT EXISTS (SELECT 1 FROM account.users u WHERE u.email = $2)
-          FOR UPDATE OF p`,
-        [pendingId, email, throttle.resendCooldownSeconds],
-      );
-      if (!eligible) return null;
-      const emailAllowed = await allowed('verify-resend-email', email, 5, client);
-      const globalAllowed = emailAllowed && await allowed('email-outbound-global', 'global', throttle.emailGlobalMax, client);
-      if (!globalAllowed) return null;
+    let issued;
+    try {
+      issued = await withTransaction(pool, async (client) => {
+        const { rows: [eligible] } = await client.query(
+          `SELECT p.id
+             FROM account.pending_registrations p
+            WHERE p.id = $1
+              AND p.email = $2
+              AND p.expires_at > clock_timestamp()
+              AND p.send_count < 4
+              AND p.last_sent_at <= clock_timestamp() - ($3::integer * interval '1 second')
+              AND NOT EXISTS (SELECT 1 FROM account.users u WHERE u.email = $2)
+            FOR UPDATE OF p`,
+          [pendingId, email, throttle.resendCooldownSeconds],
+        );
+        if (!eligible) return null;
+        const mailboxAllowed = await allowed('email-verify-mailbox', email, throttle.registerMailboxMax, client);
+        const emailAllowed = mailboxAllowed && await allowed('verify-resend-email', email, 5, client);
+        const globalAllowed = emailAllowed && await allowed('email-outbound-global', 'global', throttle.emailGlobalMax, client);
+        if (!globalAllowed) return null;
 
-      await client.query(
-        `UPDATE account.pending_registrations
-            SET send_count = send_count + 1,
-                last_sent_at = clock_timestamp()
-          WHERE id = $1`,
-        [pendingId],
-      );
-      await client.query(
-        `DELETE FROM account.email_verification_challenges
-          WHERE purpose = 'email_verify' AND pending_registration_id = $1 AND used_at IS NULL`,
-        [pendingId],
-      );
-      const otp = generateEmailOtp();
-      const nonce = randomBytes(16).toString('hex');
-      const otpHmac = challengeHmac(challengeKey, { purpose: 'email_verify', targetId: pendingId, email, nonce, otp });
-      const { rows: [challenge] } = await client.query(
-        `INSERT INTO account.email_verification_challenges (purpose, email, pending_registration_id, nonce, otp_hmac)
-         VALUES ('email_verify', $1, $2, $3, $4)
-         RETURNING id`,
-        [email, pendingId, nonce, otpHmac],
-      );
-      return { challengeId: challenge.id, otp };
-    });
+        await client.query(
+          `UPDATE account.pending_registrations
+              SET send_count = send_count + 1,
+                  last_sent_at = clock_timestamp()
+            WHERE id = $1`,
+          [pendingId],
+        );
+        await client.query(
+          `DELETE FROM account.email_verification_challenges
+            WHERE purpose = 'email_verify' AND pending_registration_id = $1 AND used_at IS NULL`,
+          [pendingId],
+        );
+        const otp = generateEmailOtp();
+        const nonce = randomBytes(16).toString('hex');
+        const otpHmac = challengeHmac(challengeKey, { purpose: 'email_verify', targetId: pendingId, email, nonce, otp });
+        const { rows: [challenge] } = await client.query(
+          `INSERT INTO account.email_verification_challenges (purpose, email, pending_registration_id, nonce, otp_hmac)
+           VALUES ('email_verify', $1, $2, $3, $4)
+           RETURNING id`,
+          [email, pendingId, nonce, otpHmac],
+        );
+        return { challengeId: challenge.id, otp };
+      });
+    } catch (error) {
+      pendingDeliveries -= 1;
+      throw error;
+    }
 
     res.status(202).json({ status: 'pending', expiresInSeconds: EMAIL_OTP_TTL_SECONDS });
     if (issued) {
@@ -489,7 +510,10 @@ export function createAccountApp({ pool, buildSha = 'development', log, otpEnv =
         () => deliverOtp({ purpose: 'email_verify', email, otp: issued.otp, expiresInSeconds: EMAIL_OTP_TTL_SECONDS }),
         () => pool.query('DELETE FROM account.email_verification_challenges WHERE id = $1 AND used_at IS NULL', [issued.challengeId]),
         'Verification email resend failed',
+        true,
       );
+    } else {
+      pendingDeliveries -= 1;
     }
   }));
 
@@ -773,6 +797,7 @@ export function createAccountApp({ pool, buildSha = 'development', log, otpEnv =
     }
 
     const result = await withTransaction(pool, async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('email-auth:' || $1, 0))", [email]);
       const { rows: [challenge] } = await client.query(
         `SELECT id, user_id, target_username, target_phone, password_hash_snapshot, nonce, otp_hmac, attempts,
                 (expires_at > clock_timestamp()) AS alive
