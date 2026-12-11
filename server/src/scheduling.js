@@ -77,11 +77,20 @@ export function createSchedulingRouter({ pool, authenticate }) {
     const requiredType = service?.machine_type ?? machineTypes[service?.code];
     if (machine.rows[0].status !== 'available' || machine.rows[0].machine_type !== requiredType) throw fail(409, 'MACHINE_UNAVAILABLE');
     // Single-DB demo: role and accepted recruitment commitment are verified from their owning schemas.
-    const consent = await client.query(`SELECT 1 FROM dispatch.offers o JOIN dispatch.jobs j ON j.id=o.job_id
+    // A pending term amendment blocks dispatch; legacy offers with terms_version 0 fall back to the frozen job row.
+    const consent = await client.query(`SELECT (v.terms->>'machineType') AS terms_machine_type
+      FROM dispatch.offers o JOIN dispatch.jobs j ON j.id=o.job_id
       JOIN account.user_roles r ON r.user_id=o.operator_id AND r.role='operator'
-      WHERE o.operator_id=$1 AND o.status='ACCEPTED' AND j.provider_id=$2 AND j.start_at<=$3 AND j.end_at>=$4 LIMIT 1`,
+      LEFT JOIN dispatch.offer_term_versions v ON v.offer_id=o.id AND v.version=o.terms_effective_version
+      WHERE o.operator_id=$1 AND o.status='ACCEPTED' AND j.provider_id=$2
+        AND (o.terms_version=0 OR o.terms_effective_version=o.terms_version)
+        AND COALESCE((v.terms->>'startAt')::timestamptz, j.start_at) <= $3
+        AND COALESCE((v.terms->>'endAt')::timestamptz, j.end_at) >= $4 LIMIT 1`,
     [operatorId, req.actor.id, pkg.window_start_at, pkg.window_end_at]);
     if (!consent.rowCount) throw fail(409, 'OPERATOR_NOT_AUTHORIZED');
+    // The machine must satisfy the effective terms, not a stale job machine type.
+    const termsMachineType = consent.rows[0].terms_machine_type;
+    if (termsMachineType && termsMachineType !== machine.rows[0].machine_type) throw fail(409, 'MACHINE_TERMS_MISMATCH');
     const conflicts = await client.query(`SELECT 1 FROM dispatch.allocations WHERE resource_key=ANY($1::text[]) AND released_at IS NULL
       AND start_at<$3 AND end_at>$2 LIMIT 1`, [keys, pkg.window_start_at, pkg.window_end_at]);
     if (conflicts.rowCount) throw fail(409, 'SCHEDULE_CONFLICT');

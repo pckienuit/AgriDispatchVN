@@ -155,8 +155,15 @@ try {
   await browser.fill('input[name=endLocal]', localInput(10, 13));
   await browser.fill('select[name=wageType]', 'PER_SHIFT');
   await browser.fill('input[name=wageAmountVnd]', '1500000');
+  await browser.fill('input[name=shiftHours]', '8');
   await browser.fill('select[name=machineType]', 'harvester');
   await browser.fill('input[name=requiredSkills]', 'gặt lúa, lái máy');
+  // Terms now required to publish (SRS UC-OP-01 §2 / AC-OP-02, AC-OP-03).
+  await browser.fill('textarea[name=taskSummary]', 'Gặt 1 ha lúa vụ Đông Xuân');
+  await browser.fill('input[name=experienceRequirement]', 'Tối thiểu 1 vụ gặt');
+  await browser.fill('input[name=payDueAtLocal]', localInput(12, 9));
+  await browser.fill('input[name=lodgingResponsibility]', 'Bên tuyển hỗ trợ chỗ ở');
+  await browser.fill('input[name=travelResponsibility]', 'Thợ tự túc đi lại');
   await submitFormOf('input[name=title]');
   await browser.waitText('Đã đăng tin tuyển thợ');
   const [jobRow] = (await pool.query('SELECT id, wage_type, wage_amount_vnd, machine_type, required_skills, start_at, end_at FROM dispatch.jobs WHERE provider_id=$1 AND title=$2', [provider.id, jobTitle])).rows;

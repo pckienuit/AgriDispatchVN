@@ -67,7 +67,7 @@ export function createWorkforceRouter({ pool, authenticate }) {
     });
     return { profile: { skills: profile.skills, certifications: [] } };
   }));
-  router.get('/api/workforce/operators/:id', authenticate, handle(['provider'], async (req) => {
+  router.get('/api/workforce/operators/:id', authenticate, handle(['provider', 'coop'], async (req) => {
     const operatorId = id(req.params.id);
     const allowed = await pool.query(`SELECT 1 FROM dispatch.offers o JOIN dispatch.jobs j ON j.id=o.job_id WHERE o.operator_id=$1 AND j.provider_id=$2 AND o.status='ACCEPTED' LIMIT 1`, [operatorId, req.actor.id]);
     if (!allowed.rowCount) throw fail(404, 'NOT_FOUND');

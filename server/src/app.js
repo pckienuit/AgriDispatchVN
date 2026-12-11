@@ -14,6 +14,7 @@ import { createDispatchRouter } from './dispatch.js';
 import { createSchedulingRouter } from './scheduling.js';
 import { createShiftRouter } from './shifts.js';
 import { createAcceptanceRouter } from './acceptance.js';
+import { createSettlementsRouter } from './settlements.js';
 import { createDisputeRouter } from './disputes.js';
 import { createRemedyRouter } from './remedies.js';
 import { createActivityRouter } from './activity.js';
@@ -125,6 +126,7 @@ export function createApp({ pool, accountServiceUrl, internalServiceToken, trust
     app.use(createSchedulingRouter({ pool, authenticate }));
     app.use(createShiftRouter({ pool, authenticate }));
     app.use(createAcceptanceRouter({ pool, authenticate }));
+    app.use(createSettlementsRouter({ pool, authenticate }));
     app.use(createDisputeRouter({ pool, authenticate }));
     app.use(createRemedyRouter({ pool, authenticate }));
     app.use(createActivityRouter({ pool, authenticate }));

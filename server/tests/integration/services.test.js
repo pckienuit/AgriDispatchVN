@@ -80,7 +80,10 @@ test('combined migrations and catalog use real account HTTP identity, then fail 
   const fieldResponse = await post(booking.url, '/api/fields', { name: 'Ruộng demo', locality: 'Địa bàn mô phỏng', areaM2: 12000 }, session.token);
   assert.equal(fieldResponse.status, 201);
   const { field } = await fieldResponse.json();
-  const request = { fieldId: field.id, serviceId: '00000000-0000-4000-8000-000000000102', startAt: '2026-11-25T08:00:00Z', endAt: '2026-11-25T12:00:00Z' };
+  // Whole booking/job timeline stays ahead of the server clock; the recruitment window must still cover the package.
+  const windowBase = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  windowBase.setUTCHours(8, 0, 0, 0);
+  const request = { fieldId: field.id, serviceId: '00000000-0000-4000-8000-000000000102', startAt: windowBase.toISOString(), endAt: new Date(windowBase.getTime() + 4 * 60 * 60 * 1000).toISOString() };
   const createOrder = (token = session.token, { requestId, idempotencyKey = 'live-http-booking-key-0001' } = {}) => fetch(booking.url + '/api/bookings', {
     method: 'POST', headers: {
       'Content-Type': 'application/json',
@@ -165,7 +168,25 @@ test('combined migrations and catalog use real account HTTP identity, then fail 
   const granted=await pool.query("SELECT granted_by FROM account.user_roles WHERE user_id=$1 AND role='operator'",[second.user.id]);
   assert.equal(granted.rows[0].granted_by,roleAdmin.id);
   await pool.query("DELETE FROM account.user_roles WHERE user_id=$1 AND role='admin'",[roleAdmin.id]);
-  const job = await post(booking.url, '/api/jobs', { title: 'Synthetic shift', locality: 'Synthetic', capacity: 1, startAt: request.startAt, endAt: request.endAt }, provider.token);
+  const jobWindowStart = windowBase;
+  const jobWindowEnd = new Date(windowBase.getTime() + 4 * 60 * 60 * 1000);
+  const jobInput = {
+    title: 'Synthetic shift',
+    locality: 'Synthetic',
+    capacity: 1,
+    startAt: jobWindowStart.toISOString(),
+    endAt: jobWindowEnd.toISOString(),
+    wageType: 'PER_SHIFT',
+    wageAmountVnd: 500000,
+    shiftHours: 4,
+    machineType: 'harvester',
+    taskSummary: 'Synthetic harvest task for 1 ha',
+    payDueAt: new Date(jobWindowEnd.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+    lodgingResponsibility: 'Provider covers lodging',
+    travelResponsibility: 'Provider covers travel',
+    experienceRequirement: 'Prior harvester operation experience',
+  };
+  const job = await post(booking.url, '/api/jobs', jobInput, provider.token);
   assert.equal(job.status, 201);
   const jobId = (await job.json()).job.id;
   const application = await post(booking.url, `/api/jobs/${jobId}/applications`, {}, operator.token);
@@ -188,23 +209,23 @@ test('combined migrations and catalog use real account HTTP identity, then fail 
   assert.equal((await fetch(booking.url + postponePath)).status, 401);
   assert.deepEqual(await (await scopedRead(`/api/bookings/${original.booking.id}/postponement`, session.token)).json(), {packageId});
   assert.equal((await scopedRead(`/api/bookings/${original.booking.id}/postponement`, second.token)).status, 404);
-  const newStartAt = '2026-11-25T09:00:00.000Z';
+  const newStartAt = new Date(windowBase.getTime() + 60 * 60 * 1000).toISOString();
   const proposed = await post(booking.url, postponePath, {startAt:newStartAt,endAt:request.endAt,reason:'Synthetic weather postponement'}, coopSession.token);
   assert.equal(proposed.status, 201);
   const proposal = await proposed.json();
   assert.equal(proposal.latest.version, 1);
   assert.equal(proposal.latest.consentedCount, 0);
-  assert.equal(proposal.package.startAt, '2026-11-25T08:00:00.000Z');
+  assert.equal(proposal.package.startAt, windowBase.toISOString());
   const proxy = await post(booking.url, postponePath+'/1/consent', {}, coopSession.token);
   assert.equal(proxy.status, 403);
   assert.equal((await post(booking.url, postponePath+'/1/consent', {}, session.token)).status, 200);
-  assert.equal((await (await scopedRead(postponePath, session.token)).json()).package.startAt, '2026-11-25T08:00:00.000Z');
+  assert.equal((await (await scopedRead(postponePath, session.token)).json()).package.startAt, windowBase.toISOString());
   const rescheduled = await post(booking.url, postponePath+'/1/consent', {}, provider.token);
   assert.equal(rescheduled.status, 200);
   const actualSchedule = await rescheduled.json();
   assert.equal(actualSchedule.package.startAt, newStartAt);
   assert.ok(actualSchedule.latest.appliedAt);
-  assert.equal((await pool.query('SELECT start_at FROM dispatch.bookings WHERE id=$1',[original.booking.id])).rows[0].start_at.toISOString(), '2026-11-25T08:00:00.000Z');
+  assert.equal((await pool.query('SELECT start_at FROM dispatch.bookings WHERE id=$1',[original.booking.id])).rows[0].start_at.toISOString(), windowBase.toISOString());
   assert.equal((await post(booking.url, postponePath+'/1/consent', {}, provider.token)).status, 200);
   const readAs = (path, token) => fetch(booking.url + path, { headers: { Authorization: `Bearer ${token}` } });
   const pendingShift = await readAs('/api/shift-packages', operator.token);
@@ -225,7 +246,7 @@ test('combined migrations and catalog use real account HTTP identity, then fail 
   const started = await post(booking.url, `/api/packages/${packageId}/shifts/start`, {}, operator.token);
   assert.equal(started.status, 201);
   const shiftId = (await started.json()).shift.id;
-  const latePostponement = await post(booking.url, postponePath, {startAt:'2026-11-25T10:00:00Z',endAt:request.endAt,reason:'Synthetic after start'}, provider.token);
+  const latePostponement = await post(booking.url, postponePath, {startAt:new Date(windowBase.getTime() + 2 * 60 * 60 * 1000).toISOString(),endAt:request.endAt,reason:'Synthetic after start'}, provider.token);
   assert.equal(latePostponement.status, 409);
   assert.equal((await latePostponement.json()).error.code, 'SHIFT_ACTIVE');
   assert.equal((await (await readAs(`/api/bookings/${original.booking.id}/acceptance`, provider.token)).json()).permissions.canPropose, false);

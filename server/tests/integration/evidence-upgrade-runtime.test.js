@@ -73,7 +73,10 @@ async function bootstrapPre033Roles(pool, { dbName, roles, passwords }) {
     await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA account TO ${qAcc}`);
     await client.query(`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA account TO ${qAcc}`);
     await client.query(`GRANT USAGE ON SCHEMA dispatch TO ${qBook}`);
+    // Only grant relations that exist in this pre-upgrade fixture; later migrations add their own tables.
+    const present = new Set((await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'dispatch'")).rows.map((row) => row.table_name));
     for (const table of DISPATCH_TABLES) {
+      if (!present.has(table)) continue;
       await client.query(`REVOKE ALL ON TABLE dispatch."${table}" FROM ${qAcc}, ${qBook}`);
       const privileges = ['provider_bank_accounts', 'deposit_holds', 'user_notifications'].includes(table) ? 'SELECT, INSERT, UPDATE' : 'SELECT, INSERT, UPDATE, DELETE';
       await client.query(`GRANT ${privileges} ON TABLE dispatch."${table}" TO ${qBook}`);
@@ -316,7 +319,7 @@ test('030->031->032 upgrade with seeded pre-031 evidence runs under least-privil
 
   // Upgrade 030 -> 031 -> 032 -> 033 using the non-superuser migrator WITHOUT re-running bootstrapDatabase.
   const appliedUpgrade = await migrate(migPool, MIGRATIONS_DIR);
-  assert.deepEqual(appliedUpgrade, ['031_evidence_contexts.sql', '032_user_roles_lock.sql', '033_email_verified_auth.sql']);
+  assert.deepEqual(appliedUpgrade, ['031_evidence_contexts.sql', '032_user_roles_lock.sql', '033_email_verified_auth.sql', '034_recruitment_terms_workflow.sql', '035_recruitment_publish_and_mutual_completion.sql']);
 
   const accountUrl = await listen(t, createAccountApp({ pool: accPool, internalServiceToken: INTERNAL_SECRET }));
   const origin = await listen(t, createApp({ pool: bookPool, accountServiceUrl: accountUrl, internalServiceToken: INTERNAL_SECRET, evidenceStore: store }));

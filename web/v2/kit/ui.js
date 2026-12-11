@@ -245,9 +245,15 @@ const doc = root.document;
     // noId: the input sits inside a wrapper (o.input) and already carries id; find it there to link the hint.
     var target = input && input.setAttribute ? (o.noId ? input.querySelector('[id="' + id + '"]') : input) : null;
     if (o.hint && target) target.setAttribute('aria-describedby', id + '-hint');
-    return h('div', { class: 'field' + (o.error ? ' field--invalid' : '') },
-      h('label', { class: 'field__label', for: id }, o.label, o.required ? ' (bắt buộc)' : ''),
-      o.hint ? h('div', { class: 'field__hint', id: id + '-hint' }, o.hint) : null, input,
+    var labelEl = h('label', { class: 'field__label', for: id }, o.label,
+      o.required
+        ? (o.requiredMark
+          ? [h('span', { class: 'field__req', 'aria-hidden': 'true' }, ' *'), h('span', { class: 'sr-only' }, ' (bắt buộc)')]
+          : ' (bắt buộc)')
+        : '');
+    return h('div', { class: 'field' + (o.fieldClass ? ' ' + o.fieldClass : '') + (o.error ? ' field--invalid' : '') },
+      labelEl,
+      o.hint ? h('div', { class: 'field__hint' + (o.hintHidden ? ' sr-only' : ''), id: id + '-hint' }, o.hint) : null, input,
       o.error ? h('div', { class: 'field__error', role: 'alert' }, o.error) : null);
   };
   ui.input = function (o) { o = o || {}; return h('input', { class: 'input' + (o.mono ? ' input--mono' : ''), type: o.type || 'text', name: o.name, value: o.value, placeholder: o.placeholder, inputmode: o.inputmode, autocomplete: o.autocomplete || 'off', maxlength: o.maxlength, min: o.min, max: o.max, step: o.step, readOnly: o.readOnly, disabled: o.disabled, on: o.on }); };

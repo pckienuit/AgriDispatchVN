@@ -96,7 +96,7 @@ async function delegatedBooking(f, serviceId, d, from, to) {
 const openPackage = async (f, ids) => (await api('POST', '/api/packages', { token: f.coop.token, body: { bookingIds: ids } })).package.id;
 
 async function hire(provider, operator, title) {
-  const { job } = await api('POST', '/api/jobs', { token: provider.token, body: { title, locality: 'Thoại Sơn, An Giang', capacity: 2, startAt: at(1, 6), endAt: at(30, 18) } });
+  const { job } = await api('POST', '/api/jobs', { token: provider.token, body: { title, locality: 'Thoại Sơn, An Giang', capacity: 2, startAt: at(1, 6), endAt: at(30, 18), wageType: 'PER_SHIFT', wageAmountVnd: 1200000, shiftHours: 8, machineType: 'harvester', taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: at(30, 18), lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.', experienceRequirement: 'Đã lái máy gặt một vụ trở lên.' } });
   const { application } = await api('POST', `/api/jobs/${job.id}/applications`, { token: operator.token, body: {} });
   const { offer } = await api('POST', `/api/applications/${application.id}/offers`, { token: provider.token, body: {} });
   await api('POST', `/api/offers/${offer.id}/accept`, { token: operator.token, body: {} });

@@ -244,7 +244,13 @@ try {
       wageType: 'PER_SHIFT',
       wageAmountVnd: 1200000,
       machineType: 'harvester',
+      shiftHours: 8,
       requiredSkills: ['gặt lúa', 'lái máy'],
+      taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.',
+      payDueAt: isoDay(20, 18),
+      lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.',
+      travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.',
+      experienceRequirement: 'Đã lái máy gặt một vụ trở lên.',
     },
   })).job;
 

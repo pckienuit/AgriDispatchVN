@@ -123,6 +123,17 @@ test('bootstrapDatabase refuses unmigrated DB, then creates least-privilege SCRA
   assert.equal((await accPool.query('SELECT current_user')).rows[0].current_user, roles.account);
   assert.equal((await bookPool.query('SELECT current_user')).rows[0].current_user, roles.booking);
 
+  // F10: migrate then the explicit bootstrap step grants the 034 runtime tables. Do not widen the migration itself.
+  for (const table of ['offer_term_versions', 'offer_term_consents', 'offer_work', 'offer_payments', 'recruitment_reviews']) {
+    const { rows: [privilege] } = await ctx.pool.query(
+      `SELECT has_table_privilege($1::name, $2::text, 'SELECT') AS sel,
+              has_table_privilege($1::name, $2::text, 'INSERT') AS ins,
+              has_table_privilege($1::name, $2::text, 'UPDATE') AS upd`,
+      [roles.booking, `dispatch.${table}`],
+    );
+    assert.deepEqual(privilege, { sel: true, ins: true, upd: true }, table);
+  }
+
   // Negative checks: account_runtime cannot touch dispatch.*, schema_migrations, DDL or TRUNCATE.
   await assert.rejects(() => accPool.query('SELECT * FROM dispatch.services LIMIT 1'), /permission denied/);
   await assert.rejects(() => accPool.query('SELECT * FROM public.schema_migrations LIMIT 1'), /permission denied/);
@@ -332,7 +343,7 @@ test('full cross-service HTTP flow runs end-to-end under account_runtime and boo
     bookingUrl,
     'POST',
     '/api/bookings',
-    { fieldId: field.body.field.id, serviceId, startAt: '2026-12-01T01:00:00Z', endAt: '2026-12-01T05:00:00Z' },
+    { fieldId: field.body.field.id, serviceId, startAt: '2027-03-20T01:00:00Z', endAt: '2027-03-20T05:00:00Z' },
     farmer.token,
     { 'idempotency-key': `runtime-roles-flow-${suffix}` },
   );
@@ -354,7 +365,13 @@ test('full cross-service HTTP flow runs end-to-end under account_runtime and boo
     bookingUrl,
     'POST',
     '/api/jobs',
-    { title: 'Lái máy', locality: 'Châu Thành', startAt: '2026-12-01T01:00:00Z', endAt: '2026-12-01T05:00:00Z', capacity: 1 },
+    {
+      title: 'Lái máy', locality: 'Châu Thành', startAt: '2027-03-20T01:00:00Z', endAt: '2027-03-20T05:00:00Z', capacity: 1,
+      wageType: 'PER_HA', wageAmountVnd: 450000, machineType: 'tractor',
+      taskSummary: 'Cày thửa mô phỏng', payDueAt: '2027-03-21T00:00:00Z',
+      lodgingResponsibility: 'Bên tuyển hỗ trợ chỗ ở', travelResponsibility: 'Thợ tự túc di chuyển',
+      experienceRequirement: 'Đã vận hành máy cày tối thiểu 1 vụ',
+    },
     provider.token,
   );
   assert.equal(job.status, 201, JSON.stringify(job.body));

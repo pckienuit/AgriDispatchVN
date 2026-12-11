@@ -176,12 +176,13 @@ try {
     token: provider.token,
     body: {
       title: 'Tuyển thợ gặt P0201 lịch dài', locality: 'Thoại Sơn, An Giang', capacity: 2,
-      startAt: iso(1, 6), endAt: iso(20, 18), wageType: 'PER_SHIFT', wageAmountVnd: 1200000, machineType: 'harvester', requiredSkills: ['gặt lúa'],
+      startAt: iso(1, 6), endAt: iso(20, 18), wageType: 'PER_SHIFT', wageAmountVnd: 1200000, shiftHours: 8, machineType: 'harvester', requiredSkills: ['gặt lúa'],
+      taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: iso(20, 18), lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.', experienceRequirement: 'Đã lái máy gặt một vụ trở lên.',
     },
   })).job;
   const jobB = (await must('POST', '/api/jobs', {
     token: provider.token,
-    body: { title: 'Tuyển thợ gặt P0201 lịch khác', locality: 'Thoại Sơn, An Giang', capacity: 1, startAt: iso(30, 6), endAt: iso(31, 18) },
+    body: { title: 'Tuyển thợ gặt P0201 lịch khác', locality: 'Thoại Sơn, An Giang', capacity: 1, startAt: iso(30, 6), endAt: iso(31, 18), wageType: 'PER_SHIFT', wageAmountVnd: 1200000, shiftHours: 8, machineType: 'harvester', taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: iso(31, 18), lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.', experienceRequirement: 'Đã lái máy gặt một vụ trở lên.' },
   })).job;
 
   // Each operator accepts one offer. A covers the package window on day +5; B does not.

@@ -353,7 +353,7 @@ export async function runCloudRecruitmentBenchmark(input) {
   const rows = [];
   const config = { operators, capacity, concurrency, timeoutMs, deadlineMs: RUN_DEADLINE_MS };
   const expected = {
-    applyCreated: operators, applyDuplicateRefused: operators, offerCreated: operators, acceptOk: capacity, acceptCapacityFull: operators - capacity,
+    applyCreated: operators, applyDuplicateIdempotent: operators, offerCreated: operators, acceptOk: capacity, acceptCapacityFull: operators - capacity,
     storedApplications: operators, distinctApplicants: operators, liveOffers: operators, acceptedOffers: capacity, overCapacity: 0, unauthorizedProbe: 401,
   };
   let observed = null;
@@ -367,7 +367,13 @@ export async function runCloudRecruitmentBenchmark(input) {
     if (!provider.roles.includes('provider') || workers.some((worker) => !worker.roles.includes('operator'))) throw Object.assign(new Error('roles missing'), { code: 'ROLE_MISSING' });
     stage = 'create-job';
     const start = Date.UTC(2028, 5, 1, 1) + (parseInt(runId.slice(0, 6), 16) % 3000) * DAY_MS;
-    const created = await requestBookingHttp(deadline, { method: 'POST', url: `${target.origin}/api/jobs`, headers: bearer(provider.token), body: { title: `Tin tuyển tổng hợp CL-12 ${runId}`, locality: 'Dữ liệu giả lập', capacity, startAt: iso(start), endAt: iso(start + 8 * 3600000) }, timeoutMs: SETUP_TIMEOUT_MS });
+    const created = await requestBookingHttp(deadline, { method: 'POST', url: `${target.origin}/api/jobs`, headers: bearer(provider.token), body: {
+      title: `Tin tuyển tổng hợp CL-12 ${runId}`, locality: 'Dữ liệu giả lập', capacity, startAt: iso(start), endAt: iso(start + 8 * 3600000),
+      wageType: 'PER_HA', wageAmountVnd: 450000, machineType: 'harvester',
+      taskSummary: 'Gặt thửa tổng hợp 1,2 ha', payDueAt: iso(start + 8 * 3600000),
+      lodgingResponsibility: 'Bên tuyển hỗ trợ chỗ ở', travelResponsibility: 'Thợ tự túc di chuyển',
+      experienceRequirement: 'Đã vận hành máy gặt tối thiểu 1 vụ',
+    }, timeoutMs: SETUP_TIMEOUT_MS });
     const jobId = parseJson(created.text)?.job?.id;
     if (created.status !== 201 || !jobId) throw Object.assign(new Error('job failed'), { code: `JOB_${created.status}` });
     const call = measuredCall(deadline, started, rows, timeoutMs);
@@ -399,7 +405,7 @@ export async function runCloudRecruitmentBenchmark(input) {
       const count = (phase, test) => rows.filter((row) => row.phase === phase && test(row)).length;
       observed = {
         applyCreated: count('apply', (row) => row.status === 201),
-        applyDuplicateRefused: count('apply', (row) => row.status === 409 && row.businessError === 'DUPLICATE_APPLICATION'),
+        applyDuplicateIdempotent: count('apply', (row) => row.status === 200),
         offerCreated: count('offer', (row) => row.status === 201),
         acceptOk: count('accept', (row) => row.status === 200),
         acceptCapacityFull: count('accept', (row) => row.status === 409 && row.businessError === 'CAPACITY_FULL'),

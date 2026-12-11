@@ -110,14 +110,25 @@ function frame(route, screen, body, action, titleOverride) {
   const back = screen?.back ?? (nav.length
     ? (isRoot ? null : { href: (current || nav[0]).href })
     : (session.user && code !== 'C-02' ? { href: homeHash(), label: 'Về trang chính' } : null));
-  const title = role.frame === 'mobile' ? titleOverride || screen?.title || 'Không tìm thấy' : null;
+  const isAuthScreen = role.slug === 'chung' && code === 'C-01';
+  const hasOwnAuthHeading = Boolean(body?.classList?.contains('auth-wrap'));
+  const title = role.frame === 'mobile' && !hasOwnAuthHeading ? titleOverride || screen?.title || 'Không tìm thấy' : null;
+  const authHeaderCta = isAuthScreen
+    ? (route.params?.buoc === 'dang-ky'
+      ? { href: url('chung', 'C-01', route.params?.tiep ? { tiep: route.params.tiep } : {}), label: 'Đã có tài khoản? Đăng nhập' }
+      : { href: url('chung', 'C-01', { buoc: 'dang-ky', tiep: route.params?.tiep }), label: 'Đăng ký tài khoản' })
+    : null;
   const who = session.user && code !== 'C-02' ? h('a', {
     class: 'btn btn--ghost shell-account', href: url(role.slug, 'C-02'), 'aria-label': 'Tài khoản', title: session.user.name,
-  }, ui.icon('user')) : null;
-  const desktopNav = role.slug === 'chung' ? [
-    { href: '/landing/', label: 'Giới thiệu' },
-    { href: url('chung', 'C-05'), label: 'Danh mục dịch vụ', current: code === 'C-05' || code === 'C-06' },
-  ] : nav;
+  }, ui.icon('user')) : (authHeaderCta
+    ? h('a', { class: 'btn btn--secondary auth-header-cta', href: authHeaderCta.href }, authHeaderCta.label)
+    : null);
+  const desktopNav = isAuthScreen
+    ? [{ href: '/landing/', label: 'Về trang chủ' }]
+    : role.slug === 'chung' ? [
+      { href: '/landing/', label: 'Giới thiệu' },
+      { href: url('chung', 'C-05'), label: 'Danh mục dịch vụ', current: code === 'C-05' || code === 'C-06' },
+    ] : nav;
   activeRoleSlug = role.slug === 'chung' ? (homeSlugFor(session.user) || 'chung') : role.slug;
   activeScreenCode = code || null;
   return ui.deskFrame({ size: role.frame, title, back, nav: desktopNav, tabs: nav, who, body, action, isRoot,
@@ -258,7 +269,16 @@ function paint(node, focusMain, restoreKey, { loading = false } = {}) {
   if (restoreKey && restoreFocus(restoreKey)) return;
   if (focusMain) {
     const main = doc.getElementById('main');
-    const heading = node.querySelector('h1[tabindex="-1"]');
+    const heading = [...node.querySelectorAll('h1[tabindex="-1"]')].find((el) => {
+      if (el.hidden || el.closest('[hidden]')) return false;
+      const style = doc.defaultView?.getComputedStyle?.(el);
+      if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+      if (typeof el.getBoundingClientRect === 'function') {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) return false;
+      }
+      return true;
+    });
     (heading || main)?.focus?.({ preventScroll: true });
   }
 }

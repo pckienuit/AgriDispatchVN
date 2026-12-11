@@ -69,11 +69,18 @@ async function apply(db,ctx,proposal){
     FROM dispatch.machines m JOIN dispatch.services s ON s.id=$3
     WHERE m.id=$1 AND m.owner_id=$2 FOR SHARE OF m`,[pkg.machine_id,pkg.provider_id,pkg.service_id])).rows[0];
   if(!machine||machine.status!=='available'||machine.machine_type!==(machine.service_machine_type??TYPES[machine.code]))throw fail(409,'MACHINE_UNAVAILABLE');
-  const accepted=await db.query(`SELECT 1 FROM dispatch.offers o JOIN dispatch.jobs j ON j.id=o.job_id
+  const accepted=await db.query(`SELECT (v.terms->>'machineType') AS terms_machine_type
+    FROM dispatch.offers o JOIN dispatch.jobs j ON j.id=o.job_id
     JOIN account.user_roles r ON r.user_id=o.operator_id AND r.role='operator'
-    WHERE o.operator_id=$1 AND o.status='ACCEPTED' AND j.provider_id=$2 AND j.start_at<=$3 AND j.end_at>=$4 LIMIT 1`,
+    LEFT JOIN dispatch.offer_term_versions v ON v.offer_id=o.id AND v.version=o.terms_effective_version
+    WHERE o.operator_id=$1 AND o.status='ACCEPTED' AND j.provider_id=$2
+      AND (o.terms_version=0 OR o.terms_effective_version=o.terms_version)
+      AND COALESCE((v.terms->>'startAt')::timestamptz, j.start_at) <= $3
+      AND COALESCE((v.terms->>'endAt')::timestamptz, j.end_at) >= $4 LIMIT 1`,
   [pkg.operator_id,pkg.provider_id,proposal.start_at,proposal.end_at]);
   if(!accepted.rowCount)throw fail(409,'OPERATOR_NOT_AUTHORIZED');
+  const termsMachineType=accepted.rows[0].terms_machine_type;
+  if(termsMachineType&&termsMachineType!==machine.machine_type)throw fail(409,'MACHINE_TERMS_MISMATCH');
   if(!(await db.query("SELECT 1 FROM account.user_roles WHERE user_id=$1 AND role='provider'",[pkg.provider_id])).rowCount)throw fail(409,'PARTY_CONFLICT');
   const collisions=await db.query(`SELECT 1 FROM dispatch.allocations WHERE resource_key=ANY($1::text[]) AND released_at IS NULL
     AND package_id<>$2 AND start_at<$4 AND end_at>$3 LIMIT 1`,[keys,pkg.id,proposal.start_at,proposal.end_at]);

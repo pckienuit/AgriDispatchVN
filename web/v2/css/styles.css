@@ -303,3 +303,167 @@ body { min-height: 100dvh; display: flex; flex-direction: column; }
 .notif-item__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .notif-item__actions .btn { min-height: 44px; }
 .bank-account-toggle { min-height: 44px; padding-block: 10px; cursor: pointer; scroll-margin-block: 80px; }
+
+/* C-01 auth parity with Figma 2:69254 / 2:69351 / 2:70142 / 2:70205. */
+.app--desk:has(.auth-page) { --auth-callout-bg: var(--bg); --auth-notice-bg: #F3EFDD; --auth-cta-bg: #D9DDD0; }
+[data-theme="dark"] .app--desk:has(.auth-page) { --auth-callout-bg: var(--surface-2); --auth-notice-bg: var(--surface-2); --auth-cta-bg: var(--accent-weak); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .app--desk:has(.auth-page) { --auth-callout-bg: var(--surface-2); --auth-notice-bg: var(--surface-2); --auth-cta-bg: var(--accent-weak); }
+}
+.auth-wrap { display: flex; flex-direction: column; gap: 72px; }
+.wrap--focused:has(.auth-page) { max-width: 1200px; }
+@media (min-width: 960px) {
+  .wrap--focused:has(.auth-page) { padding-inline: 0; padding-top: 48px; }
+}
+/* Figma 2:69254/2:69351 place the 1200px grid at x=120 on the 1440 frame; a classic scrollbar
+   must not shift the registration card, so the auth main spans the viewport and clips sideways. */
+@media (min-width: 1320px) {
+  html:has(.auth-page) { overflow-x: clip; }
+  .app--desk:has(.auth-page) main.wrap--focused { width: 100vw; max-width: 100vw; margin-inline: 0; }
+}
+.app--desk:has(.auth-page) main#main { padding-bottom: 0; }
+.field__req { color: var(--fb-danger-ink); font-weight: 700; }
+.auth-page { display: grid; gap: 20px; align-items: start; }
+@media (min-width: 960px) {
+  .auth-page { grid-template-columns: minmax(0, 1fr) 480px; gap: 64px; width: 100%; max-width: 1200px; margin-inline: auto; }
+  .auth-page--wide { grid-template-columns: minmax(0, 1fr) 560px; }
+}
+@media (max-width: 959px) {
+  .wrap:has(.auth-page) { padding-inline: 20px; }
+}
+.auth-intro { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+.auth-back { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 44px; color: var(--ink-2); font-size: 15px; font-weight: 500; line-height: 22.5px; text-decoration: none; }
+.auth-intro h1 { font-size: 28px; font-weight: 600; line-height: 1.16; letter-spacing: -.84px; overflow-wrap: anywhere; }
+@media (min-width: 960px) {
+  .auth-intro { padding-top: 12px; }
+  .auth-intro h1 { font-size: 44px; line-height: 1.16; letter-spacing: -.03em; margin-top: 4px; }
+  /* Figma 2:69351 wraps this paragraph after "email;" at a 474.52 text box and keeps the box
+     three lines tall (74.39), which is what sets the 24px gap before the rules block. */
+  .auth-page--wide .auth-lede { max-width: 474.52px; min-height: 74.39px; }
+}
+.auth-title-line { display: block; }
+.auth-title-line.auth-title--mob { display: none; }
+@media (max-width: 959px) {
+  .auth-title-line.auth-title--desk { display: none; }
+  .auth-title-line.auth-title--mob { display: block; }
+}
+.auth-lede { font-size: var(--t-14); line-height: 1.55; max-width: 476px; }
+@media (min-width: 960px) { .auth-lede { font-size: var(--t-16); } }
+.auth-points { list-style: none; margin: 5px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+/* Figma 2:69351 signup rows read 14/14/0; the login frame 2:69254 expects 14/14, so the
+   collapsed last gap is scoped to the wide signup layout only. */
+.auth-page--wide .auth-points li:last-child { margin-top: -14px; }
+.auth-points li { display: flex; gap: 12px; align-items: flex-start; }
+.auth-points .ph { color: var(--accent); font-size: 20px; line-height: 18px; flex: none; margin-top: 2px; }
+.auth-points li > div { display: flex; flex-direction: column; gap: 2px; }
+.auth-points strong { display: block; font-size: 14px; font-weight: 600; line-height: 21px; }
+.auth-points span { display: block; font-size: 13px; line-height: 18.85px; }
+@media (min-width: 960px) { .auth-intro .divider { margin-top: 8px; } }
+.auth-panel { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+/* Figma card padding is 33/21; the 1px product border carries the remaining 2px of the frame. */
+.auth-panel .card { padding: 20px; border-radius: 8px; }
+@media (min-width: 960px) { .auth-panel .card { padding: 32px; } }
+.auth-panel .card__head h2 { font-size: var(--t-24); font-weight: 600; letter-spacing: -.02em; }
+.auth-row2 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@media (min-width: 560px) { .auth-row2 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.auth-row2 .field { height: 100%; }
+.auth-row2 .field__hint { margin-bottom: auto; }
+.auth-row2 .input { padding-inline: var(--sp-3); font-size: 15px; }
+.auth-panel .input { font-size: 15px; }
+.auth-panel .field { gap: 6px; }
+.auth-panel .field__label { font-weight: 600; font-size: 14px; line-height: 21px; }
+.auth-panel .field__hint { font-size: 13px; line-height: 1.5; }
+.auth-panel .card__head { margin-bottom: 24px; }
+.auth-panel .card__head .small { margin-top: 6px; font-size: 14px; line-height: 21px; }
+.auth-panel .card__head + * { margin-top: 0; }
+/* Figma draws no persistent field hints on the desktop frames; the password byte rule is an
+   accessibility/security exception, pinned in the label row so accepted card geometry is kept. */
+@media (min-width: 960px) {
+  .auth-panel .field__hint { display: none; }
+  /* Figma draws no persistent desktop hints, so the byte rule sits on the label row instead of
+     adding height. A real two-column grid row keeps it in flow: when text enlargement wraps the
+     hint, row 1 grows and pushes the input down instead of the old absolute overlay colliding. */
+  .auth-panel .field--password { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0; row-gap: 6px; align-items: start; }
+  .auth-panel .field--password .field__label { grid-area: 1 / 1; }
+  .auth-panel .field--password .field__hint {
+    display: block; grid-area: 1 / 2; margin: 0;
+    font-size: 13px; line-height: 21px; color: var(--ink-2); text-align: right;
+  }
+  .auth-panel .field--password .password-wrap { grid-column: 1 / -1; grid-row: 2; }
+}
+.auth-facts { display: flex; flex-direction: column; gap: 20px; }
+@media (max-width: 959px) { .auth-facts { display: none; } }
+.auth-actions__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1) var(--sp-3); min-height: 44px; }
+.auth-actions__row > .muted { font-size: 14px; line-height: 21px; }
+.auth-actions { display: flex; flex-direction: column; margin-top: 16px; }
+.auth-actions:not(:has(.auth-forgot)) { margin-top: 20px; }
+.auth-actions:not(:has(.auth-forgot)) .divider { margin-top: 0; }
+.auth-actions__row + .auth-actions__row { margin-top: 10px; }
+.auth-actions .divider { margin: 16px 0; }
+.auth-forgot { height: 44px; min-height: 44px; padding-block: 0; font-size: 15px; }
+.auth-panel__body { gap: 0; }
+.auth-panel form > button[type=submit] { margin-top: 4px; }
+.auth-panel form.auth-form--login > button[type=submit] { margin-top: 8px; }
+.auth-link { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; line-height: 21px; color: var(--ink-2); }
+.auth-link--strong { font-weight: 600; color: var(--ink); text-decoration: none; }
+.auth-actions__row .auth-link--strong { text-decoration: none; }
+.auth-panel .card .banner { background: var(--auth-callout-bg); border: 0; color: var(--ink-2); padding: 15px; font-size: 14px; line-height: 18.9px; }
+.auth-facts .banner__body { gap: 2px; }
+.auth-facts .banner__title { font-size: 14px; font-weight: 600; line-height: 18.9px; }
+.auth-panel .card .banner > .ph { display: none; }
+.auth-note { margin: 20px 0 0; padding: 12px 14px; border-radius: 6px; background: var(--auth-notice-bg); color: var(--ink-2); font-size: 13px; line-height: 18.85px; }
+/* Figma 2:69351 draws the registration callout with a 1px olive stroke; padding drops by the
+   stroke so the accepted card height (766.2) is unchanged. The login notice keeps no stroke. */
+@media (min-width: 960px) {
+  .auth-page--wide .auth-panel .card .banner { border: 1px solid #869483; padding: 14px; border-radius: 6px; }
+  /* Figma 2:69351 body copy breaks before "và" at a 430px inner box; 458 is the widest box that
+     keeps that break with the shipped font metrics and still holds two lines. */
+  .auth-page--wide .auth-panel .card .banner__body > div:not(.banner__title) { max-width: 458px; }
+}
+.auth-wrap .auth-footer { border-top: 1px solid var(--line); padding-top: 16px; padding-bottom: 13.5px; padding-inline: clamp(20px, 4.583vw, 66px); width: 100%; min-height: 52.5px; }
+.auth-footer__text { max-width: none; display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--ink-2); font-size: 13px; line-height: 19.5px; }
+/* Figma 2:69351 ends this note at x1353.62 while the footer rail ends at 1374; the inset keeps
+   the rail edge and reproduces the recorded text end without adding a spacer element. */
+.auth-footer__end { margin-inline-start: auto; padding-inline-end: 20.38px; }
+.auth-links { display: inline-flex; flex-wrap: wrap; align-items: center; }
+.auth-panel .btn--lg { min-height: 48px; padding-block: 10px; font-size: 15px; white-space: normal; text-align: center; }
+.auth-links .auth-link { min-height: 44px; color: var(--ink-2); text-decoration: none; font-size: 14px; line-height: 21px; }
+@media (max-width: 959px) { .auth-links .auth-link { min-height: 20px; font-size: 13px; line-height: 19.5px; } }
+.auth-footer__sep { color: var(--ink-2); }
+.auth-header-cta { min-height: 44px; padding-inline: 22px; font-size: 16px; font-weight: 500; background: var(--auth-cta-bg); border-color: transparent; color: var(--ink); white-space: normal; text-align: center; }
+.app--desk:has(.auth-page) .brand { font-weight: 600; letter-spacing: -.03em; }
+/* Figma shared auth header: 26px mark puts the wordmark at x100/54 and the VN mark is 600/-0.66. */
+.app--desk:has(.auth-page) .brand .ph { font-size: 26px; }
+.app--desk:has(.auth-page) .brand sup { font-weight: 600; letter-spacing: -.66px; }
+/* Auth header reflows instead of forcing horizontal overflow when copy is enlarged. */
+.app--desk:has(.auth-page) .topbar__in { gap: 0; flex-wrap: wrap; }
+@media (min-width: 1320px) { .app--desk:has(.auth-page) .topbar__in { width: calc(100vw - 132px); max-width: 1308px; margin-inline: 66px auto; } }
+.app--desk:has(.auth-page) .nav { flex: 0 0 auto; margin-inline-start: auto; justify-content: flex-end; overflow: visible; padding: 5px 0; }
+.app--desk:has(.auth-page) .topbar__who { margin-inline-start: 0; }
+.app--desk:has(.auth-page) .nav a { font-size: 16px; font-weight: 400; padding-inline: 11px; }
+.password-toggle { font-size: 13px; font-weight: 600; line-height: 13px; }
+@media (max-width: 959px) {
+  .wrap:has(.auth-page) { padding-top: 20px; }
+  .auth-wrap { gap: 40px; }
+  .auth-wrap:has(.auth-page--wide) { gap: 60px; }
+  .auth-intro { gap: 20px; }
+  .auth-lede { margin-top: -12px; line-height: 21.7px; }
+  .auth-actions { margin-top: 20px; }
+  .auth-actions .divider { margin: 0 0 16px; }
+  .auth-actions .auth-forgot { align-self: flex-start; width: auto; height: 65px; min-height: 65px; margin-top: 10px; border: 0; background: transparent; padding-inline: 0; color: var(--ink-2); font-size: 14px; font-weight: 600; line-height: 21px; }
+  .auth-actions__row { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 0; min-height: 65px; }
+  .auth-actions__row + .auth-actions__row { margin-top: 0; }
+  .auth-row2 { margin-bottom: 12px; row-gap: 28.5px; }
+  /* Accepted mobile sign-up frame sets only 3px between the two-line subtitle and the form. */
+  .auth-page--wide .auth-panel .card__head { margin-bottom: 3px; }
+  .auth-page--wide .auth-lede { line-height: 22.7px; }
+  .auth-note { margin-top: 16px; }
+  .auth-footer__text { flex-direction: column; gap: 6px; }
+  /* Accepted mobile frames run the footer rule edge to edge; copy keeps the 20px gutter. */
+  .auth-wrap .auth-footer { width: auto; margin-inline: -20px; }
+  .auth-intro .divider, .auth-points { display: none; }
+}
+@media (max-width: 760px) { .auth-header-cta { display: none; } }
+/* Accepted frames swap copy and action layout between the desktop and mobile variants. */
+@media (min-width: 960px) { .auth-mob-only { display: none; } }
+@media (max-width: 959px) { .auth-desk-only { display: none; } }

@@ -107,7 +107,7 @@ async function runFlow(width) {
   // aria-describedby of an input, as the text of each element it points at (hint first, then the error banner).
   const described = (name) => b.ev(`(() => { const ids = document.querySelector('input[name=${name}]').getAttribute('aria-describedby'); return ids ? ids.split(' ').map((id) => document.getElementById(id)?.textContent ?? 'MISSING ' + id) : []; })()`);
   const EMAIL_HINT = 'Đăng nhập bằng email đã xác minh. Số điện thoại chỉ dùng để liên lạc.';
-  const PASSWORD_HINT = 'Từ 12 đến 128 byte UTF-8. Mật khẩu có thể chứa dấu tiếng Việt.';
+  const PASSWORD_HINT = ['Mật khẩu dài', '12 đến 128 byte UTF-8;', 'dấu tiếng Việt tính theo byte.'].join(' ');
   assert.deepEqual(await described('email'), [EMAIL_HINT], `${tag} email hint not linked`);
   await b.click(submit);
   await b.waitText('Nhập email.');
@@ -129,7 +129,11 @@ async function runFlow(width) {
   await b.fill('input[name=password]', '');
   await b.fill('input[name=email]', '');
 
-  assert.deepEqual(await control('Giới thiệu nền tảng'), { tag: 'A', href: '/landing/', type: null });
+  const landing = await control('Quay lại Trang chủ');
+  assert.deepEqual(landing && { tag: landing.tag, href: landing.href }, { tag: 'A', href: '/landing/' },
+    `${tag} C-01 must keep a real landing link`);
+  assert.equal(await b.ev("fetch('/landing/', { method: 'HEAD' }).then((r) => r.status)"), 200,
+    `${tag} /landing/ destination is not reachable`);
   await b.hash('#/chung/C-01?buoc=dang-ky');
   await b.waitFor('!!document.querySelector("input[name=username]")');
   const regCandidate = syntheticIdentity(`utf8_${width}`, { prefix: 'utf8' });
@@ -287,7 +291,8 @@ async function runFlow(width) {
 try {
   await migrate(pool);
   webhook = await startOtpWebhook();
-  const secret = randomBytes(32).toString('base64url');
+  const secretBytes = randomBytes(32);
+  const secret = secretBytes.toString('base64url');
   const accountUrl = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 }, otpEnv: webhook.otpEnv }));
   origin = await listen(createApp({ pool, accountServiceUrl: accountUrl, internalServiceToken: secret }));
   await registerVerifiedUser(origin, { webhook, ...IDENTITY, name: NAME });

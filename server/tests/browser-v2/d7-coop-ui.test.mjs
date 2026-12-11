@@ -451,6 +451,7 @@ try {
       capacity: 1,
       startAt: new Date(t0 - 86400000).toISOString(),
       endAt: new Date(t0 + 10 * 86400000).toISOString(),
+      wageType: 'PER_SHIFT', wageAmountVnd: 1200000, shiftHours: 8, machineType: 'harvester', taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: new Date(t0 + 10 * 86400000).toISOString(), lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.', experienceRequirement: 'Đã lái máy gặt một vụ trở lên.',
     },
   })).data.job;
   const app = (await must('POST', `/api/jobs/${job.id}/applications`, { token: operator.token, body: {} })).data.application;

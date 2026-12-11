@@ -82,19 +82,39 @@ async function shot(name) {
   await writeFile(join(SHOTS, `${name}.png`), Buffer.from(r.result.data, 'base64'));
 }
 
-async function assertOuterTitle(expected, { checkFocus = true } = {}) {
+// C-01 screens own a single programmatically focusable <h1>. Login and register render it inside
+// #main (auth intro); the OTP/recovery/legacy steps keep the shared shell heading outside #main.
+// The helper asserts what the visual contract promises: exactly one VISIBLE heading, real focus on it
+// when the route paints, and no second (hidden duplicate) heading left behind.
+async function assertHeading(expected, { checkFocus = true, inMain = true } = {}) {
   const state = await browser.ev(`(() => {
-    const h1 = document.querySelector('.mbar h1');
+    const visible = (el) => {
+      const style = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && el.offsetParent !== null && r.width > 0 && r.height > 0;
+    };
+    const all = [...document.querySelectorAll('h1')];
+    const shown = all.filter(visible);
+    const main = document.getElementById('main');
     const active = document.activeElement;
     return {
-      h1: h1 ? h1.textContent.trim() : null,
+      h1Count: all.length,
+      visibleCount: shown.length,
+      visibleText: shown.map((el) => (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim()),
+      visibleInMain: shown.map((el) => Boolean(main && main.contains(el))),
       activeTag: active ? active.tagName : null,
-      activeIsH1: Boolean(h1 && active === h1),
+      activeText: active ? (active.innerText || active.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 40) : null,
+      activeIsVisibleH1: Boolean(active && shown.length === 1 && active === shown[0]),
+      activeVisible: Boolean(active && active.nodeType === 1 && visible(active)),
     };
   })()`);
-  assert.equal(state.h1, expected, `Expected outer h1 title ${JSON.stringify(expected)}, got ${JSON.stringify(state.h1)}`);
+  const norm = expected.replace(/\s+/g, ' ').trim();
+  assert.equal(state.visibleCount, 1, `${norm}: expected exactly one visible <h1>, got ${JSON.stringify(state)}`);
+  assert.ok(state.visibleText[0].includes(norm), `${norm}: visible heading ${JSON.stringify(state.visibleText[0])} does not carry the screen title`);
+  if (inMain) assert.equal(state.visibleInMain[0], true, `${norm}: auth heading must live inside #main, got ${JSON.stringify(state)}`);
   if (checkFocus) {
-    assert.equal(state.activeIsH1, true, `Expected focus on .mbar h1 (${expected}), got ${state.activeTag}`);
+    assert.equal(state.activeIsVisibleH1, true, `${norm}: expected focus on the visible <h1>, got ${state.activeTag} ${JSON.stringify(state.activeText)}`);
+    assert.equal(state.activeVisible, true, `${norm}: focused element is not visible, got ${JSON.stringify(state)}`);
   }
 }
 
@@ -160,7 +180,7 @@ try {
   const userA = syntheticIdentity(1, { prefix: 'ui_reg' });
   await browser.go(`${origin}/v2/#/chung/C-01?buoc=dang-ky`);
   await browser.waitFor("!!document.querySelector('input[name=username]')");
-  await assertOuterTitle('Tạo tài khoản');
+  await assertHeading('Tạo tài khoản');
   await layoutOk('register-390-light');
   await assertPasswordAndSubmitVisibleAndFocusable();
   await shot('c01-register-390-light');
@@ -174,7 +194,7 @@ try {
 
   await browser.waitFor("location.hash.includes('buoc=xac-minh-email')");
   await browser.waitText('Xác minh email');
-  await assertOuterTitle('Xác minh email');
+  await assertHeading('Xác minh email', { inMain: false });
   assert.equal(await browser.ev("document.body.innerText.includes('đã được gửi')"), false, 'verify banner must use neutral accepted copy');
   await assertNoSensitiveStorage();
   const otp1 = await webhook.waitForDelivery({ email: userA.email, purpose: 'email_verify', afterIndex: regBefore });
@@ -210,12 +230,12 @@ try {
   await browser.fill('input[name=otp]', otp2.otp);
   await browser.click('form button[type=submit]');
   await browser.waitText('Email đã được xác minh');
-  await assertOuterTitle('Xác minh email', { checkFocus: false });
+  await assertHeading('Xác minh email', { checkFocus: false, inMain: false });
   const meBeforeLogin = await browser.ev("fetch('/api/me').then((r) => r.status)");
   assert.equal(meBeforeLogin, 401, 'verify-email must not auto-login');
   await browser.clickText('Đăng nhập ngay', 'a');
   await browser.waitFor("location.hash.startsWith('#/chung/C-01') && !location.hash.includes('xac-minh-email')");
-  await assertOuterTitle('Đăng nhập');
+  await assertHeading('Đăng nhập');
   await assertPasswordAndSubmitVisibleAndFocusable();
   await shot('c01-login-390-light');
 
@@ -252,7 +272,7 @@ try {
   await browser.sleep(300);
   await browser.waitFor('!!document.body');
   await browser.waitText('Chưa có yêu cầu xác minh email đang chờ');
-  await assertOuterTitle('Xác minh email');
+  await assertHeading('Xác minh email', { inMain: false });
   await layoutOk('verify-reload-390');
   log('PASS 390px reload safety on pending verification');
 
@@ -265,14 +285,14 @@ try {
   await browser.ev("document.documentElement.setAttribute('data-theme', 'dark')");
   await browser.hash('#/chung/C-01?buoc=dang-ky');
   await browser.waitFor("!!document.querySelector('input[name=username]')");
-  await assertOuterTitle('Tạo tài khoản');
+  await assertHeading('Tạo tài khoản');
   await layoutOk('register-1440-dark');
   await assertPasswordAndSubmitVisibleAndFocusable();
   await shot('c01-register-1440-dark');
 
   await browser.hash('#/chung/C-01?buoc=quen-mat-khau');
   await browser.waitFor("!!document.querySelector('input[name=email]')");
-  await assertOuterTitle('Đặt lại mật khẩu');
+  await assertHeading('Đặt lại mật khẩu', { inMain: false });
   await layoutOk('forgot-1440-dark');
   await shot('c01-forgot-1440-dark');
 
@@ -288,7 +308,7 @@ try {
   await browser.go(`${origin}/v2/${resetHash}`);
   await browser.ev("document.documentElement.setAttribute('data-theme', 'dark')");
   await browser.waitFor("!!document.querySelector('input[name=newPassword]')");
-  await assertOuterTitle('Đặt lại mật khẩu');
+  await assertHeading('Đặt lại mật khẩu', { inMain: false });
   const scrubbedHash = await browser.ev('location.hash');
   assert.equal(scrubbedHash, '#/chung/C-01?buoc=dat-lai-mat-khau');
   await assertNoSensitiveStorage();
@@ -301,7 +321,7 @@ try {
   await browser.sleep(300);
   await browser.waitFor('!!document.body');
   await browser.waitText('Không còn liên kết đặt lại mật khẩu');
-  await assertOuterTitle('Đặt lại mật khẩu');
+  await assertHeading('Đặt lại mật khẩu', { checkFocus: false, inMain: false });
   await browser.ev("document.documentElement.setAttribute('data-theme', 'dark')");
 
   // Request a second reset link and complete reset
@@ -324,7 +344,7 @@ try {
   // Login with new password works; old password rejected
   await browser.clickText('Đăng nhập', 'a');
   await browser.waitFor("!!document.querySelector('input[name=email]')");
-  await assertOuterTitle('Đăng nhập');
+  await assertHeading('Đăng nhập');
   await assertPasswordAndSubmitVisibleAndFocusable();
   await shot('c01-login-1440-dark');
   await browser.fill('input[name=email]', userA.email);
@@ -377,7 +397,7 @@ try {
   const legacyTarget = syntheticIdentity(3, { prefix: 'mig_phone' });
   await browser.hash('#/chung/C-01?buoc=chuyen-doi');
   await browser.waitFor("!!document.querySelector('input[name=legacyIdentifier]')");
-  await assertOuterTitle('Chuyển đổi tài khoản');
+  await assertHeading('Chuyển đổi tài khoản', { inMain: false });
   await layoutOk('legacy-migrate-1440-dark');
   const migBefore = webhook.deliveries.length;
   await browser.fill('input[name=legacyIdentifier]', legacyPhoneRow.phone);
