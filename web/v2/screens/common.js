@@ -43,7 +43,7 @@ const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i;
 const USERNAME_RE = /^[a-z0-9_]{3,30}$/;
 const EMAIL_OTP_RE = /^\d{6}$/;
 const RESET_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
-const PASSWORD_HINT = 'Từ 12 đến 128 byte UTF-8. Mật khẩu có thể chứa dấu tiếng Việt.';
+const PASSWORD_HINT = ['Mật khẩu dài', '12 đến 128 byte UTF-8;', 'dấu tiếng Việt tính theo byte.'].join(' ');
 
 function validPhone(value) {
   const compact = String(value || '').replace(/[\s.-]/g, '');
@@ -238,12 +238,76 @@ function cooldownButton({ label, icon = 'arrows-clockwise', kind = 'secondary', 
   return h('div', { class: 'stack-sm' }, btn, okBox, errBox);
 }
 
-function authLinksFooter() {
-  return h('div', { class: 'stack-sm auth-footer' },
-    h('nav', { class: 'auth-links', 'aria-label': 'Khám phá AgriDispatch VN' },
-      ui.button({ label: 'Xem danh mục dịch vụ', kind: 'ghost', href: url('chung', 'C-05') }),
-      ui.button({ label: 'Giới thiệu nền tảng', kind: 'ghost', href: '/landing/' })),
-    h('p', { class: 'small muted' }, 'AgriDispatch VN. Dữ liệu mẫu minh họa. Mật khẩu chỉ gửi tới máy chủ của hệ thống.'));
+function authLinksFooter(note = 'AgriDispatch VN · Dữ liệu mẫu minh họa. ', { mobileNote = null, right = null, links = true } = {}) {
+  return h('div', { class: 'auth-footer' },
+    h('div', { class: 'auth-footer__text' },
+      h('span', { class: 'auth-footer__note' + (mobileNote ? ' auth-desk-only' : '') }, note),
+      mobileNote ? h('span', { class: 'auth-footer__note auth-mob-only' }, mobileNote) : null,
+      right ? h('span', { class: 'auth-footer__end auth-desk-only' }, right) : null,
+      links ? h('nav', { class: 'auth-links' + (links === 'mobile' ? ' auth-mob-only' : ''), 'aria-label': 'Khám phá AgriDispatch VN' },
+        h('a', { class: 'auth-link', href: url('chung', 'C-05') }, 'Xem danh mục dịch vụ'),
+        h('span', { class: 'auth-footer__sep', 'aria-hidden': 'true' }, ' · '),
+        h('a', { class: 'auth-link', href: '/landing/' }, 'Giới thiệu nền tảng')) : null));
+}
+
+/* ---------- C-01 layout: Figma 2:69254 (login) / 2:69351 (register) two-column auth page ---------- */
+function authTitleLine(item) {
+  const [text, cls] = Array.isArray(item) ? item : [item, ''];
+  return h('span', { class: 'auth-title-line' + (cls ? ' ' + cls : '') }, text);
+}
+
+function authIntro({ backHref, backLabel, title, lead, points, catalogEntry = false }) {
+  const back = h('a', { class: 'auth-back', href: backHref }, ui.icon('arrow-left'), backLabel);
+  return h('aside', { class: 'auth-intro' },
+    catalogEntry
+      // The public catalog is an approved guest journey: keep one real link where the accepted
+      // layout already has 44px of vertical room, so no footer or card metric moves.
+      ? h('nav', { class: 'row', 'aria-label': 'Khám phá AgriDispatch VN' },
+        back,
+        h('a', { class: 'auth-link', href: url('chung', 'C-05') }, 'Xem danh mục dịch vụ'))
+      : back,
+    h('h1', { tabindex: '-1' }, title.map(authTitleLine)),
+    h('p', { class: 'auth-lede muted' }, lead),
+    h('hr', { class: 'divider' }),
+    h('ul', { class: 'auth-points' }, points.map(([name, desc]) => h('li', null,
+      ui.icon('check'),
+      h('div', null, h('strong', null, name), h('span', { class: 'muted' }, desc))))));
+}
+
+function authLinkRow(left, right, rightHref, rowClass) {
+  return h('div', { class: 'auth-actions__row' + (rowClass ? ' ' + rowClass : '') },
+    left ? h('span', { class: 'muted' }, left) : null,
+    h('a', { class: 'auth-link auth-link--strong', href: rightHref }, right));
+}
+
+function authPage({ intro, panel, wide, footer }) {
+  return h('div', { class: 'auth-wrap' },
+    h('div', { class: 'auth-page' + (wide ? ' auth-page--wide' : '') }, intro, panel),
+    footer);
+}
+
+/* Figma orders login actions differently per viewport: desktop keeps recovery above the divider,
+   mobile puts register first. Reorder the real nodes so DOM and keyboard order follow the visual
+   order instead of CSS order or positive tabindex. */
+const AUTH_NARROW = globalThis.matchMedia?.('(max-width: 959px)') || null;
+function arrangeLoginActions() {
+  const box = globalThis.document?.querySelector?.('.auth-actions[data-auth-order]');
+  if (!box) return;
+  const parts = {};
+  for (const child of [...box.children]) {
+    if (child.dataset?.authPart) parts[child.dataset.authPart] = child;
+  }
+  const order = AUTH_NARROW?.matches ? ['divider', 'signup', 'forgot', 'legacy'] : ['forgot', 'divider', 'signup', 'legacy'];
+  const desired = order.map((key) => parts[key]).filter(Boolean);
+  if (desired.length === box.children.length && desired.every((el, i) => box.children[i] === el)) return;
+  // appendChild moves nodes and blurs a focused action at the breakpoint; restore that same
+  // control instead of letting focus fall to BODY or stealing it elsewhere.
+  const focused = box.contains(globalThis.document.activeElement) ? globalThis.document.activeElement : null;
+  for (const el of desired) box.appendChild(el);
+  if (focused?.isConnected && globalThis.document.activeElement !== focused) focused.focus({ preventScroll: true });
+}
+if (AUTH_NARROW?.addEventListener) {
+  AUTH_NARROW.addEventListener('change', () => globalThis.setTimeout(arrangeLoginActions, 0));
 }
 
 /* ---------- C-01: verify email OTP ---------- */
@@ -266,7 +330,7 @@ function verifyEmailView(ctx) {
           ui.button({ label: 'Chuyển đổi tài khoản cũ', kind: 'secondary', href: legacyHref }),
           ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', href: loginHref })),
       }),
-      authLinksFooter(ctx));
+      authLinksFooter());
   }
 
   const pending = pendingVerification;
@@ -323,7 +387,7 @@ function verifyEmailView(ctx) {
             : 'Tài khoản nông dân của bạn đã được tạo. Đăng nhập bằng email và mật khẩu để vào bàn làm việc.',
         }),
         ui.button({ label: 'Đăng nhập ngay', kind: 'primary', size: 'lg', block: true, href: loginHref }),
-        authLinksFooter(ctx));
+        authLinksFooter());
       ctx.toast(isLegacy ? 'Đã chuyển đổi tài khoản sang email' : 'Đã xác minh email', 'ok');
     },
   });
@@ -362,7 +426,7 @@ function verifyEmailView(ctx) {
     h('div', { class: 'stack-sm' },
       ui.button({ label: isLegacy ? 'Dùng thông tin chuyển đổi khác' : 'Đăng ký bằng email khác', kind: 'ghost', block: true, href: isLegacy ? legacyHref : registerHref }),
       ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref })),
-    authLinksFooter(ctx));
+    authLinksFooter());
 
   return box;
 }
@@ -373,10 +437,10 @@ function registerView(ctx) {
   const tiep = ctx.params.tiep;
   const loginHref = url('chung', 'C-01', { tiep });
   const verifyHref = url('chung', 'C-01', { buoc: 'xac-minh-email', tiep });
-  const legacyHref = url('chung', 'C-01', { buoc: 'chuyen-doi', tiep });
 
   const username = ui.input({ name: 'username', autocomplete: 'username', maxlength: 30, placeholder: 'Ví dụ: nongdan_01' });
-  const email = ui.input({ type: 'email', inputmode: 'email', name: 'email', autocomplete: 'email', maxlength: 254, placeholder: 'Ví dụ: nongdan@example.com' });
+  const mobileLayout = globalThis.matchMedia?.('(max-width: 959px)').matches === true;
+  const email = ui.input({ type: 'email', inputmode: 'email', name: 'email', autocomplete: 'email', maxlength: 254, placeholder: mobileLayout ? 'Ví dụ: nongdan@example.com' : 'Ví dụ: ban@example.com' });
   const phone = ui.input({ type: 'tel', inputmode: 'tel', name: 'phone', autocomplete: 'tel', maxlength: 32, placeholder: 'Ví dụ: 0901 234 567' });
   const password = passwordInput({ id: 'register-password', autocomplete: 'new-password' });
 
@@ -384,10 +448,22 @@ function registerView(ctx) {
     errorId: 'register-error',
     submitLabel: 'Đăng ký và nhận mã xác minh',
     fields: [
-      ui.field({ label: 'Tên người dùng', hint: '3 đến 30 ký tự chữ thường không dấu, số hoặc dấu gạch dưới (_). Chỉ dùng để hiển thị, không dùng để đăng nhập.', input: username, required: true }),
-      ui.field({ label: 'Email', hint: 'Dùng để đăng nhập và nhận mã xác minh 6 chữ số.', input: email, required: true }),
-      ui.field({ label: 'Số điện thoại liên lạc', hint: 'Chỉ dùng để liên lạc khi điều phối dịch vụ, không dùng để đăng nhập.', input: phone, required: true }),
-      ui.field({ id: 'register-password', noId: true, label: 'Mật khẩu', hint: PASSWORD_HINT, input: password.row, required: true }),
+      h('div', { class: 'auth-row2' },
+        ui.field({ label: 'Tên người dùng', hint: '3 đến 30 ký tự chữ thường không dấu, số hoặc dấu gạch dưới (_). Chỉ dùng để hiển thị, không dùng để đăng nhập.', input: username, required: true, requiredMark: true }),
+        ui.field({ label: 'Email', hint: 'Dùng để đăng nhập và nhận mã xác minh 6 chữ số.', input: email, required: true, requiredMark: true })),
+      ui.field({ label: 'Số điện thoại liên lạc', hint: 'Chỉ dùng để liên lạc khi điều phối dịch vụ, không dùng để đăng nhập.', input: phone, required: true, requiredMark: true }),
+      ui.field({ id: 'register-password', noId: true, label: 'Mật khẩu', hint: PASSWORD_HINT, input: password.row, required: true, requiredMark: true, fieldClass: 'field--password' }),
+      h('div', { class: 'auth-facts' },
+        ui.banner({
+          tone: 'info',
+          title: 'Vai trò sau khi xác minh: Nông dân',
+          text: 'Chủ máy, thợ lái hoặc cán bộ HTX gửi yêu cầu sau khi đăng nhập và cần quản trị viên duyệt.',
+        }),
+        ui.banner({
+          tone: 'info',
+          title: 'Mã OTP xác minh email',
+          text: 'Nhập mã 6 chữ số nhận qua email (hiệu lực 10 phút) để tạo tài khoản, sau đó đăng nhập lại bằng email và mật khẩu.',
+        })),
     ],
     async run(data) {
       f.clearAll();
@@ -427,17 +503,45 @@ function registerView(ctx) {
     },
   });
 
-  return h('div', { class: 'stack auth-stack' },
-    h('p', { class: 'muted' }, 'Tài khoản mới có vai trò nông dân sau khi xác minh email. Không tự đăng nhập trước khi hoàn tất OTP.'),
-    ui.card({
-      title: 'Tạo tài khoản mới',
-      subtitle: 'Nhập đầy đủ tên người dùng, email, số điện thoại liên lạc và mật khẩu.',
-      body: f.form,
+  return authPage({
+    wide: true,
+    intro: authIntro({
+      backHref: loginHref,
+      backLabel: 'Quay lại Đăng nhập',
+      title: [['Tạo tài khoản mới', 'auth-title--desk'], ['Tạo tài khoản', 'auth-title--mob']],
+      lead: [
+        h('span', { class: 'auth-desk-only' }, 'Tài khoản mới có vai trò nông dân sau khi xác minh email; xác minh xong bạn đăng nhập lại.'),
+        h('span', { class: 'auth-mob-only' }, 'Tài khoản mới có vai trò nông dân sau khi xác minh email. Không tự đăng nhập trước khi hoàn tất OTP; sau khi xác minh email, hãy đăng nhập bằng email và mật khẩu.'),
+      ],
+      points: [
+        ['Nông dân · sau xác minh email', 'Khai báo thửa ruộng, xem giá công khai và đặt lịch gặt ngay sau khi tạo tài khoản.'],
+        ['Số điện thoại liên lạc', 'Chỉ dùng để liên lạc khi điều phối dịch vụ, không dùng để đăng nhập.'],
+        ['Email đã xác minh', 'Đăng nhập bằng email và mật khẩu sau khi hoàn tất OTP.'],
+        ['Tên người dùng', '3-30 ký tự thường không dấu, số hoặc _; chỉ để hiển thị.'],
+      ],
     }),
-    h('div', { class: 'stack-sm' },
-      ui.button({ label: 'Đã có tài khoản? Đăng nhập', kind: 'ghost', block: true, href: loginHref }),
-      ui.button({ label: 'Tài khoản cũ dùng SĐT? Chuyển đổi sang email', kind: 'ghost', block: true, href: legacyHref })),
-    authLinksFooter(ctx));
+    panel: h('div', { class: 'auth-panel' },
+      ui.card({
+        title: [h('span', { class: 'auth-desk-only' }, 'Thông tin đăng ký'), h('span', { class: 'auth-mob-only' }, 'Tạo tài khoản mới')],
+        subtitle: 'Nhập đầy đủ tên người dùng, email, số điện thoại liên lạc và mật khẩu.',
+        body: h('div', { class: 'stack-sm auth-panel__body' },
+          f.form,
+          h('div', { class: 'auth-actions' },
+            h('hr', { class: 'divider' }),
+            authLinkRow('Đã có tài khoản?', [
+              h('span', { class: 'auth-desk-only' }, 'Đăng nhập ngay'),
+              h('span', { class: 'auth-mob-only' }, 'Đăng nhập'),
+            ], loginHref, 'auth-row--signup'),
+            h('div', { class: 'auth-actions__row auth-row--legacy auth-mob-only' },
+              h('span', { class: 'muted' }, 'Tài khoản cũ dùng SĐT?'),
+              h('a', { class: 'auth-link auth-link--strong', href: url('chung', 'C-01', { buoc: 'chuyen-doi', tiep }) }, 'Chuyển đổi sang email')))),
+      }),
+      ),
+    footer: authLinksFooter(
+      'AgriDispatch VN · Tài khoản mới có vai trò nông dân sau khi xác minh email.',
+      { mobileNote: 'AgriDispatch VN. Dữ liệu mẫu minh họa. Mật khẩu chỉ gửi tới máy chủ của hệ thống.', right: 'Xác minh OTP xong vẫn phải đăng nhập.', links: 'mobile' },
+    ),
+  });
 }
 
 /* ---------- C-01: forgot password (email-only reset link) ---------- */
@@ -466,7 +570,7 @@ function forgotPasswordView(ctx) {
         resend,
         ui.button({ label: 'Nhập email khác', kind: 'ghost', block: true, onClick: () => renderAsk(emailVal) }),
         ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref })),
-      authLinksFooter(ctx));
+      authLinksFooter());
   }
 
   function renderAsk(previous = '') {
@@ -498,7 +602,7 @@ function forgotPasswordView(ctx) {
         body: f.form,
       }),
       ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref }),
-      authLinksFooter(ctx));
+      authLinksFooter());
   }
 
   renderAsk(lastLoginEmail || '');
@@ -520,7 +624,7 @@ function resetPasswordView(ctx) {
       h('div', { class: 'stack-sm' },
         ui.button({ label: 'Yêu cầu liên kết đặt lại mới', kind: 'primary', size: 'lg', block: true, href: forgotHref }),
         ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref })),
-      authLinksFooter(ctx));
+      authLinksFooter());
   }
 
   const token = ctx.authReset?.getToken?.() || null;
@@ -582,7 +686,7 @@ function resetPasswordView(ctx) {
             text: 'Mọi phiên đăng nhập cũ của tài khoản đã bị đăng xuất. Đăng nhập lại bằng email và mật khẩu mới.',
           }),
           ui.button({ label: 'Đăng nhập', kind: 'primary', size: 'lg', block: true, href: loginHref }),
-          authLinksFooter(ctx));
+          authLinksFooter());
       },
     });
     box.append(
@@ -592,7 +696,7 @@ function resetPasswordView(ctx) {
         body: f.form,
       }),
       ui.button({ label: 'Quay lại đăng nhập', kind: 'ghost', block: true, href: loginHref }),
-      authLinksFooter(ctx));
+      authLinksFooter());
   }
 
   function verifyTokenBeforeForm() {
@@ -712,7 +816,7 @@ function legacyMigrationView(ctx) {
       body: f.form,
     }),
     ui.button({ label: 'Quay lại đăng nhập bằng email', kind: 'ghost', block: true, href: loginHref }),
-    authLinksFooter(ctx));
+    authLinksFooter());
 }
 
 /* ---------- C-01: main entry ---------- */
@@ -747,7 +851,7 @@ function login(ctx) {
     name: 'email',
     autocomplete: 'email',
     maxlength: 254,
-    placeholder: 'Ví dụ: nongdan@example.com',
+    placeholder: 'Ví dụ: ban@example.com',
     value: lastLoginEmail,
   });
   const password = passwordInput({ autocomplete: 'current-password' });
@@ -764,8 +868,8 @@ function login(ctx) {
     errorId: 'login-error',
     submitLabel: 'Đăng nhập',
     fields: [
-      ui.field({ label: 'Email', hint: 'Đăng nhập bằng email đã xác minh. Số điện thoại chỉ dùng để liên lạc.', input: email, required: true }),
-      ui.field({ id: 'login-password', noId: true, label: 'Mật khẩu', input: password.row, required: true }),
+      ui.field({ label: 'Email', hint: 'Đăng nhập bằng email đã xác minh. Số điện thoại chỉ dùng để liên lạc.', hintHidden: true, input: email, required: true, requiredMark: true }),
+      ui.field({ id: 'login-password', noId: true, label: 'Mật khẩu', input: password.row, required: true, requiredMark: true }),
     ],
     async run(data) {
       f.clearAll();
@@ -804,21 +908,52 @@ function login(ctx) {
     },
   });
 
-  return h('div', { class: 'stack auth-stack' },
-    h('p', { class: 'muted' }, 'Dùng email đã xác minh và mật khẩu để vào đúng bàn làm việc theo vai trò của bạn.'),
-    unverifiedBox,
-    ui.card({
-      title: 'Đăng nhập',
-      body: h('div', { class: 'stack-sm' },
-        f.form,
-        ui.button({ label: 'Quên mật khẩu?', kind: 'ghost', block: true, href: url('chung', 'C-01', { buoc: 'quen-mat-khau', tiep: ctx.params.tiep }) })),
+  const registerHref = url('chung', 'C-01', { buoc: 'dang-ky', tiep: ctx.params.tiep });
+  const legacyHref = url('chung', 'C-01', { buoc: 'chuyen-doi', tiep: ctx.params.tiep });
+  const forgotHref = url('chung', 'C-01', { buoc: 'quen-mat-khau', tiep: ctx.params.tiep });
+  f.form.classList.add('auth-form--login');
+  globalThis.setTimeout(arrangeLoginActions, 0);
+  const signupRow = authLinkRow('Chưa có tài khoản?', 'Đăng ký tài khoản mới', registerHref, 'auth-row--signup');
+  signupRow.dataset.authPart = 'signup';
+  // One anchor for one destination: the two labels swap by breakpoint so real Tab focus keeps
+  // pointing at the same visible node instead of dropping to BODY when a twin is hidden.
+  const legacyRow = h('div', { class: 'auth-actions__row auth-row--legacy' },
+    h('span', { class: 'muted auth-mob-only' }, 'Tài khoản cũ dùng SĐT?'),
+    h('a', { class: 'auth-link auth-link--strong', href: legacyHref },
+      h('span', { class: 'auth-desk-only' }, 'Chuyển đổi tài khoản cũ sang email'),
+      h('span', { class: 'auth-mob-only' }, 'Chuyển đổi sang email')));
+  legacyRow.dataset.authPart = 'legacy';
+
+  return authPage({
+    intro: authIntro({
+      backHref: '/landing/',
+      backLabel: 'Quay lại Trang chủ',
+      catalogEntry: true,
+      title: ['Đăng nhập', 'AgriDispatch VN'],
+      lead: 'Dùng email đã xác minh và mật khẩu để vào đúng bàn làm việc theo vai trò của bạn.',
+      points: [
+        ['Nông dân & Thợ lái', 'Dùng trực tiếp trên điện thoại ngoài đồng, nút thao tác tối thiểu 48 px.'],
+        ['Hợp tác xã & Chủ máy', 'Dùng bàn điều phối trên máy tính để gom cụm, chào việc và phân công đội máy.'],
+        ['Tài khoản Quản trị', 'Cấp nội bộ từ hệ thống, không mở đăng ký công khai và không tự phê duyệt.'],
+      ],
     }),
-    h('div', { class: 'stack-sm' },
-      h('span', null, 'Chưa có tài khoản hoặc đang dùng tài khoản cũ?'),
-      ui.button({ label: 'Đăng ký tài khoản mới', kind: 'secondary', block: true, href: url('chung', 'C-01', { buoc: 'dang-ky', tiep: ctx.params.tiep }) }),
-      ui.button({ label: 'Chuyển đổi tài khoản cũ sang email', kind: 'ghost', block: true, href: url('chung', 'C-01', { buoc: 'chuyen-doi', tiep: ctx.params.tiep }) }),
-      ui.banner({ tone: 'info', text: 'Quản trị viên dùng tài khoản nội bộ do nền tảng cấp, đăng nhập bằng email tại đây.' })),
-    authLinksFooter(ctx));
+    panel: h('div', { class: 'auth-panel' },
+      unverifiedBox,
+      ui.card({
+        title: 'Đăng nhập',
+        subtitle: 'Đăng nhập bằng email và mật khẩu.',
+        body: h('div', { class: 'stack-sm auth-panel__body' },
+          f.form,
+          h('div', { class: 'auth-actions', 'data-auth-order': '' },
+            h('a', { class: 'btn btn--secondary btn--block auth-forgot', href: forgotHref, 'data-auth-part': 'forgot' }, 'Quên mật khẩu?'),
+            h('hr', { class: 'divider', 'data-auth-part': 'divider' }),
+            signupRow,
+            legacyRow),
+          h('p', { class: 'auth-note' }, 'Quản trị viên dùng tài khoản nội bộ do nền tảng cấp, đăng nhập tại đây.')),
+      }),
+      ),
+    footer: authLinksFooter('AgriDispatch VN · Dữ liệu mẫu minh họa. ', { links: false }),
+  });
 }
 
 /* ---------- C-02: legacy link card for existing signed-in legacy accounts ---------- */

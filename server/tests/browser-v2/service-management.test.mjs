@@ -167,7 +167,7 @@ try {
   const machine = (await api('POST', '/api/machines', { token: provider.token, body: { name: 'Kubota DC70', type: 'harvester' } })).data.machine;
   const job = (await api('POST', '/api/jobs', {
     token: provider.token,
-    body: { title: `Tin tuyển thợ gặt lúa ${LONG_REASON.slice(0, 80)}`, locality: 'Cần Thơ', capacity: 1, startAt: '2099-03-01T00:00:00Z', endAt: '2099-03-10T00:00:00Z' },
+    body: { title: `Tin tuyển thợ gặt lúa ${LONG_REASON.slice(0, 80)}`, locality: 'Cần Thơ', capacity: 1, startAt: '2099-03-01T00:00:00Z', endAt: '2099-03-10T00:00:00Z', wageType: 'PER_SHIFT', wageAmountVnd: 1200000, shiftHours: 8, machineType: 'harvester', taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: '2099-03-10T00:00:00Z', lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.', experienceRequirement: 'Đã lái máy gặt một vụ trở lên.' },
   })).data.job;
   const appRes = (await api('POST', `/api/jobs/${job.id}/applications`, { token: operator.token, body: {} })).data.application;
   const offer = (await api('POST', `/api/applications/${appRes.id}/offers`, { token: provider.token, body: {} })).data.offer;

@@ -141,9 +141,9 @@ function activeDescr() {
   return a.getAttribute('name') || (a.getAttribute('aria-pressed') !== null ? `chip:${a.textContent.trim()}` : null) || (a.tagName === 'A' ? 'card-link' : a.tagName.toLowerCase() + ':' + (a.textContent || '').trim().slice(0, 20));
 }
 
-async function pressKey(key, code, vk, text) {
-  await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, ...(text ? { text } : {}) });
-  await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+async function pressKey(key, code, vk, text, modifiers = 0) {
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers, ...(text ? { text } : {}) });
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers });
   await sleep(150);
 }
 
@@ -166,8 +166,8 @@ const SCENARIOS = [
   ['Seats chip on drops full job', { seats: true }, 4],
   ['wage PER_HA', { wage: 'PER_HA' }, 2],
   ['wage PER_SHIFT', { wage: 'PER_SHIFT' }, 2],
-  ['wage NEGOTIABLE with Open on: no match', { wage: 'NEGOTIABLE' }, 0],
-  ['wage NEGOTIABLE with Open off: CLOSED job', { wage: 'NEGOTIABLE', open: false }, 1],
+  ['wage NEGOTIABLE with Open on: job F only', { wage: 'NEGOTIABLE' }, 1],
+  ['wage NEGOTIABLE with Open off: job F plus CLOSED job E', { wage: 'NEGOTIABLE', open: false }, 2],
   ['machine harvester', { machine: 'harvester' }, 2],
   ['machine drone', { machine: 'drone' }, 1],
   ['skill lái máy', { skill: 'lái máy' }, 2],
@@ -205,21 +205,45 @@ try {
     { key: 'C', title: 'Phun thuốc bằng drone Cờ Đỏ', locality: 'Cờ Đỏ, Cần Thơ', capacity: 1, wageType: 'PER_HA', wageAmountVnd: 300000, machineType: 'drone', skills: ['Phun thuốc', 'drone'] },
     { key: 'D', title: 'Gặt lúa Tịnh Biên', locality: 'Tịnh Biên, An Giang', capacity: 1, wageType: 'PER_SHIFT', wageAmountVnd: 900000, machineType: 'harvester', skills: ['gặt lúa'] },
     { key: 'E', title: 'Gặt lúa Vĩnh Thạnh', locality: 'Vĩnh Thạnh, Cần Thơ', capacity: 1, wageType: 'NEGOTIABLE', machineType: 'harvester', skills: [] },
-    { key: 'F', title: 'Bốc xếp thủ công Tri Tôn', locality: 'Tri Tôn, An Giang', capacity: 3, skills: ['bốc xếp'] },
+    { key: 'F', title: 'Bốc xếp thủ công Tri Tôn', locality: 'Tri Tôn, An Giang', capacity: 3, wageType: 'NEGOTIABLE', machineType: 'tractor', skills: ['bốc xếp'] },
   ];
   const jobIds = {};
   for (const [i, s] of jobSpecs.entries()) {
     const start = new Date(Date.now() + (10 + i) * 86400000);
-    const body = { title: s.title, locality: s.locality, capacity: s.capacity, startAt: start.toISOString(), endAt: new Date(start.getTime() + 6 * 3600000).toISOString(), requiredSkills: s.skills };
-    if (s.wageType) body.wageType = s.wageType;
-    if (s.wageAmountVnd) body.wageAmountVnd = s.wageAmountVnd;
-    if (s.machineType) body.machineType = s.machineType;
+    const endAt = new Date(start.getTime() + 6 * 3600000).toISOString();
+    const body = {
+      title: s.title, locality: s.locality, capacity: s.capacity, startAt: start.toISOString(), endAt,
+      requiredSkills: s.skills, wageType: s.wageType, machineType: s.machineType,
+      ...(s.wageAmountVnd ? { wageAmountVnd: s.wageAmountVnd } : {}),
+      ...(s.wageType === 'PER_SHIFT' ? { shiftHours: 8 } : {}),
+      taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: endAt,
+      lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.',
+      experienceRequirement: 'Đã lái máy gặt một vụ trở lên.',
+    };
     jobIds[s.key] = (await must('POST', '/api/jobs', { token: provider.token, body })).job.id;
   }
   const app = await must('POST', `/api/jobs/${jobIds.D}/applications`, { token: accepter.token, body: {} });
   const offer = await must('POST', `/api/applications/${app.application.id}/offers`, { token: provider.token, body: {} });
   await must('POST', `/api/offers/${offer.offer.id}/accept`, { token: accepter.token, body: {} });
   await must('POST', `/api/jobs/${jobIds.E}/close`, { token: provider.token, body: {} });
+
+  // Unchanged retry returns the same current application even though job D is now full; no second row or event.
+  const retried = await must('POST', `/api/jobs/${jobIds.D}/applications`, { token: accepter.token, body: {} });
+  assert.equal(retried.application.id, app.application.id, 'unchanged retry returns the same application id');
+  assert.equal(retried.application.status, 'OFFERED', 'unchanged retry keeps the current OFFERED state');
+  const dApplications = (await pool.query('SELECT id FROM dispatch.applications WHERE job_id=$1', [jobIds.D])).rows;
+  assert.deepEqual(dApplications.map((row) => row.id), [app.application.id], 'exactly one persisted application row for job D');
+  const applicationCreatedEvents = (await pool.query(
+    "SELECT count(*)::int AS n FROM dispatch.recruitment_events WHERE entity_type='application' AND entity_id=$1 AND action='application.created'",
+    [app.application.id],
+  )).rows[0].n;
+  assert.equal(applicationCreatedEvents, 1, 'unchanged retry emits no second application.created event');
+  // A different operator applying after the last seat is accepted gets CAPACITY_FULL, not a new row.
+  const fullRefusal = await api('POST', `/api/jobs/${jobIds.D}/applications`, { token: o08Op.token, body: {} });
+  assert.equal(fullRefusal.status, 409, `apply on full job must be 409, got ${fullRefusal.status}`);
+  assert.equal(fullRefusal.data.error.code, 'CAPACITY_FULL', 'apply on full job returns CAPACITY_FULL');
+  assert.deepEqual((await pool.query('SELECT id FROM dispatch.applications WHERE job_id=$1', [jobIds.D])).rows.map((row) => row.id),
+    [app.application.id], 'CAPACITY_FULL left the one persisted application row');
 
   const jobRows = (await pool.query(`SELECT j.title, j.locality, j.status, j.wage_type, j.machine_type, j.required_skills,
       GREATEST(0, j.capacity - (SELECT count(*)::int FROM dispatch.offers o WHERE o.job_id = j.id AND o.status = 'ACCEPTED')) AS seats
@@ -267,14 +291,45 @@ try {
     log(`${tag} reset by hand restores 5/6 and default chips`);
 
     // Keyboard: Tab order through filter controls, then Enter toggles the Seats chip.
+    // Chromium exposes a date input as one focusable control whose internal segments are separate
+    // tab stops, so collapse only immediately repeated stops, then require the full logical order.
+    const dateCtl = (name) => browser.ev(`(() => {
+      const el = document.querySelector('.op-filter input[name=${name}]');
+      if (!el) return null;
+      const lab = [...document.querySelectorAll('.op-filter label')].find((l) => l.getAttribute('for') === el.id);
+      return { name: el.name, type: el.type, id: el.id, label: lab ? lab.textContent.trim() : null, tabIndex: el.tabIndex };
+    })()`);
+    const fromCtl = await dateCtl('from');
+    const toCtl = await dateCtl('to');
+    assert.ok(fromCtl && toCtl, `${tag} both date filters exist in .op-filter`);
+    assert.deepEqual(
+      { name: fromCtl.name, type: fromCtl.type, label: fromCtl.label, tabIndex: fromCtl.tabIndex, hasId: Boolean(fromCtl.id) },
+      { name: 'from', type: 'date', label: 'Nhận việc từ ngày', tabIndex: 0, hasId: true },
+      `${tag} from filter: date input with its own accessible label`,
+    );
+    assert.deepEqual(
+      { name: toCtl.name, type: toCtl.type, label: toCtl.label, tabIndex: toCtl.tabIndex, hasId: Boolean(toCtl.id) },
+      { name: 'to', type: 'date', label: 'Đến ngày', tabIndex: 0, hasId: true },
+      `${tag} to filter: date input with its own accessible label`,
+    );
+    assert.notEqual(fromCtl.id, toCtl.id, `${tag} date filters have distinct label targets`);
+
     await browser.ev(`document.querySelector('.op-filter input[name=q]').focus()`);
     const tabOrder = [];
-    for (let i = 0; i < 6; i += 1) {
+    for (let i = 0; i < 14; i += 1) {
       await pressKey('Tab', 'Tab', 9);
       tabOrder.push(await browser.ev(`(${activeDescr})()`));
     }
-    assert.deepEqual(tabOrder.slice(0, 5), ['wageType', 'machineType', 'skill', 'chip:Chỉ tin đang tuyển', 'chip:Còn chỗ'], `${tag} tab order`);
-    assert.equal(tabOrder[5], 'card-link', `${tag} sixth tab stop is first job card`);
+    const logical = tabOrder.filter((name, i) => name !== tabOrder[i - 1]);
+    assert.deepEqual(logical.slice(0, 8), ['wageType', 'machineType', 'skill', 'from', 'to', 'chip:Chỉ tin đang tuyển', 'chip:Còn chỗ', 'card-link'], `${tag} tab order`);
+    // No focus trap: each date control repeats only while it still owns focus, both dates come
+    // before the chips, and the run continues past the chips to the job cards and out of the filter.
+    assert.ok(tabOrder.indexOf('from') < tabOrder.indexOf('to') && tabOrder.indexOf('to') < tabOrder.indexOf('chip:Chỉ tin đang tuyển'), `${tag} from > to > chips in tab order`);
+    assert.ok(!['q', 'wageType', 'machineType', 'skill', 'from', 'to'].includes(logical.at(-1)), `${tag} tab leaves the filter controls (no focus trap)`);
+    await browser.ev(`document.querySelector('a.op-job').focus()`);
+    await pressKey('Tab', 'Tab', 9, null, 8);
+    const back = await browser.ev(`(${activeDescr})()`);
+    assert.ok(['chip:Còn chỗ', 'to'].includes(back), `${tag} Shift+Tab returns to the chip/date group, got ${back}`);
     await browser.ev(`document.querySelectorAll('.op-radar-chip')[1].focus()`);
     await pressKey('Enter', 'Enter', 13, '\r');
     const seatsOn = await browser.ev(`(${readOpJobs})()`);
@@ -284,7 +339,7 @@ try {
     const seatsOff = await browser.ev(`(${readOpJobs})()`);
     assert.deepEqual(seatsOff.chips, ['true', 'false'], `${tag} Enter turns Seats chip off`);
     assert.equal(seatsOff.count, 'Hiện 5 / 6 tin tuyển.', `${tag} Enter Seats off count`);
-    log(`${tag} keyboard: tab order ${tabOrder.join(' > ')}; Enter toggles Seats chip`);
+    log(`${tag} keyboard: tab order ${tabOrder.join(' > ')} (logical ${logical.join(' > ')}); Enter toggles Seats chip`);
   }
 
   // O-08 -> A-01 -> O-08. First certificate: declared, admin verifies, operator sees verified.

@@ -108,7 +108,7 @@ async function fixture() {
   const serviceId = services.find((s) => s.code === 'harvest-combine').id;
   await api('POST', '/api/machines', { token: f.provider.token, body: { name: 'Máy gặt kiểm thử', type: 'harvester' } });
   const machineId = (await api('GET', '/api/machines', { token: f.provider.token })).items[0].id;
-  const { job } = await api('POST', '/api/jobs', { token: f.provider.token, body: { title: 'Tuyển thợ gặt kiểm thử', locality: 'Xã kiểm thử', capacity: 1, startAt: at(1, 6), endAt: at(30, 18) } });
+  const { job } = await api('POST', '/api/jobs', { token: f.provider.token, body: { title: 'Tuyển thợ gặt kiểm thử', locality: 'Xã kiểm thử', capacity: 1, startAt: at(1, 6), endAt: at(30, 18), wageType: 'PER_SHIFT', wageAmountVnd: 1200000, shiftHours: 8, machineType: 'harvester', taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: at(30, 18), lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.', experienceRequirement: 'Đã lái máy gặt một vụ trở lên.' } });
   const { application } = await api('POST', `/api/jobs/${job.id}/applications`, { token: f.operator.token, body: {} });
   const { offer } = await api('POST', `/api/applications/${application.id}/offers`, { token: f.provider.token, body: {} });
   await api('POST', `/api/offers/${offer.id}/accept`, { token: f.operator.token, body: {} });

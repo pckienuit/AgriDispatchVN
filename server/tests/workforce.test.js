@@ -11,15 +11,17 @@ test('workforce profile validates self-reported skills and dated certification w
   assert.throws(() => validateWorkforceProfile({ skills: [], certifications: [{ name: 'A', expiresAt: 'bad' }] }), { code: 'VALIDATION_FAILED' });
 });
 
-test('recruitment details persist only explicit wage, machine, and skills choices', () => {
-  const base = { title: 'Việc', locality: 'Xã A', capacity: 1, startAt: '2027-01-01T00:00:00Z', endAt: '2027-01-01T01:00:00Z' };
-  const noHistoricDefaults = validateJobInput(base);
-  assert.equal(noHistoricDefaults.wageType, null);
-  assert.equal(noHistoricDefaults.wageAmountVnd, null);
-  assert.equal(noHistoricDefaults.machineType, null);
-  assert.deepEqual(noHistoricDefaults.requiredSkills, []);
-  assert.deepEqual(validateJobInput({ ...base, wageType: 'PER_HA', wageAmountVnd: 250000, machineType: 'harvester', requiredSkills: ['gặt lúa'] }).requiredSkills, ['gặt lúa']);
+test('recruitment publish requires explicit wage unit, machine and complete terms', () => {
+  const base = {
+    title: 'Việc', locality: 'Xã A', capacity: 1, startAt: '2027-01-01T00:00:00Z', endAt: '2027-01-01T01:00:00Z',
+    wageType: 'PER_HA', wageAmountVnd: 250000, machineType: 'harvester', requiredSkills: ['gặt lúa'],
+    taskSummary: 'Gặt thửa 1 ha', payDueAt: '2027-01-02T00:00:00Z',
+    lodgingResponsibility: 'Bên tuyển', travelResponsibility: 'Thợ tự túc', experienceRequirement: 'Một vụ',
+  };
+  assert.deepEqual(validateJobInput(base).requiredSkills, ['gặt lúa']);
+  assert.throws(() => validateJobInput({ ...base, taskSummary: '' }), { code: 'VALIDATION_FAILED', field: 'taskSummary' });
   assert.throws(() => validateJobInput({ ...base, wageType: 'NEGOTIABLE', wageAmountVnd: 250000 }), { code: 'VALIDATION_FAILED' });
+  assert.throws(() => validateJobInput({ ...base, machineType: undefined }), { code: 'VALIDATION_FAILED', field: 'machineType' });
 });
 
 test('wage report requires positive VND and bounded text', () => {

@@ -10,7 +10,7 @@ test('recruitment harness fills exactly capacity with more accounts than the def
   assert.equal(report.ok, true);
   assert.equal(report.observed.acceptedOffers, 4);
   assert.equal(report.observed.acceptCapacityFull, 8);
-  assert.equal(report.observed.applyDuplicateRefused, 12);
+  assert.equal(report.observed.applyDuplicateIdempotent, 12);
   assert.equal(report.rows.length, 12 * 2 + 12 + 12);
   assert.equal(report.cleanup.childDropped, true);
   for (const row of report.rows) assert.ok(!('token' in row) && !String(row.path).includes('-'), 'rows keep path templates, no ids or tokens');

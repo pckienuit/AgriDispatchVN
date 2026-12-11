@@ -30,6 +30,9 @@
 @media (max-width: 760px) {
   .app--desk { --topbar-h: 65px; }
   .toasts { top: auto; bottom: calc(var(--toast-bottom, 0px) + var(--sp-4)); }
+  /* Accepted mobile auth frames use a 70px header; other mobile shells keep 65px. */
+  .app--desk:has(.auth-page) { --topbar-h: 70px; }
+  .app--desk:has(.auth-page) .topbar__in { min-height: 69px; }
   .topbar__in { min-height: 64px; width: calc(100% - 40px); flex-wrap: wrap; gap: 4px var(--sp-3); padding-block: 6px; }
   .topbar .nav { display: none; }
   .tabbar--narrow { display: flex; }

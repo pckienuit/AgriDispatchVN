@@ -98,7 +98,7 @@ try {
   assert.ok(harvest);
 
   // Set up only workforce and machine prerequisites; all dispatch writes below come from v2 UI.
-  const { job } = await api('/api/jobs', { actor: provider, body: { title: label, locality: 'Xã thử nghiệm', capacity: 1, startAt: utc(14, 7), endAt: utc(14, 13) } });
+  const { job } = await api('/api/jobs', { actor: provider, body: { title: label, locality: 'Xã thử nghiệm', capacity: 1, startAt: utc(14, 7), endAt: utc(14, 13), wageType: 'PER_SHIFT', wageAmountVnd: 1200000, shiftHours: 8, machineType: 'harvester', taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: utc(14, 13), lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.', experienceRequirement: 'Đã lái máy gặt một vụ trở lên.' } });
   const { application } = await api(`/api/jobs/${job.id}/applications`, { actor: operator, body: {} });
   const { offer } = await api(`/api/applications/${application.id}/offers`, { actor: provider, body: {} });
   await api(`/api/offers/${offer.id}/accept`, { actor: operator, body: {} });

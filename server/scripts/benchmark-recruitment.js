@@ -47,7 +47,7 @@ export function validateRecruitmentOptions(options = {}) {
 export function expectedRecruitment({ operators, capacity }) {
   return {
     applyCreated: operators,
-    applyDuplicateRefused: operators,
+    applyDuplicateIdempotent: operators,
     offerCreated: operators,
     acceptOk: capacity,
     acceptCapacityFull: operators - capacity,
@@ -165,7 +165,13 @@ export async function runRecruitmentBenchmark(input = {}) {
     stage = 'create-job';
     const created = await setupCall({
       method: 'POST', url: `${appUrl}/api/jobs`, headers: { authorization: `Bearer ${provider.token}` },
-      body: { title: 'Tin tuyển tổng hợp CL-12', locality: 'Dữ liệu giả lập', capacity, startAt: JOB_START, endAt: JOB_END },
+      body: {
+        title: 'Tin tuyển tổng hợp CL-12', locality: 'Dữ liệu giả lập', capacity, startAt: JOB_START, endAt: JOB_END,
+        wageType: 'PER_HA', wageAmountVnd: 450000, machineType: 'harvester',
+        taskSummary: 'Gặt thửa tổng hợp 1,2 ha', payDueAt: JOB_END,
+        lodgingResponsibility: 'Bên tuyển hỗ trợ chỗ ở', travelResponsibility: 'Thợ tự túc di chuyển',
+        experienceRequirement: 'Đã vận hành máy gặt tối thiểu 1 vụ',
+      },
     });
     const jobId = parseJson(created.text)?.job?.id;
     if (created.status !== 201 || !jobId) throw unexpected(`JOB_${created.status}`);
@@ -221,7 +227,7 @@ export async function runRecruitmentBenchmark(input = {}) {
     const acceptedOffers = await scalar("SELECT count(*)::int AS n FROM dispatch.offers WHERE job_id = $1 AND status = 'ACCEPTED'", [jobId]);
     observed = {
       applyCreated: countWhere(rows, 'apply', (row) => row.status === 201),
-      applyDuplicateRefused: countWhere(rows, 'apply', (row) => row.status === 409 && row.businessError === 'DUPLICATE_APPLICATION'),
+      applyDuplicateIdempotent: countWhere(rows, 'apply', (row) => row.status === 200),
       offerCreated: countWhere(rows, 'offer', (row) => row.status === 201),
       acceptOk: countWhere(rows, 'accept', (row) => row.status === 200),
       acceptCapacityFull: countWhere(rows, 'accept', (row) => row.status === 409 && row.businessError === 'CAPACITY_FULL'),

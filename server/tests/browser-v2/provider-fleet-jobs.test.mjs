@@ -256,16 +256,24 @@ try {
     await browser.fill('input[name=capacity]', '2');
     await browser.fill('input[name=startLocal]', localInput(10, 7));
     await browser.fill('input[name=endLocal]', localInput(10, 13));
+    // AC-OP-02/03 publish gate: terms the SRS requires before a posting is accepted by the API.
+    await browser.fill('textarea[name=taskSummary]', 'Gặt 1,2 ha lúa vụ Đông Xuân, ruộng khô');
+    await browser.fill('input[name=experienceRequirement]', 'Tối thiểu 2 vụ gặt');
+    await browser.fill('input[name=payDueAtLocal]', localInput(12, 9));
+    await browser.fill('input[name=lodgingResponsibility]', 'Bên tuyển hỗ trợ chỗ ở');
+    await browser.fill('input[name=travelResponsibility]', 'Thợ tự túc đi lại');
+    await browser.fill('select[name=machineType]', 'harvester');
+    await browser.fill('input[name=shiftHours]', '8');
   };
   const submitP08 = () => browser.ev('document.querySelector("input[name=title]").form.requestSubmit()');
   const jobCount = async () => (await pool.query('SELECT count(*)::int AS n FROM dispatch.jobs WHERE provider_id=$1', [provider.id])).rows[0].n;
 
   await fillBase();
   const wageCases = [
-    ['', '1500000', 'Chọn hình thức tiền công theo ha hoặc theo ca.'],
-    ['NEGOTIABLE', '1500000', 'Chọn hình thức tiền công theo ha hoặc theo ca.'],
-    ['PER_SHIFT', '0', 'Tiền công phải là số nguyên dương.'],
-    ['PER_SHIFT', '12.5', 'Tiền công phải là số nguyên dương.'],
+    ['', '1500000', 'Chọn hình thức trả công, kể cả khi thỏa thuận.'],
+    ['PER_HA', '', 'Nhập mức tiền công là số nguyên dương.'],
+    ['PER_SHIFT', '0', 'Nhập mức tiền công là số nguyên dương.'],
+    ['PER_SHIFT', '12.5', 'Nhập mức tiền công là số nguyên dương.'],
   ];
   for (const [wageType, amount, expected] of wageCases) {
     await browser.fill('select[name=wageType]', wageType);
@@ -277,17 +285,42 @@ try {
   assert.equal(await jobCount(), 0, 'rejected wage cases created no job');
   log('P-08 wage validation rejected 4 invalid combinations with no job row');
 
-  // Server boundary: more than 30 skills is refused by the API. Expect exactly one 400 console entry for POST /api/jobs.
+  // Client gate first: more than 30 skills is refused inline, so no POST /api/jobs is attempted.
   await browser.fill('select[name=wageType]', 'PER_SHIFT');
   await browser.fill('input[name=wageAmountVnd]', '500000');
   await browser.fill('input[name=requiredSkills]', Array.from({ length: 31 }, (_, i) => `kỹ năng ${i + 1}`).join(', '));
   await submitP08();
   await browser.waitFor(`document.querySelectorAll('.msg--error:not([hidden])').length > 0`);
-  const serverAlerts = await pageFn(visibleAlerts);
-  assert.equal(serverAlerts.length, 1, `server refusal shown: ${JSON.stringify(serverAlerts)}`);
+  const clientAlerts = await pageFn(visibleAlerts);
+  assert.equal(clientAlerts.length, 1, `client refusal shown: ${JSON.stringify(clientAlerts)}`);
+  assert.equal(await jobCount(), 0, 'client-refused skills created no job');
+  assert.equal(browser.consoleErrors.some((e) => e.includes('/api/jobs')), false, 'client gate made no POST /api/jobs');
+  log('P-08 client refusal for 31 skills shown inline, no request, no job row. Message:', clientAlerts[0]);
+
+  // Server boundary kept honest: the same payload sent straight to the API is refused with 400.
+  const directJob = await fetch(`${origin}/api/jobs`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${provider.token}`, Accept: 'application/json' },
+    body: JSON.stringify({
+      title: jobTitle,
+      locality: 'Thoại Sơn, An Giang',
+      capacity: 2,
+      startAt: new Date(localInput(10, 7)).toISOString(),
+      endAt: new Date(localInput(10, 13)).toISOString(),
+      wageType: 'PER_SHIFT',
+      wageAmountVnd: '500000',
+      machineType: 'harvester',
+      requiredSkills: Array.from({ length: 31 }, (_, i) => `kỹ năng ${i + 1}`),
+      taskSummary: 'Gặt 1,2 ha lúa vụ Đông Xuân, ruộng khô',
+      experienceRequirement: 'Tối thiểu 2 vụ gặt',
+      payDueAt: new Date(localInput(12, 9)).toISOString(),
+      lodgingResponsibility: 'Bên tuyển hỗ trợ chỗ ở',
+      travelResponsibility: 'Thợ tự túc đi lại',
+    }),
+  });
+  assert.equal(directJob.status, 400, 'API refuses 31 skills with 400');
   assert.equal(await jobCount(), 0, 'server-refused skills created no job');
-  expectedConsoleErrors.push('/api/jobs');
-  log('P-08 server refusal for 31 skills shown inline, no job row. Message:', serverAlerts[0]);
+  log('P-08 server boundary: direct POST /api/jobs with 31 skills -> 400, no job row');
 
   log('Step 2b: P-08 valid extended fields create job');
   await browser.fill('input[name=requiredSkills]', 'bảo dưỡng, cắt lúa sập');
@@ -309,7 +342,7 @@ try {
   assert.deepEqual(job.required_skills, ['bảo dưỡng', 'cắt lúa sập']);
   await browser.waitText(jobTitle);
   const p08Text = await pageFn(bodyText);
-  assert.ok(p08Text.includes('Theo ca · 500.000 đ · Máy gặt đập liên hợp'), `P-08 wage/machine line: ${p08Text.slice(0, 400)}`);
+  assert.ok(p08Text.includes('Theo ca · 500.000 đ/ca · 8 giờ/ca · Máy gặt đập liên hợp'), `P-08 wage/machine line: ${p08Text.slice(0, 400)}`);
   assert.ok(p08Text.includes('Kỹ năng: bảo dưỡng, cắt lúa sập'), 'P-08 skills line');
   log('P-08 job persisted with wage, machine and skills; P-08 list shows them');
   await assertLayoutNoOverflow('P-08 mobile');
@@ -395,7 +428,7 @@ try {
   assert.deepEqual(pageErrors, [], `uncaught page errors: ${pageErrors.join(' | ')}`);
   const unexpectedConsole = consoleErrors.filter((e) => !expectedConsoleErrors.some((x) => e.includes(x)));
   assert.deepEqual(unexpectedConsole, [], `browser console errors: ${unexpectedConsole.join(' | ')}`);
-  assert.equal(consoleErrors.length - unexpectedConsole.length, 1, 'exactly one expected 400 console entry');
+  assert.equal(consoleErrors.length - unexpectedConsole.length, 0, 'no console error is expected: the client gate blocks before the API call');
   log('ALL P-04, P-08 AND P-09 ASSERTIONS PASSED CLEANLY');
 } finally {
   try {

@@ -81,8 +81,16 @@ function jobBody(overrides = {}) {
     title: 'Gặt lúa bằng máy (giả lập)',
     locality: 'Châu Thành',
     capacity: 1,
-    startAt: '2026-12-01T01:00:00Z',
-    endAt: '2026-12-01T05:00:00Z',
+    startAt: '2027-02-01T01:00:00Z',
+    endAt: '2027-02-01T05:00:00Z',
+    wageType: 'PER_HA',
+    wageAmountVnd: 450000,
+    machineType: 'harvester',
+    taskSummary: 'Gặt thửa mô phỏng 1,2 ha',
+    payDueAt: '2027-02-03T00:00:00Z',
+    lodgingResponsibility: 'Bên tuyển hỗ trợ chỗ ở',
+    travelResponsibility: 'Thợ tự túc di chuyển',
+    experienceRequirement: 'Đã vận hành máy gặt tối thiểu 1 vụ',
     ...overrides,
   };
 }
@@ -121,7 +129,7 @@ test('provider creates validated jobs; other roles, missing tokens and injected 
   assert.equal(created.status, 201);
   assert.equal(created.body.job.capacity, 3);
   assert.equal(created.body.job.status, 'OPEN');
-  assert.equal(created.body.job.startAt, '2026-12-01T01:00:00.000Z');
+  assert.equal(created.body.job.startAt, '2027-02-01T01:00:00.000Z');
   assert.equal(created.body.job.applicationCount, 0);
   assert.equal(created.body.job.acceptedCount, 0);
   assert.equal(created.body.job.providerId, undefined);
@@ -175,7 +183,10 @@ test('ten operators apply to a capacity-one job; applications do not consume cap
   assert.equal(detail.body.job.acceptedCount, 0);
 
   const duplicate = await call(`/api/jobs/${state.jobA}/applications`, { method: 'POST', token: 'seam-operator-1', body: { note: 'again' } });
-  assert.deepEqual(duplicate, { status: 409, body: { error: { code: 'DUPLICATE_APPLICATION' } } });
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.body.application.id, state.appA[1]);
+  assert.equal(duplicate.body.application.status, 'APPLIED');
+  assert.equal(await count(`SELECT count(*)::text AS n FROM dispatch.applications WHERE job_id = '${state.jobA}'`), 10);
   assert.equal((await call(`/api/jobs/${state.jobA}/applications`, { method: 'POST', token: 'seam-provider-a', body: {} })).status, 403);
   assert.deepEqual(await call(`/api/jobs/${state.jobA}/applications`, { method: 'POST', token: 'seam-operator-11', body: { ownerId: PROVIDER_B } }),
     { status: 400, body: { error: { code: 'UNKNOWN_FIELD' } } });
@@ -317,7 +328,8 @@ test('accepted offer blocks withdrawal; withdrawn offer cannot be accepted', asy
   assert.deepEqual(blocked, { status: 409, body: { error: { code: 'OFFER_ACCEPTED' } } });
   assert.equal((await ctx.pool.query('SELECT status FROM dispatch.applications WHERE id = $1', [state.appA[state.winner]])).rows[0].status, 'OFFERED');
 
-  const lateApplicant = await apply(state.jobA, 11);
+  const withdrawJob = await createJob('seam-provider-a', { capacity: 2 });
+  const lateApplicant = await apply(withdrawJob, 11);
   const lateOffer = await offer(lateApplicant);
   const withdrawn = await call(`/api/applications/${lateApplicant}/withdraw`, { method: 'POST', token: 'seam-operator-11' });
   assert.equal(withdrawn.status, 200);
@@ -359,7 +371,8 @@ test('ten concurrent accepts on a fresh capacity-one job: exactly one winner', a
   )));
   const statuses = results.map((result) => result.status).sort();
   assert.deepEqual(statuses, [200, 409, 409, 409, 409, 409, 409, 409, 409, 409], JSON.stringify(results));
-  assert.ok(results.filter((result) => result.status === 409).every((result) => result.body.error.code === 'CAPACITY_FULL'));
+  // An operator already committed to the same window is refused for the clash; the rest are refused for capacity.
+  assert.ok(results.filter((result) => result.status === 409).every((result) => ['CAPACITY_FULL', 'OPERATOR_SCHEDULE_CONFLICT'].includes(result.body.error.code)));
   assert.equal(await count(`SELECT count(*)::text AS n FROM dispatch.offers WHERE job_id = '${state.jobB}' AND status = 'ACCEPTED'`), 1);
 });
 
@@ -375,7 +388,7 @@ test('close races accepts: capacity holds, closed job keeps accepted slots only'
   assert.equal(results[0].status, 200);
   const accepts = results.slice(1);
   for (const result of accepts) {
-    const ok = result.status === 200 || (result.status === 409 && ['JOB_CLOSED', 'CAPACITY_FULL'].includes(result.body.error.code));
+    const ok = result.status === 200 || (result.status === 409 && ['JOB_CLOSED', 'CAPACITY_FULL', 'OPERATOR_SCHEDULE_CONFLICT'].includes(result.body.error.code));
     assert.ok(ok, JSON.stringify(result));
   }
   const winners = accepts.filter((result) => result.status === 200).length;

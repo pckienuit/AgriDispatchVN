@@ -119,7 +119,7 @@ try {
   assert.ok(harvest, 'harvest-combine service seeded');
 
   // Setup through real endpoints: job -> application -> offer -> accept -> machine -> bookings -> package -> claim.
-  const job = (await call('POST', '/api/jobs', { token: provider.token, body: { title: 'Kiểm thử telemetry biên', locality: 'Xã thử nghiệm', capacity: 1, startAt: utc(14, 7), endAt: utc(14, 13) } })).job;
+  const job = (await call('POST', '/api/jobs', { token: provider.token, body: { title: 'Kiểm thử telemetry biên', locality: 'Xã thử nghiệm', capacity: 1, startAt: utc(14, 7), endAt: utc(14, 13), wageType: 'PER_SHIFT', wageAmountVnd: 1200000, shiftHours: 8, machineType: 'harvester', taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: utc(14, 13), lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.', experienceRequirement: 'Đã lái máy gặt một vụ trở lên.' } })).job;
   const application = (await call('POST', `/api/jobs/${job.id}/applications`, { token: operator.token, body: {} })).application;
   const offer = (await call('POST', `/api/applications/${application.id}/offers`, { token: provider.token, body: {} })).offer;
   await call('POST', `/api/offers/${offer.id}/accept`, { token: operator.token, body: {} });
@@ -227,10 +227,11 @@ try {
   await browser.waitText('Không phải GPS thật');
   console.log('PASS in-scope HTX: H-09 lists only delegated booking; H-06 shift telemetry renders');
 
-  // 6. H-10 is not registered even for HTX; F-10 remains usable on mobile.
+  // 6. H-10 is the coop hiring workspace added for SRS UC-OP-01 (owner-approved extension), not shift telemetry;
+  //    F-10 remains usable on mobile.
   await browser.hash('#/htx/H-10');
-  await browser.waitText('Không tìm thấy trang này');
-  assert.equal((await bodyText()).includes('Chỉ số máy mô phỏng'), false);
+  await browser.waitText('Đăng tin tuyển mới');
+  assert.equal((await bodyText()).includes('Chỉ số máy mô phỏng'), false, 'H-10 is hiring, not machine telemetry');
   await browser.viewport(390, 844, true);
   await signIn(farmer);
   await browser.hash(`#/nong-dan/F-10?id=${b1.id}`);
@@ -238,7 +239,7 @@ try {
   const layout = await browser.layout();
   assert.ok(layout.sw <= layout.w + 1, `F-10 mobile horizontal overflow: ${JSON.stringify(layout)}`);
   await browser.hash('#/nong-dan/F-07');
-  console.log('PASS mobile F-10 no overflow; H-10 route not found');
+  console.log('PASS mobile F-10 no overflow; H-10 hiring workspace renders');
 
   // 7. Outage: gateway stops accepting connections while the farmer screen is open. Must show network error, never
   // stale or fabricated telemetry. Stop accepting and drop idle keep-alive sockets, but let the open SSE response

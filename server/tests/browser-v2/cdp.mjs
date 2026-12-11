@@ -6,25 +6,79 @@ import { tmpdir } from 'node:os';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function open({ width = 390, height = 844, mobile = true } = {}) {
+// When the caller supplies an absolute performance.now() deadline, acquisition is bounded at every
+// step after spawn: DevToolsActivePort, /json/list headers+body, WebSocket open and the first CDP
+// replies. A failed open kills and removes this call's own child/profile with a bounded wait, so a
+// timed-out open never leaves a browser or profile behind.
+class AcquireDeadline extends Error {
+  constructor(step, ms) {
+    super(`CDP acquisition deadline ${Math.max(0, Math.round(ms))}ms exceeded at ${step}`);
+    this.code = 'CDP_ACQUIRE_DEADLINE';
+  }
+}
+
+export async function open({ width = 390, height = 844, mobile = true, deadline } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'v2-'));
   const chrome = spawn(process.env.CHROMIUM_BIN || 'chromium', ['--headless', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=0', `--user-data-dir=${dir}`, 'about:blank'], { stdio: 'ignore' });
-  const exited = new Promise((resolve) => { chrome.once('error', resolve); chrome.once('exit', resolve); });
+  let childGone = false;
+  const exited = new Promise((resolve) => {
+    chrome.once('error', () => { childGone = true; resolve(); });
+    chrome.once('exit', () => { childGone = true; resolve(); });
+  });
+  const remaining = () => (deadline === undefined ? Infinity : deadline - performance.now());
+  const bounded = (step, promise) => {
+    const ms = remaining();
+    if (ms <= 0) return Promise.reject(new AcquireDeadline(step, ms));
+    if (!Number.isFinite(ms)) return promise;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new AcquireDeadline(step, ms)), Math.min(ms, 2147483647));
+      Promise.resolve(promise).then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
+    });
+  };
   let ws;
-  async function close() {
-    ws?.close();
-    chrome.kill();
+  let closing = null;
+  const close = () => (closing ||= (async () => {
+    try { ws?.close(); } catch { /* already gone */ }
+    try { chrome.kill(); } catch { /* already gone */ }
     await exited;
     // Chromium subprocesses may finish writing their profile just after the parent exits.
     await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  })());
+  // Failed open: hard kill, bounded reap, remove profile. Never awaits an unresponsive child.
+  async function discard() {
+    try { ws?.close(); } catch { /* already gone */ }
+    if (chrome.exitCode === null && chrome.signalCode === null) { try { chrome.kill('SIGKILL'); } catch { /* already gone */ } }
+    await Promise.race([exited, sleep(2000)]);
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
   try {
     let port;
-    for (let i = 0; i < 100 && !port; i++) { try { port = (await readFile(join(dir, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; } catch { await sleep(100); } }
+    for (let i = 0; i < 100 && !port; i++) {
+      if (childGone) throw new Error('Chromium exited before DevTools started');
+      const ms = remaining();
+      if (ms <= 0) throw new AcquireDeadline('DevToolsActivePort', ms);
+      try { port = (await readFile(join(dir, 'DevToolsActivePort'), 'utf8')).split('\n')[0]; } catch { await sleep(Math.min(100, Math.max(1, Math.floor(ms)))); }
+    }
     if (!port) throw new Error('Chromium DevTools did not start');
-    const t = (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find((x) => x.type === 'page');
+    const list = await (async () => {
+      const ms = remaining();
+      if (ms <= 0) throw new AcquireDeadline('/json/list', ms);
+      const signal = Number.isFinite(ms) ? AbortSignal.timeout(Math.max(1, Math.min(Math.floor(ms), 2147483647))) : undefined;
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/json/list`, signal ? { signal } : undefined);
+        return await res.json();
+      } catch (error) {
+        if (signal?.aborted) throw new AcquireDeadline('/json/list', ms);
+        throw error;
+      }
+    })();
+    const t = list.find((x) => x.type === 'page');
+    if (!t?.webSocketDebuggerUrl) throw new Error('Chromium has no page target');
     ws = new WebSocket(t.webSocketDebuggerUrl);
-    await new Promise((r) => ws.addEventListener('open', r, { once: true }));
+    await bounded('WebSocket open', new Promise((resolve, reject) => {
+      ws.addEventListener('open', resolve, { once: true });
+      ws.addEventListener('error', () => reject(new Error('Chromium WebSocket failed')), { once: true });
+    }));
     let n = 0;
     const pend = new Map();
     const errors = [];
@@ -39,15 +93,16 @@ export async function open({ width = 390, height = 844, mobile = true } = {}) {
       if (m.id) { pend.get(m.id)(m); pend.delete(m.id); }
     });
     const send = (method, params = {}) => new Promise((r) => { const id = ++n; pend.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
+    const setup = (method, params) => bounded(`CDP ${method}`, send(method, params));
     const ev = async (expr) => {
       const r = await send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
       if (r.result?.exceptionDetails) throw new Error(`eval failed: ${r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text}`);
       return r.result?.result?.value;
     };
-    await send('Runtime.enable');
-    await send('Page.enable');
-    await send('Log.enable');
-    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
+    await setup('Runtime.enable');
+    await setup('Page.enable');
+    await setup('Log.enable');
+    await setup('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
     const api = {
       errors, consoleErrors, ev, send, sleep,
       // One handler per CDP event, e.g. on('Fetch.requestPaused', fn) to answer map tile requests offline.
@@ -81,7 +136,7 @@ export async function open({ width = 390, height = 844, mobile = true } = {}) {
     };
     return api;
   } catch (err) {
-    await close();
+    await discard().catch(() => {});
     throw err;
   }
 }

@@ -155,7 +155,7 @@ try {
   const pkg1 = (await must('POST', '/api/packages', { token: coop.token, body: { bookingIds: [bk1.id] } })).data.package;
   const job = (await must('POST', '/api/jobs', {
     token: provider.token,
-    body: { title: 'Tuyển thợ lái gặt D7', locality: 'Thới Bình', capacity: 1, ...slot(0, 48) },
+    body: { title: 'Tuyển thợ lái gặt D7', locality: 'Thới Bình', capacity: 1, ...slot(0, 48), wageType: 'PER_SHIFT', wageAmountVnd: 1200000, shiftHours: 8, machineType: 'harvester', taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: slot(0, 48).endAt, lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.', experienceRequirement: 'Đã lái máy gặt một vụ trở lên.' },
   })).data.job;
   const app = (await must('POST', `/api/jobs/${job.id}/applications`, { token: operator.token, body: {} })).data.application;
   const off = (await must('POST', `/api/applications/${app.id}/offers`, { token: provider.token, body: {} })).data.offer;

@@ -120,7 +120,7 @@ async function buildActivity({ farmer, fieldId, tag }) {
   const { booking: main } = await ok('POST', '/api/bookings', { token: farmer.token, headers: { 'Idempotency-Key': key('main') }, body: { fieldId, serviceId: svc.id, ...slot(0, 12) } });
   await ok('POST', `/api/bookings/${main.id}/coordinator`, { token: farmer.token, body: { coordinatorId: coop.id } });
   const { package: pkg } = await ok('POST', '/api/packages', { token: coop.token, body: { bookingIds: [main.id] } });
-  const { job } = await ok('POST', '/api/jobs', { token: prov.token, body: { title: `Tuyển thợ lái ${tag}`, locality: 'Thới Bình', capacity: 1, ...slot(0, 48) } });
+  const { job } = await ok('POST', '/api/jobs', { token: prov.token, body: { title: `Tuyển thợ lái ${tag}`, locality: 'Thới Bình', capacity: 1, ...slot(0, 48), wageType: 'PER_SHIFT', wageAmountVnd: 1200000, shiftHours: 8, machineType: 'harvester', taskSummary: 'Gặt lúa theo lịch hai bên đã hẹn.', payDueAt: slot(0, 48).endAt, lodgingResponsibility: 'Chủ máy lo ăn ở trong ngày.', travelResponsibility: 'Thợ tự túc di chuyển tới ruộng.', experienceRequirement: 'Đã lái máy gặt một vụ trở lên.' } });
   const { application } = await ok('POST', `/api/jobs/${job.id}/applications`, { token: oper.token, body: {} });
   const { offer } = await ok('POST', `/api/applications/${application.id}/offers`, { token: prov.token, body: {} });
   await ok('POST', `/api/offers/${offer.id}/accept`, { token: oper.token, body: {} });

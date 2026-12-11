@@ -44,7 +44,25 @@ test('real account roles protect recruitment and concurrent HTTP accepts consume
   };
   const provider = await session('synthetic-provider', 'provider');
   const operators = await Promise.all([session('synthetic-operator-a', 'operator'), session('synthetic-operator-b', 'operator')]);
-  const jobInput = { title: 'Tuyển thợ mô phỏng', locality: 'Địa bàn mô phỏng', capacity: 1, startAt: '2026-12-01T01:00:00Z', endAt: '2026-12-01T05:00:00Z' };
+  // Window stays ahead of the server clock so the job is not already expired when applications open.
+  const windowStart = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const windowEnd = new Date(windowStart.getTime() + 4 * 60 * 60 * 1000);
+  const jobInput = {
+    title: 'Tuyển thợ mô phỏng',
+    locality: 'Địa bàn mô phỏng',
+    capacity: 1,
+    startAt: windowStart.toISOString(),
+    endAt: windowEnd.toISOString(),
+    wageType: 'PER_SHIFT',
+    wageAmountVnd: 500000,
+    shiftHours: 4,
+    machineType: 'harvester',
+    taskSummary: 'Gặt mô phỏng 1 ha lúa, ruộng khô có bờ bao',
+    payDueAt: new Date(windowEnd.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+    lodgingResponsibility: 'Bên tuyển hỗ trợ chỗ ở tại xã',
+    travelResponsibility: 'Bên tuyển hỗ trợ chi phí đi lại',
+    experienceRequirement: 'Có kinh nghiệm vận hành máy gặt',
+  };
   assert.equal((await post('/api/jobs', jobInput, operators[0])).status, 403);
   const created = await post('/api/jobs', jobInput, provider);
   assert.equal(created.status, 201); const jobId = created.body.job.id;

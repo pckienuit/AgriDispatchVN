@@ -53,6 +53,44 @@ const JOB_STATUS_BADGE = {
   CLOSED: ['Đã đóng', 'muted'],
 };
 
+const WAGE_TYPE_LABEL = { PER_HA: 'Theo ha', PER_SHIFT: 'Theo ca', NEGOTIABLE: 'Thỏa thuận' };
+// 1 ha = 10.000 m². A per-shift wage states its length in hours (server field shiftHours, 1..24).
+const WAGE_UNIT_LABEL = { PER_HA: '/ha', PER_SHIFT: '/ca' };
+
+// SRS UC-OP-01 §2: a posting states task, wage with unit, pay due, and who bears lodging and travel.
+// The server stores these on the job and freezes them; this list is what the UI refuses to publish without.
+const JOB_TERM_FIELDS = [
+  ['taskSummary', 'Nhiệm vụ'],
+  ['experienceRequirement', 'Kinh nghiệm yêu cầu'],
+  ['payDueAt', 'Hạn trả công'],
+  ['lodgingResponsibility', 'Ăn ở'],
+  ['travelResponsibility', 'Đi lại'],
+  ['wageType', 'Hình thức tiền công'],
+  ['machineType', 'Loại máy'],
+];
+
+// Mirrors the strict server gate for NEW postings: priced wages need an amount, per-shift needs hours.
+export function jobMissingTerms(job) {
+  if (!job) return JOB_TERM_FIELDS.map(([, label]) => label);
+  const missing = JOB_TERM_FIELDS.filter(([key]) => !job[key]).map(([, label]) => label);
+  if (job.wageType && job.wageType !== 'NEGOTIABLE' && !job.wageAmountVnd) missing.push('Mức tiền công');
+  if (job.wageType === 'PER_SHIFT' && !job.shiftHours) missing.push('Số giờ mỗi ca');
+  return missing;
+}
+
+// Expiry is derived by the API from ends_at <= now() (no stored EXPIRED status). A new application is refused past it.
+export function jobExpired(job) {
+  return Boolean(job?.expired);
+}
+
+// The same hiring workspace serves a machine owner (P-08/P-09) and a coop (H-10/H-11).
+export function hiringNav(ctx) {
+  const roles = Array.isArray(ctx?.user?.roles) ? ctx.user.roles : [];
+  return roles.includes('provider')
+    ? { role: 'chu-may', list: 'P-08', detail: 'P-09', posterLabel: 'Chủ máy' }
+    : { role: 'htx', list: 'H-10', detail: 'H-11', posterLabel: 'Hợp tác xã' };
+}
+
 const APP_STATUS_BADGE = {
   APPLIED: ['Chờ chọn', 'info'],
   OFFERED: ['Đã gửi đề nghị', 'warn'],
@@ -110,6 +148,14 @@ const REFUSAL_MESSAGES = {
   JOB_CLOSED: 'Tin tuyển đã đóng, không thể gửi thêm đề nghị.',
   APPLICATION_WITHDRAWN: 'Ứng viên đã rút đơn ứng tuyển.',
   CAPACITY_FULL: 'Tin tuyển đã đủ số lượng thợ nhận việc.',
+  OPERATOR_SCHEDULE_CONFLICT: 'Thợ đã nhận việc khác trùng khung giờ này.',
+  OFFER_NOT_ACCEPTED: 'Đề nghị chưa được thợ nhận nên chưa mở được bước công việc.',
+  TERMS_AMENDMENT_PENDING: 'Đang có một bản sửa điều khoản chờ thợ xác nhận, chưa tạo bản mới được.',
+  TERMS_PENDING: 'Điều khoản mới chưa được thợ xác nhận nên chưa bắt đầu được.',
+  WORK_NOT_STARTED: 'Cả hai bên chưa xác nhận bắt đầu nên chưa ghi hoàn thành được.',
+  WORK_NOT_COMPLETED: 'Công việc chưa được ghi hoàn thành nên chưa báo chuyển tiền được.',
+  PAYMENT_NOT_REPORTED: 'Chưa có báo chuyển tiền nên chưa xác nhận được.',
+  PAYMENT_NOT_CONFIRMED: 'Chỉ đánh giá được sau khi thợ xác nhận đã nhận tiền.',
   DISPUTE_OPEN: 'Đơn đang có tranh chấp hoặc đã đóng chưa giải quyết nên thao tác này bị khóa.',
   PARTY_CONFLICT: 'Chủ ruộng và chủ máy cùng một tài khoản nên không thể nghiệm thu hoặc dời lịch.',
   STALE_VERSION: 'Đã có phiên bản đề xuất mới hơn. Tải lại màn hình để xem bản mới nhất.',
@@ -390,6 +436,51 @@ export function validateJobForm({ title, locality, capacity, startLocal, endLoca
   };
 }
 
+// Hard publish gate for the terms SRS UC-OP-01 §2 requires before applicants are accepted.
+export function validateJobTermsInput(values = {}) {
+  const errors = {};
+  const requiredText = (value, max, field, label) => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if ([...text].length < 1 || [...text].length > max) errors[field] = `${label} từ 1 đến ${max} ký tự.`;
+    return text;
+  };
+  const taskSummary = requiredText(values.taskSummary, 1000, 'taskSummary', 'Nhập nhiệm vụ');
+  const experienceRequirement = requiredText(values.experienceRequirement, 200, 'experienceRequirement', 'Ghi kinh nghiệm yêu cầu');
+  const lodgingResponsibility = requiredText(values.lodgingResponsibility, 200, 'lodgingResponsibility', 'Ghi bên chịu ăn ở');
+  const travelResponsibility = requiredText(values.travelResponsibility, 200, 'travelResponsibility', 'Ghi bên chịu đi lại');
+  const payDueAt = parseLocalDatetime(values.payDueAtLocal);
+  if (!payDueAt) errors.payDueAt = 'Chọn hạn trả công hợp lệ.';
+  const wageType = ['PER_HA', 'PER_SHIFT', 'NEGOTIABLE'].includes(values.wageType) ? values.wageType : null;
+  if (!wageType) errors.wageType = 'Chọn hình thức trả công, kể cả khi thỏa thuận.';
+  const machineType = MACHINE_TYPES.includes(values.machineType) ? values.machineType : null;
+  if (!machineType) errors.machineType = 'Chọn loại máy cần vận hành.';
+  let wageAmountVnd = null;
+  let shiftHours = null;
+  if (wageType && wageType !== 'NEGOTIABLE') {
+    const raw = String(values.wageAmountVnd ?? '').trim();
+    const amount = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(amount) || amount < 1) errors.wageAmountVnd = 'Nhập mức tiền công là số nguyên dương.';
+    else wageAmountVnd = amount;
+  }
+  if (wageType === 'PER_SHIFT') {
+    const raw = String(values.shiftHours ?? '').trim();
+    const hours = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(hours) || hours < 1 || hours > 24) errors.shiftHours = 'Nhập số giờ mỗi ca từ 1 đến 24.';
+    else shiftHours = hours;
+  }
+  const requiredSkills = String(values.requiredSkills ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (requiredSkills.length > 30 || requiredSkills.some((s) => [...s].length > 80)) errors.requiredSkills = 'Tối đa 30 mục, mỗi mục 80 ký tự.';
+  if (Object.keys(errors).length) return { errors, payload: null };
+  return {
+    errors,
+    // NEGOTIABLE sends no amount and no hours: the contract forbids inventing a wage for a negotiated posting.
+    payload: {
+      taskSummary, experienceRequirement, lodgingResponsibility, travelResponsibility, payDueAt, wageType,
+      wageAmountVnd, shiftHours, machineType, requiredSkills,
+    },
+  };
+}
+
 export function validateAcceptanceProposal({ areaM2, totalVnd, note }) {
   const errors = {};
   const areaStr = String(areaM2 ?? '').trim();
@@ -458,6 +549,20 @@ async function loadServicesMap(ctx) {
 async function loadAllPackages(ctx) {
   return loadAllPages(async (offset, limit) => {
     const { data } = await ctx.api.request('GET', `/api/packages?limit=${limit}&offset=${offset}`, { auth: true });
+    return data;
+  });
+}
+
+// P-07: one authorized aggregate page per 100 bookings; detail stays lazy on the opened booking.
+// The index carries the aggregate REPORTED count; the detail carries at most PAYMENT_LIST_LIMIT rows.
+// Keep the aggregate while replacing the rest so a settlement with more than 200 reports is not undercounted.
+export function mergeSettlementPayments(indexPayments, detailPayments) {
+  return { ...detailPayments, reportedCount: indexPayments?.reportedCount ?? detailPayments?.reportedCount };
+}
+
+async function loadSettlementIndex(ctx) {
+  return loadAllPages(async (offset, limit) => {
+    const { data } = await ctx.api.request('GET', `/api/provider/settlements?limit=${limit}&offset=${offset}`, { auth: true });
     return data;
   });
 }
@@ -1578,34 +1683,25 @@ async function money(ctx) {
     });
   }
 
-  const [allPackages, bankCard] = await Promise.all([loadAllPackages(ctx), bankAccountCard(ctx)]);
-  const ownedPackages = allPackages.filter((p) => p.status !== 'OPEN');
-  const pkgDetails = await Promise.all(
-    ownedPackages.map((p) => ctx.api.request('GET', `/api/packages/${p.id}`, { auth: true })
-      .then((res) => res.data?.package)
-      .catch((err) => {
-        if (err instanceof ApiError && err.status === 404) return null;
-        throw err;
-      })),
-  );
+  const [index, bankCard] = await Promise.all([loadSettlementIndex(ctx), bankAccountCard(ctx)]);
+  const requestedId = ctx.params.id ? ctx.params.id.toLowerCase() : null;
 
   const bookingMeta = new Map();
-  for (const pkg of pkgDetails) {
-    if (!pkg || !Array.isArray(pkg.bookingIds)) continue;
-    for (const bid of pkg.bookingIds) {
-      if (!bookingMeta.has(bid)) {
-        bookingMeta.set(bid, pkg);
-      }
-    }
-  }
+  const settlements = index.map((row) => {
+    bookingMeta.set(row.bookingId, { id: row.packageId, locality: row.packageLocality, status: row.packageStatus });
+    return {
+      bookingId: row.bookingId,
+      acceptanceData: { acceptance: row.acceptance, permissions: row.permissions },
+      paymentsData: { payments: [], summary: row.paymentSummary, reportedCount: row.reportedCount },
+    };
+  });
 
-  const requestedId = ctx.params.id ? ctx.params.id.toLowerCase() : null;
   if (requestedId && !bookingMeta.has(requestedId)) {
     bookingMeta.set(requestedId, null);
+    settlements.push({ bookingId: requestedId, acceptanceData: null, paymentsData: null });
   }
 
-  const bookingIds = Array.from(bookingMeta.keys());
-  if (!bookingIds.length) {
+  if (!settlements.length) {
     return h('div', { class: 'stack' },
       ui.screenHead({ title: 'Nghiệm thu và tiền', sub: 'Chưa có đơn được giao' }),
       ui.note({
@@ -1621,36 +1717,25 @@ async function money(ctx) {
       }));
   }
 
-  const settlements = [];
-  for (const bid of bookingIds) {
-    try {
-      const s = await fetchBookingSettlement(ctx, bid);
-      settlements.push(s);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        if (bid === requestedId) {
-          if (!ctx.stale()) ui.clearToasts();
-          return ui.empty({
-            icon: 'magnifying-glass',
-            title: 'Không tìm thấy đơn hoặc không thuộc gói bạn nhận',
-            action: ui.button({ label: 'Về danh sách Tiền', href: ctx.url('chu-may', 'P-07') }),
-          });
-        }
-      } else {
-        throw err;
-      }
-    }
-  }
-
-  if (!settlements.length) {
+  const notFound = () => {
+    if (!ctx.stale()) ui.clearToasts();
     return ui.empty({
-      icon: 'hand-coins',
-      title: 'Chưa có đơn nào thuộc phạm vi theo dõi',
-      action: ui.button({ label: 'Về bảng tin gói việc', href: ctx.url('chu-may', 'P-01') }),
+      icon: 'magnifying-glass',
+      title: 'Không tìm thấy đơn hoặc không thuộc gói bạn nhận',
+      action: ui.button({ label: 'Về danh sách Tiền', href: ctx.url('chu-may', 'P-07') }),
     });
-  }
+  };
 
   const selected = (requestedId ? settlements.find((s) => s.bookingId === requestedId) : null) || settlements[0];
+  try {
+    const detail = await fetchBookingSettlement(ctx, selected.bookingId);
+    selected.paymentsData = mergeSettlementPayments(selected.paymentsData, detail.paymentsData);
+    selected.acceptanceData = detail.acceptanceData;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return notFound();
+    throw err;
+  }
+
   const acceptanceEvCard = await acceptanceEvidenceCard(ctx, selected.bookingId, {
     title: 'Ảnh hồ sơ nghiệm thu',
     subtitle: 'Ảnh bổ trợ hiện trường; không phải bằng chứng thanh toán.',
@@ -1666,7 +1751,9 @@ async function money(ctx) {
       totalConfirmed += BigInt(sum.confirmedVnd);
     }
     const pays = Array.isArray(s.paymentsData?.payments) ? s.paymentsData.payments : [];
-    totalReportedCount += pays.filter((p) => p.status === 'REPORTED').length;
+    totalReportedCount += Number.isInteger(s.paymentsData?.reportedCount)
+      ? s.paymentsData.reportedCount
+      : pays.filter((p) => p.status === 'REPORTED').length;
     if (s.acceptanceData?.acceptance && !s.acceptanceData.acceptance.agreed) {
       waitingAcceptanceCount += 1;
     }
@@ -1781,7 +1868,9 @@ async function money(ctx) {
               label: 'Thanh toán thêm',
               align: 'r',
               render: (s) => {
-                const rep = (s.paymentsData?.payments || []).filter((p) => p.status === 'REPORTED').length;
+                const rep = Number.isInteger(s.paymentsData?.reportedCount)
+                  ? s.paymentsData.reportedCount
+                  : (s.paymentsData?.payments || []).filter((p) => p.status === 'REPORTED').length;
                 return h('div', { class: 'stack-sm' },
                   h('span', null, formatVnd(s.paymentsData?.summary?.confirmedVnd || '0')),
                   rep > 0 ? ui.badge(`${rep} chờ`, 'warn') : null);
@@ -1889,20 +1978,51 @@ async function money(ctx) {
 
 /* ---------- P-08: Tuyển thợ ---------- */
 
-// Điều khoản tin tuyển dùng chung cho P-08 (danh sách tin) và P-09 (chi tiết ứng viên).
+// Điều khoản tin tuyển dùng chung cho P-08/H-10 (danh sách tin) và P-09/H-11 (chi tiết ứng viên).
 function jobTermsText(j) {
-  const wage = j.wageType ? ({ PER_HA: 'Theo ha', PER_SHIFT: 'Theo ca', NEGOTIABLE: 'Thỏa thuận' }[j.wageType] || '') : 'Chưa nêu tiền công';
-  const amount = j.wageAmountVnd ? ` · ${formatVnd(j.wageAmountVnd)}` : '';
+  const wage = j.wageType ? (WAGE_TYPE_LABEL[j.wageType] || j.wageType) : 'Chưa nêu tiền công';
+  const amount = j.wageAmountVnd ? ` · ${formatVnd(j.wageAmountVnd)}${WAGE_UNIT_LABEL[j.wageType] || ''}` : '';
+  const hours = j.wageType === 'PER_SHIFT' && j.shiftHours ? ` · ${j.shiftHours} giờ/ca` : '';
   const machine = j.machineType ? ` · ${MACHINE_TYPE_LABEL[j.machineType] || j.machineType}` : '';
-  return `${wage}${amount}${machine}`;
+  return `${wage}${amount}${hours}${machine}`;
 }
 
 function jobSkillsText(j) {
   return (j.requiredSkills || []).length ? `Kỹ năng: ${j.requiredSkills.join(', ')}` : null;
 }
 
+// AC-OP-03 rows: schedule, task, wage with unit or negotiation, pay due, lodging and travel responsibility.
+function jobTermRows(j, windowText) {
+  return [
+    ['Bên tuyển', j.posterRole === 'coop' ? 'Hợp tác xã' : 'Chủ máy'],
+    ['Địa bàn', j.locality],
+    ['Thời gian dự kiến', windowText],
+    ['Nhiệm vụ', j.taskSummary || 'Chưa mô tả'],
+    ['Kinh nghiệm yêu cầu', j.experienceRequirement || 'Chưa nêu'],
+    ['Tiền công', j.wageType === 'NEGOTIABLE' ? 'Thỏa thuận, hai bên chốt khi nhận việc' : jobTermsText(j)],
+    ['Hạn trả công', j.payDueAt ? formatDateTime(j.payDueAt) : 'Chưa nêu'],
+    ['Ăn ở', j.lodgingResponsibility || 'Chưa nêu'],
+    ['Đi lại', j.travelResponsibility || 'Chưa nêu'],
+  ];
+}
+
+function jobStateBadge(j) {
+  return jobExpired(j) ? ['Hết hạn', 'warn'] : (JOB_STATUS_BADGE[j.status] || [j.status, 'outline']);
+}
+
+// AC-OP-10: expired and incomplete postings show state and reason, and nothing is rewritten retroactively.
+function jobStateNotes(j) {
+  const missing = jobMissingTerms(j);
+  return [
+    jobExpired(j) ? ui.note({ tone: 'warn', text: 'Tin đã quá ngày kết thúc nên không nhận ứng tuyển mới. Tin vẫn giữ nguyên để tra cứu lịch sử.' }) : null,
+    missing.length ? ui.note({ tone: 'warn', text: `Tin thiếu thông tin bắt buộc: ${missing.join(', ')}. Tin đã đăng thì điều khoản không sửa được; hãy đóng tin và đăng tin mới đầy đủ.` }) : null,
+  ];
+}
+
 async function recruit(ctx) {
+  const nav = hiringNav(ctx);
   const jobs = await loadMyJobs(ctx);
+  const liveJobs = jobs.filter((j) => j.status === 'OPEN' && !jobExpired(j));
 
   const titleIn = ui.input({ name: 'title', maxlength: 120 });
   titleIn.placeholder = 'Ví dụ: Tuyển 2 thợ lái máy gặt vụ Đông Xuân';
@@ -1911,10 +2031,16 @@ async function recruit(ctx) {
   const capIn = ui.input({ type: 'number', name: 'capacity', inputmode: 'numeric', min: 1, max: 100, step: 1, value: '1' });
   const startIn = ui.input({ type: 'datetime-local', name: 'startLocal' });
   const endIn = ui.input({ type: 'datetime-local', name: 'endLocal' });
-  const wageTypeIn = ui.select({ name: 'wageType', options: [['', 'Chưa nêu'], ['PER_HA', 'Theo ha'], ['PER_SHIFT', 'Theo ca'], ['NEGOTIABLE', 'Thỏa thuận']] });
+  const wageTypeIn = ui.select({ name: 'wageType', options: [['', 'Chọn hình thức'], ['PER_HA', 'Theo ha'], ['PER_SHIFT', 'Theo ca'], ['NEGOTIABLE', 'Thỏa thuận']] });
   const wageAmountIn = ui.input({ type: 'number', name: 'wageAmountVnd', min: 1, step: 1, inputmode: 'numeric' });
-  const machineTypeIn = ui.select({ name: 'machineType', options: [['', 'Không nêu'], ['harvester', 'Máy gặt'], ['tractor', 'Máy kéo'], ['drone', 'Drone']] });
-  const skillsIn = ui.input({ name: 'requiredSkills', maxlength: 1000, placeholder: 'Ví dụ: vận hành máy gặt, bảo dưỡng' });
+  const machineTypeIn = ui.select({ name: 'machineType', options: [['', 'Chọn loại máy'], ['harvester', 'Máy gặt'], ['tractor', 'Máy kéo'], ['drone', 'Drone']] });
+  const skillsIn = ui.input({ name: 'requiredSkills', maxlength: 1000, placeholder: 'Ví dụ: vận hành DC-70, sửa cầu' });
+  const experienceIn = ui.input({ name: 'experienceRequirement', maxlength: 200, placeholder: 'Ví dụ: tối thiểu 2 vụ gặt lúa' });
+  const shiftHoursIn = ui.input({ type: 'number', name: 'shiftHours', inputmode: 'numeric', min: 1, max: 24, step: 1, placeholder: '8' });
+  const taskIn = ui.textarea({ name: 'taskSummary', rows: 3, maxlength: 1000, placeholder: 'Ví dụ: Gặt 1,2 ha lúa OM5451, ruộng khô, có bờ bao' });
+  const payDueIn = ui.input({ type: 'datetime-local', name: 'payDueAtLocal' });
+  const lodgingIn = ui.input({ name: 'lodgingResponsibility', maxlength: 200, placeholder: 'Ví dụ: Bên tuyển hỗ trợ chỗ ở tại xã' });
+  const travelIn = ui.input({ name: 'travelResponsibility', maxlength: 200, placeholder: 'Ví dụ: Thợ tự túc đi lại trong bán kính 10 km' });
 
   const createForm = apiForm({
     fields: [
@@ -1924,11 +2050,17 @@ async function recruit(ctx) {
       ui.field({ label: 'Số lượng thợ cần tuyển', input: capIn, required: true }),
       ui.field({ label: 'Bắt đầu dự kiến', input: startIn, required: true }),
       ui.field({ label: 'Kết thúc dự kiến', input: endIn, required: true }),
-      ui.field({ label: 'Hình thức tiền công', input: wageTypeIn }),
-      ui.field({ label: 'Mức tiền công dự kiến, đồng', hint: 'Để trống nếu chưa thống nhất.', input: wageAmountIn }),
-      ui.field({ label: 'Loại máy cần vận hành', input: machineTypeIn }),
-      ui.field({ label: 'Kỹ năng cần có', hint: 'Phân cách bằng dấu phẩy.', input: skillsIn }),
-      ui.note({ tone: 'info', text: 'Yêu cầu tuyển do chủ máy tự khai, không phải xác nhận chứng chỉ.' }),
+      ui.field({ label: 'Loại máy cần vận hành', input: machineTypeIn, required: true }),
+      ui.field({ label: 'Nhiệm vụ cụ thể', hint: 'Nêu thửa, diện tích, loại lúa và điều kiện ruộng. Tin đã đăng không sửa được.', input: taskIn, required: true }),
+      ui.field({ label: 'Hình thức trả công', hint: 'Chọn Thỏa thuận nếu chưa chốt mức tiền; không hiển thị mức giả định.', input: wageTypeIn, required: true }),
+      ui.field({ label: 'Mức tiền công, đồng', hint: 'Bắt buộc khi trả theo ha hoặc theo ca. 1 ha = 10.000 m².', input: wageAmountIn }),
+      ui.field({ label: 'Số giờ mỗi ca', hint: 'Bắt buộc khi trả theo ca, từ 1 đến 24 giờ.', input: shiftHoursIn }),
+      ui.field({ label: 'Hạn trả công', input: payDueIn, required: true }),
+      ui.field({ label: 'Kinh nghiệm yêu cầu', input: experienceIn, required: true }),
+      ui.field({ label: 'Ăn ở do bên nào chịu', input: lodgingIn, required: true }),
+      ui.field({ label: 'Đi lại do bên nào chịu', input: travelIn, required: true }),
+      ui.field({ label: 'Kỹ năng cần có', hint: 'Không bắt buộc, phân cách bằng dấu phẩy.', input: skillsIn }),
+      ui.note({ tone: 'info', text: 'Yêu cầu tuyển do bên tuyển tự khai, không phải xác nhận chứng chỉ.' }),
     ],
     submitLabel: 'Đăng tin tuyển thợ',
     submitKind: 'primary',
@@ -1941,16 +2073,21 @@ async function recruit(ctx) {
         endLocal: fd.get('endLocal'),
       });
       if (!check.payload) throw new Error(Object.values(check.errors)[0]);
-      const wageType = String(fd.get('wageType') || '') || null;
-      const wageAmountRaw = String(fd.get('wageAmountVnd') || '').trim();
-      const wageAmountVnd = wageAmountRaw ? Number(wageAmountRaw) : null;
-      if (wageAmountRaw && (!Number.isSafeInteger(wageAmountVnd) || wageAmountVnd < 1)) throw new Error('Tiền công phải là số nguyên dương.');
-      if (wageAmountVnd && !['PER_HA', 'PER_SHIFT'].includes(wageType)) throw new Error('Chọn hình thức tiền công theo ha hoặc theo ca.');
-      const machineType = String(fd.get('machineType') || '') || null;
-      const requiredSkills = String(fd.get('requiredSkills') || '').split(',').map((s) => s.trim()).filter(Boolean);
+      const terms = validateJobTermsInput({
+        taskSummary: fd.get('taskSummary'),
+        experienceRequirement: fd.get('experienceRequirement'),
+        shiftHours: fd.get('shiftHours'),
+        lodgingResponsibility: fd.get('lodgingResponsibility'),
+        travelResponsibility: fd.get('travelResponsibility'),
+        payDueAtLocal: fd.get('payDueAtLocal'),
+        wageType: String(fd.get('wageType') || ''),
+        wageAmountVnd: fd.get('wageAmountVnd'),
+        machineType: String(fd.get('machineType') || ''),
+        requiredSkills: fd.get('requiredSkills'),
+      });
+      if (!terms.payload) throw new Error(Object.values(terms.errors)[0]);
       try {
-        return await ctx.api.request('POST', '/api/jobs', { auth: true, body: { ...check.payload, wageType, wageAmountVnd, machineType, requiredSkills } });
-
+        return await ctx.api.request('POST', '/api/jobs', { auth: true, body: { ...check.payload, ...terms.payload } });
       } catch (error) {
         throw withMappedRefusal(error);
       }
@@ -1964,16 +2101,18 @@ async function recruit(ctx) {
   return h('div', { class: 'stack' },
     ui.screenHead({
       title: 'Tuyển thợ',
-      sub: `${jobs.length} tin đã đăng`,
-      actions: [
-        ui.button({ label: 'Thợ của tôi', icon: 'users', kind: 'secondary', href: ctx.url('chu-may', 'P-05') }),
-      ],
+      sub: `${jobs.length} tin đã đăng · bên tuyển: ${nav.posterLabel}`,
+      actions: nav.role === 'chu-may'
+        ? [ui.button({ label: 'Thợ của tôi', icon: 'users', kind: 'secondary', href: ctx.url('chu-may', 'P-05') })]
+        : [],
     }),
     ui.summaryLine([
-      ['Đang tuyển', jobs.filter((j) => j.status === 'OPEN').length],
+      ['Đang tuyển', liveJobs.length],
+      ['Hết hạn', jobs.filter((j) => jobExpired(j)).length],
       ['Tổng ứng viên', jobs.reduce((s, j) => s + (Number(j.applicationCount) || 0), 0)],
       ['Đã nhận việc', jobs.reduce((s, j) => s + (Number(j.acceptedCount) || 0), 0)],
     ]),
+    ui.note({ tone: 'info', text: 'Tin chỉ được đăng khi đủ nhiệm vụ, tiền công kèm đơn vị, hạn trả công và bên chịu ăn ở, đi lại. Hết ngày kết thúc, tin tự hiện trạng thái hết hạn và không nhận ứng tuyển mới.' }),
     h('div', { class: 'split provider-split' },
       ui.card({
         title: 'Tin tuyển của bạn',
@@ -1981,13 +2120,17 @@ async function recruit(ctx) {
           ? ui.list(jobs.map((j) => h('div', { class: 'stack-sm' },
             h('div', { class: 'row row--between' },
               h('strong', null, j.title),
-              ui.badge(...(JOB_STATUS_BADGE[j.status] || [j.status, 'outline']))),
+              ui.badge(...jobStateBadge(j))),
             h('div', { class: 'small muted' }, `${j.locality} · ${formatWindow(j.startAt, j.endAt)}`),
             h('div', { class: 'small muted' }, jobTermsText(j)),
+            h('div', { class: 'small muted' }, `Hạn trả công: ${j.payDueAt ? formatDateTime(j.payDueAt) : 'chưa nêu'} · Ăn ở: ${j.lodgingResponsibility || 'chưa nêu'} · Đi lại: ${j.travelResponsibility || 'chưa nêu'}`),
+            h('div', { class: 'small muted' }, `Kinh nghiệm: ${j.experienceRequirement || 'chưa nêu'}`),
+            j.taskSummary ? h('div', { class: 'small' }, `Nhiệm vụ: ${j.taskSummary}`) : null,
             jobSkillsText(j) ? h('div', { class: 'small muted' }, jobSkillsText(j)) : null,
             h('div', { class: 'small' }, `Đã nhận: ${j.acceptedCount}/${j.capacity} · Ứng viên: ${j.applicationCount}`),
+            ...jobStateNotes(j),
             h('div', { class: 'btn-row' },
-              ui.button({ label: `Xem ứng viên (${j.applicationCount})`, size: 'sm', kind: 'primary', href: ctx.url('chu-may', 'P-09', { id: j.id }) }),
+              ui.button({ label: `Xem ứng viên (${j.applicationCount})`, size: 'sm', kind: 'primary', href: ctx.url(nav.role, nav.detail, { id: j.id }) }),
               j.status === 'OPEN'
                 ? pButton({
                   label: 'Đóng tin',
@@ -2018,19 +2161,160 @@ async function recruit(ctx) {
 
 /* ---------- P-09: Ứng viên và đề nghị ---------- */
 
+// Employer side of the accepted offer: amend terms (both consents), start, complete, report the manual transfer, review.
+// Shape follows GET /api/offers/:id; a pending amendment keeps the previous effective version in force.
+function providerOfferJourney(ctx, offer, reviews) {
+  if (!offer || offer.status !== 'ACCEPTED') return null;
+  const work = offer.work || {};
+  const payment = work.payment || null;
+  const terms = offer.terms || null;
+  const values = terms?.values || {};
+  const pending = Boolean(terms && !terms.effective);
+  const wage = values.wageType === 'NEGOTIABLE'
+    ? 'Thỏa thuận, hai bên chốt trực tiếp'
+    : `${WAGE_TYPE_LABEL[values.wageType] || 'Chưa nêu'}${values.wageAmountVnd ? ` · ${formatVnd(values.wageAmountVnd)}${WAGE_UNIT_LABEL[values.wageType] || ''}` : ''}${values.wageType === 'PER_SHIFT' && values.shiftHours ? ` · ${values.shiftHours} giờ/ca` : ''}`;
+
+  const nodes = [
+    ui.kv([
+      ['Điều khoản', terms ? `Bản ${terms.version}${terms.effective ? ' · hai bên đã đồng ý' : ' · chờ thợ xác nhận'}` : 'Chưa có bản điều khoản'],
+      ['Tiền công', wage],
+      ['Hạn trả công', values.payDueAt ? formatDateTime(values.payDueAt) : 'Chưa nêu'],
+      ['Nhiệm vụ', values.taskSummary || 'Chưa mô tả'],
+      ['Kinh nghiệm yêu cầu', values.experienceRequirement || 'Chưa nêu'],
+      ['Ăn ở', values.lodgingResponsibility || 'Chưa nêu'],
+      ['Đi lại', values.travelResponsibility || 'Chưa nêu'],
+      ['Bắt đầu', work.startedAt ? 'Cả hai đã xác nhận' : work.operatorStartedAt ? 'Thợ đã xác nhận, chờ bạn' : work.providerStartedAt ? 'Bạn đã xác nhận, chờ thợ' : 'Chưa bắt đầu'],
+      ['Hoàn thành', work.completedAt ? `Đã ghi hoàn thành${work.completionNote ? `: ${work.completionNote}` : ''}` : 'Chưa'],
+      ['Tiền công', payment
+        ? (payment.confirmedAt ? `Thợ đã xác nhận nhận ${formatVnd(payment.amountVnd)}` : `Đã báo chuyển ${formatVnd(payment.amountVnd)}, chờ thợ xác nhận`)
+        : 'Chưa báo chuyển tiền'],
+    ]),
+    pending
+      ? ui.note({ tone: 'warn', text: `Bản điều khoản ${terms.version} chưa có hiệu lực cho tới khi thợ xác nhận. Chưa bắt đầu công việc được.` })
+      : null,
+  ];
+
+  if (!work.startedAt) {
+    nodes.push(pButton({
+      label: 'Xác nhận bắt đầu công việc',
+      icon: 'play',
+      kind: 'secondary',
+      run: () => ctx.api.request('POST', `/api/offers/${offer.id}/work/start`, { auth: true, body: {} }),
+      okText: 'Đã xác nhận bắt đầu',
+      onDone: () => ctx.rerender(),
+    }));
+  }
+
+  if (work.startedAt && !work.completedAt) {
+    nodes.push(apiForm({
+      fields: [ui.field({ label: 'Ghi chú hoàn thành (không bắt buộc)', input: ui.textarea({ name: 'note', maxlength: MAX_TEXT }) })],
+      submitLabel: 'Ghi hoàn thành công việc',
+      submitKind: 'secondary',
+      async run(fd) {
+        const note = String(fd.get('note') || '').trim();
+        try {
+          return await ctx.api.request('POST', `/api/offers/${offer.id}/work/complete`, { auth: true, body: note ? { note } : {} });
+        } catch (error) {
+          throw withMappedRefusal(error);
+        }
+      },
+      onDone() { ctx.toast('Đã ghi hoàn thành', 'ok'); ctx.rerender(); },
+    }));
+  }
+
+  if (work.completedAt && !payment) {
+    nodes.push(apiForm({
+      fields: [
+        ui.note({ tone: 'info', text: 'Chỉ ghi nhận khoản bạn đã chuyển ngoài ứng dụng. Nền tảng không giữ tiền và không đối soát ngân hàng; thợ xác nhận nhận tiền riêng.' }),
+        ui.field({ label: 'Số tiền đã chuyển, đồng', input: ui.input({ name: 'amountVnd', inputmode: 'numeric', maxlength: 15, placeholder: 'Ví dụ: 1200000' }), required: true }),
+      ],
+      submitLabel: 'Báo đã chuyển tiền',
+      submitKind: 'primary',
+      async run(fd) {
+        const amountVnd = String(fd.get('amountVnd') || '').trim();
+        if (!/^[1-9][0-9]{0,14}$/.test(amountVnd)) throw new Error('Nhập số tiền là số nguyên dương, không có dấu phân cách.');
+        try {
+          return await ctx.api.request('POST', `/api/offers/${offer.id}/pay/report`, { auth: true, body: { amountVnd } });
+        } catch (error) {
+          throw withMappedRefusal(error);
+        }
+      },
+      onDone() { ctx.toast('Đã báo chuyển tiền, chờ thợ xác nhận', 'ok'); ctx.rerender(); },
+    }));
+  }
+
+  nodes.push(reviewsSection(ctx, offer, reviews, 'provider'));
+
+  if (terms && !pending) {
+    nodes.push(h('details', { class: 'stack-sm' },
+      h('summary', { class: 'small muted' }, 'Sửa điều khoản đã thỏa thuận (cần thợ xác nhận lại)'),
+      apiForm({
+        fields: [
+          ui.note({ tone: 'info', text: 'Mỗi lần sửa tạo một bản điều khoản mới. Bản đang có hiệu lực vẫn giữ nguyên cho tới khi cả hai bên xác nhận bản mới.' }),
+          ui.field({ label: 'Nhiệm vụ', input: ui.textarea({ name: 'taskSummary', rows: 3, maxlength: 1000, value: values.taskSummary || '' }), required: true }),
+          ui.field({ label: 'Mức tiền công, đồng', hint: 'Để trống nếu trả theo thỏa thuận.', input: ui.input({ name: 'wageAmountVnd', type: 'number', min: 1, step: 1, inputmode: 'numeric', value: values.wageAmountVnd || '' }) }),
+          values.wageType === 'PER_SHIFT'
+            ? ui.field({ label: 'Số giờ mỗi ca', input: ui.input({ name: 'shiftHours', type: 'number', min: 1, max: 24, step: 1, inputmode: 'numeric', value: values.shiftHours || '' }), required: true })
+            : null,
+          ui.field({ label: 'Kinh nghiệm yêu cầu', input: ui.input({ name: 'experienceRequirement', maxlength: 200, value: values.experienceRequirement || '' }), required: true }),
+          ui.field({ label: 'Hạn trả công', input: ui.input({ name: 'payDueAtLocal', type: 'datetime-local' }), required: true }),
+          ui.field({ label: 'Ăn ở do bên nào chịu', input: ui.input({ name: 'lodgingResponsibility', maxlength: 200, value: values.lodgingResponsibility || '' }), required: true }),
+          ui.field({ label: 'Đi lại do bên nào chịu', input: ui.input({ name: 'travelResponsibility', maxlength: 200, value: values.travelResponsibility || '' }), required: true }),
+        ],
+        submitLabel: 'Gửi bản điều khoản mới',
+        submitKind: 'secondary',
+        async run(fd) {
+          const terms2 = validateJobTermsInput({
+            taskSummary: fd.get('taskSummary'),
+            experienceRequirement: fd.get('experienceRequirement'),
+            shiftHours: fd.get('shiftHours') ?? values.shiftHours,
+            lodgingResponsibility: fd.get('lodgingResponsibility'),
+            travelResponsibility: fd.get('travelResponsibility'),
+            payDueAtLocal: fd.get('payDueAtLocal'),
+            wageType: values.wageType,
+            wageAmountVnd: fd.get('wageAmountVnd'),
+            machineType: values.machineType,
+            requiredSkills: (values.requiredSkills || []).join(', '),
+          });
+          if (!terms2.payload) throw new Error(Object.values(terms2.errors)[0]);
+          const body = {
+            taskSummary: terms2.payload.taskSummary,
+            experienceRequirement: terms2.payload.experienceRequirement,
+            shiftHours: terms2.payload.shiftHours,
+            payDueAt: terms2.payload.payDueAt,
+            lodgingResponsibility: terms2.payload.lodgingResponsibility,
+            travelResponsibility: terms2.payload.travelResponsibility,
+          };
+          const amountRaw = String(fd.get('wageAmountVnd') || '').trim();
+          if (amountRaw) body.wageAmountVnd = Number(amountRaw);
+          try {
+            return await ctx.api.request('POST', `/api/offers/${offer.id}/terms`, { auth: true, body });
+          } catch (error) {
+            throw withMappedRefusal(error);
+          }
+        },
+        onDone() { ctx.toast('Đã gửi bản điều khoản mới, chờ thợ xác nhận', 'ok'); ctx.rerender(); },
+      })));
+  }
+
+  return h('div', { class: 'stack-sm' }, nodes);
+}
+
 async function applicantsScreen(ctx) {
+  const nav = hiringNav(ctx);
   if (ctx.params.id && !isUuid(ctx.params.id)) {
     return ui.empty({
       icon: 'magnifying-glass',
       title: 'Không tìm thấy tin tuyển',
       text: 'Mã tin tuyển không hợp lệ.',
-      action: ui.button({ label: 'Về Tuyển thợ', href: ctx.url('chu-may', 'P-08') }),
+      action: ui.button({ label: 'Về Tuyển thợ', href: ctx.url(nav.role, nav.list) }),
     });
   }
 
+  // /api/dispatch/operators is provider-only; a coop poster lists applicants without private operator names.
   const [jobs, operatorRows] = await Promise.all([
     loadMyJobs(ctx),
-    loadDispatchOperators(ctx),
+    nav.role === 'chu-may' ? loadDispatchOperators(ctx) : [],
   ]);
   const opNameById = new Map(operatorRows.map((o) => [o.id, o.name]));
 
@@ -2039,7 +2323,7 @@ async function applicantsScreen(ctx) {
       icon: 'megaphone',
       title: 'Bạn chưa đăng tin tuyển thợ nào',
       text: 'Đăng tin tuyển thợ trước để xem danh sách ứng viên và gửi đề nghị.',
-      action: ui.button({ label: 'Tới Tuyển thợ', kind: 'primary', href: ctx.url('chu-may', 'P-08') }),
+      action: ui.button({ label: 'Tới Tuyển thợ', kind: 'primary', href: ctx.url(nav.role, nav.list) }),
     });
   }
 
@@ -2060,18 +2344,37 @@ async function applicantsScreen(ctx) {
       return ui.empty({
         icon: 'magnifying-glass',
         title: 'Tin tuyển không tồn tại hoặc không thuộc tài khoản này',
-        action: ui.button({ label: 'Về Tuyển thợ', href: ctx.url('chu-may', 'P-08') }),
+        action: ui.button({ label: 'Về Tuyển thợ', href: ctx.url(nav.role, nav.list) }),
       });
     }
     throw err;
   }
+
+  // Accepted offers carry the terms/work/payment state; load only those, one authorized read each.
+  const offerById = new Map();
+  const reviewsByOffer = new Map();
+  for (const app of applications) {
+    if (app.activeOffer?.status !== 'ACCEPTED') continue;
+    try {
+      const [offerRes, reviewRes] = await Promise.all([
+        ctx.api.request('GET', `/api/offers/${app.activeOffer.id}`, { auth: true }),
+        ctx.api.request('GET', `/api/offers/${app.activeOffer.id}/reviews`, { auth: true }),
+      ]);
+      offerById.set(app.activeOffer.id, offerRes.data?.offer ?? null);
+      reviewsByOffer.set(app.activeOffer.id, Array.isArray(reviewRes.data?.items) ? reviewRes.data.items : []);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      offerById.set(app.activeOffer.id, null);
+    }
+  }
+  if (ctx.stale()) return h('div');
 
   const jobSwitcher = jobs.length > 1
     ? ui.select({
       name: 'jobId',
       value: selectedJob.id,
       options: jobs.map((j) => [j.id, `${j.title} (${j.applicationCount} ứng viên)`]),
-      on: { change(e) { ctx.go(ctx.url('chu-may', 'P-09', { id: e.target.value })); } },
+      on: { change(e) { ctx.go(ctx.url(nav.role, nav.detail, { id: e.target.value })); } },
     })
     : null;
 
@@ -2080,7 +2383,7 @@ async function applicantsScreen(ctx) {
       title: 'Ứng viên và đề nghị',
       sub: selectedJob.title,
       actions: [
-        ui.button({ label: 'Về Tuyển thợ', icon: 'arrow-left', kind: 'ghost', href: ctx.url('chu-may', 'P-08') }),
+        ui.button({ label: 'Về Tuyển thợ', icon: 'arrow-left', kind: 'ghost', href: ctx.url(nav.role, nav.list) }),
         selectedJob.status === 'OPEN'
           ? pButton({
             label: 'Đóng tin',
@@ -2099,17 +2402,18 @@ async function applicantsScreen(ctx) {
     }),
     jobSwitcher ? ui.field({ label: 'Chọn tin tuyển', input: jobSwitcher }) : null,
     ui.summaryLine([
-      ['Trạng thái tin', selectedJob.status === 'OPEN' ? 'Đang tuyển' : 'Đã đóng'],
+      ['Trạng thái tin', jobExpired(selectedJob) ? 'Hết hạn' : (selectedJob.status === 'OPEN' ? 'Đang tuyển' : 'Đã đóng')],
       ['Đã nhận việc', `${selectedJob.acceptedCount}/${selectedJob.capacity}`],
       ['Tổng ứng viên', applications.length],
     ]),
     ui.card({
       title: selectedJob.title,
       subtitle: `${selectedJob.locality} · ${formatWindow(selectedJob.startAt, selectedJob.endAt)}`,
-      actions: ui.badge(...(JOB_STATUS_BADGE[selectedJob.status] || [selectedJob.status, 'outline'])),
+      actions: ui.badge(...jobStateBadge(selectedJob)),
       body: h('div', { class: 'stack-sm' },
-        h('div', { class: 'small muted' }, jobTermsText(selectedJob)),
+        ui.kv(jobTermRows(selectedJob, formatWindow(selectedJob.startAt, selectedJob.endAt))),
         jobSkillsText(selectedJob) ? h('div', { class: 'small muted' }, jobSkillsText(selectedJob)) : null,
+        ...jobStateNotes(selectedJob),
         applications.length
         ? ui.list(applications.map((app) => {
           const statusKey = applicationStatusKey(app);
@@ -2128,6 +2432,9 @@ async function applicantsScreen(ctx) {
                 offerBadge && statusKey !== 'ACCEPTED' ? ui.badge(...offerBadge) : null)),
             app.note ? h('p', { class: 'small' }, `Lời nhắn: ${app.note}`) : h('p', { class: 'small muted' }, 'Không có lời nhắn kèm theo.'),
             h('div', { class: 'small muted' }, `Ứng tuyển lúc ${formatDateTime(app.createdAt)}`),
+            jobExpired(selectedJob) && canOffer
+              ? ui.note({ tone: 'warn', text: 'Tin đã quá ngày kết thúc nên không nhận đơn ứng tuyển mới. Đơn đã có vẫn gửi đề nghị và xử lý tiếp được.' })
+              : null,
             canOffer
               ? pButton({
                 label: 'Gửi đề nghị nhận việc',
@@ -2143,7 +2450,8 @@ async function applicantsScreen(ctx) {
                 onDone: () => ctx.rerender(),
               })
               : null,
-            statusKey === 'ACCEPTED'
+            providerOfferJourney(ctx, offerById.get(app.activeOffer?.id), reviewsByOffer.get(app.activeOffer?.id) || []),
+            statusKey === 'ACCEPTED' && nav.role === 'chu-may'
               ? ui.link('Thợ đã sẵn sàng, xem trong Thợ của tôi', ctx.url('chu-may', 'P-05'), 'caret-right')
               : null);
         }))
@@ -2348,6 +2656,64 @@ async function disputeScreen(ctx) {
         }),
         disputeEvCard)));
 }
+
+// Owner decision: both sides must independently record completion before reviews unlock.
+// Receipt of money is displayed separately and never gates a review. Until the server exposes the two split
+// markers (`providerCompletedAt` / `operatorCompletedAt`), the single `completedAt` marker is read as both.
+export function completionState(work) {
+  if (!work) return { providerDone: false, operatorDone: false, started: false };
+  const started = Boolean(work.startedAt);
+  const hasSplit = Object.hasOwn(work, 'providerCompletedAt') || Object.hasOwn(work, 'operatorCompletedAt');
+  const providerDone = hasSplit ? Boolean(work.providerCompletedAt) : Boolean(work.completedAt);
+  const operatorDone = hasSplit ? Boolean(work.operatorCompletedAt) : Boolean(work.completedAt);
+  return { providerDone, operatorDone, started };
+}
+
+export function reviewsUnlocked(work) {
+  const state = completionState(work);
+  return state.providerDone && state.operatorDone;
+}
+
+// One card per offer, reused by the employer and the worker screen: lists both participants' reviews from the
+// single GET /api/offers/:id/reviews response already loaded, and offers the caller's own form once.
+export function reviewsSection(ctx, offer, reviews, party) {
+  if (!offer || !reviewsUnlocked(offer.work)) return null;
+  const rows = Array.isArray(reviews) ? reviews : [];
+  const mine = rows.find((row) => row.authorParty === party);
+  const list = rows.length
+    ? ui.list(rows.map((row) => h('div', { class: 'stack-sm' },
+      h('strong', null, `${row.authorParty === 'provider' ? 'Bên tuyển' : 'Thợ lái'} đánh giá ${row.rating}/5`),
+      row.comment ? h('p', { class: 'small' }, row.comment) : null)))
+    : h('p', { class: 'small muted' }, 'Chưa bên nào gửi đánh giá.');
+  return ui.card({
+    title: 'Đánh giá hai chiều',
+    subtitle: 'Mở sau khi cả hai bên xác nhận hoàn thành công việc. Tình trạng nhận tiền hiển thị riêng ở mục tiền công; điểm thấp không tự động trừ tiền hay phạt.',
+    body: h('div', { class: 'stack-sm' },
+      list,
+      mine
+        ? ui.note({ tone: 'info', text: `Bạn đã đánh giá ${mine.rating}/5.` })
+        : apiForm({
+          fields: [
+            ui.field({ label: party === 'provider' ? 'Điểm cho thợ' : 'Điểm cho bên tuyển', input: ui.select({ name: 'rating', options: [['5', '5 - Rất tốt'], ['4', '4 - Tốt'], ['3', '3 - Bình thường'], ['2', '2 - Chưa tốt'], ['1', '1 - Kém']] }) }),
+            ui.field({ label: 'Nhận xét (không bắt buộc)', input: ui.textarea({ name: 'comment', maxlength: 1000 }) }),
+          ],
+          submitLabel: 'Gửi đánh giá',
+          submitKind: 'secondary',
+          async run(fd) {
+            const comment = String(fd.get('comment') || '').trim();
+            try {
+              return await ctx.api.request('POST', `/api/offers/${offer.id}/reviews`, { auth: true, body: { rating: Number(fd.get('rating')), ...(comment ? { comment } : {}) } });
+            } catch (error) {
+              throw withMappedRefusal(error);
+            }
+          },
+          onDone() { ctx.toast('Đã gửi đánh giá', 'ok'); ctx.rerender(); },
+        })),
+  });
+}
+
+// The coop hiring screens (H-10/H-11) in coop.js reuse these two renderers so one workspace serves both posters.
+export { recruit, applicantsScreen };
 
 export const screens = [
   { code: 'P-01', title: 'Bảng tin gói việc', render: feed },

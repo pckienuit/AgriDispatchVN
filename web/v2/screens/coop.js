@@ -6,6 +6,8 @@ import { coopDepositCallCard } from './deposits.js';
 import { pinMap } from './field-map.js';
 import { telemetryCard } from './local-monitoring.js';
 import { inspectionEvidenceCard, shiftEvidenceCard } from '../kit/evidence-upload.js';
+// H-10/H-11 reuse the machine-owner hiring workspace; it posts as `coop` because the account holds that role.
+import { recruit as hiringRecruit, applicantsScreen as hiringApplicants } from './provider.js';
 
 const h = ui.h;
 
@@ -2622,4 +2624,6 @@ export const screens = [
   { code: 'H-06', title: 'Giám sát hiện trường', render: shiftsScreen },
   { code: 'H-07', title: 'Sự cố', render: postponementScreen },
   { code: 'H-08', title: 'Hòa giải', render: mediationScreen },
+  { code: 'H-10', title: 'Tuyển thợ', render: hiringRecruit },
+  { code: 'H-11', title: 'Ứng viên và đề nghị', render: hiringApplicants },
 ];

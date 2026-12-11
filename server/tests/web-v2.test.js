@@ -44,7 +44,7 @@ test('url builds hashes that parse back and drops empty params', () => {
 
 test('login return route preserves internal screen params and rejects unknown or external targets', () => {
   assert.equal(safeNext('/nong-dan/f-06?giong=OM+5451&__proto__=x', registry), '#/nong-dan/F-06?giong=OM+5451');
-  for (const value of ['https://example.test/', '//nong-dan/F-06', '/nong-dan/A-01', '/htx/H-10', '/chung/C-01']) {
+  for (const value of ['https://example.test/', '//nong-dan/F-06', '/nong-dan/A-01', '/htx/H-12', '/chung/C-01']) {
     assert.equal(safeNext(value, registry), null, value);
   }
 });
@@ -68,10 +68,12 @@ test('nav hides screens that are not built and marks child screens current', () 
   for (const role of ROLES) for (const [, , code] of NAV[role.slug]) assert.ok(codeAllowedInRole(code, role.slug), `${role.slug} ${code}`);
 });
 
-test('router registry includes all 54 reference screens (52 demo plus public C-05, C-06) with titles and renderers', async () => {
+// 54 reference screens (52 demo plus public C-05, C-06) plus 2 HTX hiring extensions H-10, H-11 = 56 registry rows.
+// The extensions are recorded as additions in docs/ui-demo-v2-screens.md; no original Figma row is rewritten.
+test('router registry exactly matches the inventory: 54 reference screens plus 2 HTX hiring extensions (56 rows)', async () => {
   const inventory = await readFile(new URL('../../docs/ui-demo-v2-screens.md', import.meta.url), 'utf8');
   const expected = [...inventory.matchAll(/^\| ([CFPOHA]-\d{2}) \|/gm)].map((match) => match[1]);
-  assert.equal(expected.length, 54, '52 demo screens plus public C-05, C-06');
+  assert.equal(expected.length, 56, '54 reference screens plus coop hiring extensions H-10, H-11');
   assert.deepEqual([...registry.keys()].sort(), expected.sort());
   for (const [code, screen] of registry) {
     assert.equal(screen.code, code);

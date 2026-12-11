@@ -1,6 +1,8 @@
-# Đối chiếu 54 màn hình ứng dụng v2
+# Đối chiếu 56 màn hình ứng dụng v2
 
 Nguồn demo: agri-rent-demo.vercel.app (khớp commit 0ff353c). Sản phẩm: AgriDispatchVN nhánh cloud/is402-2026-11-24, commit af69cc5. Ngày đối chiếu 19/11/2026.
+
+H-10 và H-11 không có trong 52 màn demo: thêm cho phụ lục SRS UC-OP-01 khi HTX cũng được đăng tin tuyển thợ. Hai màn dùng chung khung việc với P-08/P-09, gọi đúng API tuyển dụng hiện có.
 
 | Mã | Vai trò | Lõi | Màn | Yêu cầu | Số trạng thái | Phân loại | UI sản phẩm hiện có | Ghi chú |
 |---|---|---|---|---|---|---|---|---|
@@ -52,6 +54,8 @@ Nguồn demo: agri-rent-demo.vercel.app (khớp commit 0ff353c). Sản phẩm: A
 | H-07 | htx |  | Sự cố | Userflow 5.1, Userflow 5.2 | 2 | Có API, port giao diện | Dời lịch có đồng thuận | Theo quy tắc 18/11: dời cả gói trước khi ca bắt đầu. |
 | H-08 | htx |  | Hòa giải | FR-27 | 2 | Chưa có, cần Kiên quyết | Không có (admin độc lập hòa giải) | Demo cho HTX hòa giải cấp 1. |
 | H-09 | htx |  | Hoa hồng theo kỳ đối soát | FR-25 | 1 | Chưa có, cần Kiên quyết | Không có | Hoa hồng HTX là giả định, chưa duyệt. |
+| H-10 | htx |  | Tuyển thợ | UC-OP-01 | 4 | Có API, port giao diện | #/htx/H-10 | HTX đăng tin với `poster_role=coop`; cùng khung P-08. Tin chỉ đăng khi đủ nhiệm vụ, tiền công kèm đơn vị, hạn trả công, ăn ở, đi lại. |
+| H-11 | htx |  | Ứng viên và đề nghị | UC-OP-01 AC-OP-05..08 | 6 | Có API, port giao diện | #/htx/H-11?id= | Xem ứng viên, gửi đề nghị, sửa điều khoản, xác nhận bắt đầu/hoàn thành, báo chuyển tiền và đánh giá. Cùng khung P-09. |
 | A-01 | quan-tri |  | Duyệt hồ sơ | FR-02, FR-03, FR-04 | 2 | Có API, port giao diện | #admin/roles | Sản phẩm duyệt vai trò; demo duyệt hồ sơ máy, thợ, HTX. |
 | A-02 | quan-tri |  | Địa bàn HTX | FR-04 | 2 | Chưa có, cần Kiên quyết | Không có | Gắn với H-01, giới hạn 3 HTX mỗi xã. |
 | A-03 | quan-tri |  | Trọng tài cấp 2 | FR-28 | 1 | Có API, port giao diện | Hàng chờ hòa giải của admin | Không có chế tài trừ điểm, khóa tài khoản. |

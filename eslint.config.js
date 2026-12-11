@@ -15,7 +15,7 @@ export default [
   {
     files: ['server/tests/browser-v2/*.mjs'],
     languageOptions: {
-      globals: { process: 'readonly', console: 'readonly', fetch: 'readonly', setTimeout: 'readonly', WebSocket: 'readonly', Buffer: 'readonly', AbortSignal: 'readonly' },
+      globals: { process: 'readonly', console: 'readonly', fetch: 'readonly', setTimeout: 'readonly', clearTimeout: 'readonly', performance: 'readonly', WebSocket: 'readonly', Buffer: 'readonly', AbortSignal: 'readonly' },
     },
     rules: { eqeqeq: 'error' },
   },

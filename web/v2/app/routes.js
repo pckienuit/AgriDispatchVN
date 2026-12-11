@@ -16,7 +16,7 @@ export const NAV = {
   'nong-dan': [['Trang chính', 'house', 'F-01'], ['Thửa ruộng', 'map-trifold', 'F-02', ['F-03', 'F-04']], ['Đơn', 'clipboard-text', 'F-07', ['F-05', 'F-06', 'F-08', 'F-09', 'F-10', 'F-11', 'F-12', 'F-13', 'F-14', 'F-15']], ['Tài khoản', 'user', 'C-02', ['C-03']]],
   'tho-lai': [['Ca hôm nay', 'tractor', 'O-01', ['O-02', 'O-07']], ['Tìm việc', 'magnifying-glass', 'O-03', ['O-04', 'O-05']], ['Đơn của tôi', 'handshake', 'O-06'], ['Hồ sơ', 'identification-card', 'O-08'], ['Tài khoản', 'user', 'C-02', ['C-03']]],
   'chu-may': [['Gói việc', 'package', 'P-01', ['P-02', 'P-03']], ['Ca máy', 'tractor', 'P-06'], ['Tiền', 'hand-coins', 'P-07', ['P-10']], ['Đội máy', 'wrench', 'P-04'], ['Thợ', 'users', 'P-05'], ['Tuyển thợ', 'megaphone', 'P-08', ['P-09']], ['Tài khoản', 'user', 'C-02', ['C-03']]],
-  htx: [['Tổng quan', 'squares-four', 'H-01'], ['Hàng chờ', 'list-checks', 'H-02', ['H-04']], ['Gom cụm', 'map-trifold', 'H-03', ['H-05']], ['Hiện trường', 'binoculars', 'H-06'], ['Sự cố', 'cloud-rain', 'H-07'], ['Hòa giải', 'scales', 'H-08', ['H-09']], ['Tài khoản', 'user', 'C-02', ['C-03']]],
+  htx: [['Tổng quan', 'squares-four', 'H-01'], ['Hàng chờ', 'list-checks', 'H-02', ['H-04']], ['Gom cụm', 'map-trifold', 'H-03', ['H-05']], ['Hiện trường', 'binoculars', 'H-06'], ['Sự cố', 'cloud-rain', 'H-07'], ['Hòa giải', 'scales', 'H-08', ['H-09']], ['Tuyển thợ', 'megaphone', 'H-10', ['H-11']], ['Tài khoản', 'user', 'C-02', ['C-03']]],
   'quan-tri': [['Duyệt hồ sơ', 'seal-check', 'A-01'], ['Trọng tài', 'gavel', 'A-03'], ['Tuân thủ', 'shield-check', 'A-05'], ['Địa bàn HTX', 'map-pin', 'A-02'], ['Tham số', 'gear', 'A-04'], ['Báo cáo tin', 'flag', 'A-06'], ['Tài khoản', 'user', 'C-02', ['C-03']]],
   chung: [],
 };
