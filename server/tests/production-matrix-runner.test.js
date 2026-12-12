@@ -122,6 +122,7 @@ test('SUITE_SETS.all includes all runnable browser-v2 suites including lane addi
     'server/tests/browser-v2/evidence-context-ui.test.mjs',
     'server/tests/browser-v2/deposit-lifecycle-timer.test.mjs',
     'server/tests/browser-v2/realtime-ui.test.mjs',
+    'server/tests/browser-v2/realtime-offline.test.mjs',
     'server/tests/browser-v2/service-management.test.mjs',
   ]) {
     assert.equal(SUITE_SETS.all.includes(laneSuite), true, `SUITE_SETS.all missing ${laneSuite}`);

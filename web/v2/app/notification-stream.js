@@ -414,7 +414,8 @@ export function createNotificationStream({
         closeSource();
         scheduleReconnect(expectedGen);
       } else {
-        status = 'reconnecting';
+        // The native EventSource keeps retrying while offline; do not hide the offline state behind "reconnecting".
+        status = globalThis.navigator?.onLine === false ? 'offline' : 'reconnecting';
         emitChange();
       }
     });

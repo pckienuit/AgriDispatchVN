@@ -310,6 +310,22 @@ test('notification stream bounds memory, stops reconnect on 401, and updates top
   assert.equal(instances.length, 1, 'no new EventSource after 401');
 });
 
+test('a native retry while the browser is offline keeps the offline status', async (t) => {
+  const { FakeEventSource, instances } = makeFakeEventSourceFactory();
+  const api = { async request() { return { status: 200, data: { items: [], limit: 20, offset: 0, unreadCount: 0 } }; } };
+  const stream = createNotificationStream({ api, EventSourceImpl: FakeEventSource, BroadcastChannelImpl: null, baseDelayMs: 5 });
+  Object.defineProperty(globalThis.navigator, 'onLine', { value: true, configurable: true });
+  t.after(() => { stream.destroy(); delete globalThis.navigator.onLine; });
+
+  await stream.syncAccount({ id: USER_A, roles: ['farmer'] });
+  instances[0].open();
+  instances[0].fail();
+  assert.equal(stream.getState().status, 'reconnecting', 'online retry');
+  Object.defineProperty(globalThis.navigator, 'onLine', { value: false, configurable: true });
+  instances[0].fail();
+  assert.equal(stream.getState().status, 'offline', 'offline retry must not show reconnecting');
+});
+
 test('a late 401 for account A cannot reset the stream of account B signed in meanwhile', async (t) => {
   const { FakeEventSource, instances } = makeFakeEventSourceFactory();
   const { ApiError } = await import('../../web/api.js');

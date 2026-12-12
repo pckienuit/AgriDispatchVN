@@ -380,6 +380,8 @@ async function render(keepFocus) {
 
 export { render };
 globalThis.addEventListener('offline', () => ui.toast('Mất kết nối mạng. Thao tác chưa được gửi; thử lại khi có mạng.', 'error'));
+// ui.toast replaces the current toast, so this also removes the offline error once the network is back.
+globalThis.addEventListener('online', () => ui.toast('Đã có mạng trở lại.', 'ok'));
 async function restoreSession() {
   const revision = sessionRevision;
   try {
