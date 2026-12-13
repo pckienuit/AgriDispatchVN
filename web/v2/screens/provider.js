@@ -1979,11 +1979,11 @@ async function money(ctx) {
 /* ---------- P-08: Tuyển thợ ---------- */
 
 // Điều khoản tin tuyển dùng chung cho P-08/H-10 (danh sách tin) và P-09/H-11 (chi tiết ứng viên).
-function jobTermsText(j) {
+function jobTermsText(j, includeMachine = true) {
   const wage = j.wageType ? (WAGE_TYPE_LABEL[j.wageType] || j.wageType) : 'Chưa nêu tiền công';
   const amount = j.wageAmountVnd ? ` · ${formatVnd(j.wageAmountVnd)}${WAGE_UNIT_LABEL[j.wageType] || ''}` : '';
   const hours = j.wageType === 'PER_SHIFT' && j.shiftHours ? ` · ${j.shiftHours} giờ/ca` : '';
-  const machine = j.machineType ? ` · ${MACHINE_TYPE_LABEL[j.machineType] || j.machineType}` : '';
+  const machine = includeMachine && j.machineType ? ` · ${MACHINE_TYPE_LABEL[j.machineType] || j.machineType}` : '';
   return `${wage}${amount}${hours}${machine}`;
 }
 
@@ -2006,21 +2006,65 @@ function jobTermRows(j, windowText) {
   ];
 }
 
+const hiringDateClock = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+});
+
+function hiringDateTime(iso) {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return '';
+  const { day, month, year, hour, minute } = Object.fromEntries(hiringDateClock.formatToParts(ms).map(({ type, value }) => [type, value]));
+  return `${day}/${month}/${year} ${hour}:${minute}`;
+}
+
+function hiringJobTerms(j) {
+  return [
+    ['Hình thức trả công', WAGE_TYPE_LABEL[j.wageType] || 'Chưa nêu'],
+    ['Mức tiền công', j.wageType === 'NEGOTIABLE' ? 'Hai bên chốt khi nhận việc'
+      : j.wageAmountVnd ? `${formatVnd(j.wageAmountVnd)}${WAGE_UNIT_LABEL[j.wageType] || ''}` : 'Chưa nêu'],
+    j.wageType === 'PER_SHIFT' && j.shiftHours ? ['Số giờ mỗi ca', j.shiftHours] : null,
+    ['Hạn trả công', j.payDueAt ? hiringDateTime(j.payDueAt) : 'Chưa nêu'],
+    ['Kinh nghiệm yêu cầu', j.experienceRequirement || 'Chưa nêu'],
+    ['Ăn ở', j.lodgingResponsibility || 'Chưa nêu'],
+    ['Đi lại', j.travelResponsibility || 'Chưa nêu'],
+    ['Nhiệm vụ', j.taskSummary || 'Chưa mô tả'],
+    jobSkillsText(j) ? ['Kỹ năng', j.requiredSkills.join(', ')] : null,
+    ['Loại máy', MACHINE_TYPE_LABEL[j.machineType] || j.machineType || 'Chưa nêu'],
+    ['Bên tuyển', j.posterRole === 'coop' ? 'Hợp tác xã' : 'Chủ máy'],
+  ];
+}
+
 function jobStateBadge(j) {
   return jobExpired(j) ? ['Hết hạn', 'warn'] : (JOB_STATUS_BADGE[j.status] || [j.status, 'outline']);
 }
 
 // AC-OP-10: expired and incomplete postings show state and reason, and nothing is rewritten retroactively.
-function jobStateNotes(j) {
+function jobStateNotes(j, figma = false) {
   const missing = jobMissingTerms(j);
   return [
-    jobExpired(j) ? ui.note({ tone: 'warn', text: 'Tin đã quá ngày kết thúc nên không nhận ứng tuyển mới. Tin vẫn giữ nguyên để tra cứu lịch sử.' }) : null,
+    jobExpired(j) ? ui.note({ tone: 'warn', text: figma
+      ? `Tin không nhận ứng tuyển mới sau ${hiringDateTime(j.endAt)}. Tin chưa đóng, vẫn xem được lịch sử ứng tuyển.`
+      : 'Tin đã quá ngày kết thúc nên không nhận ứng tuyển mới. Tin vẫn giữ nguyên để tra cứu lịch sử.' }) : null,
     missing.length ? ui.note({ tone: 'warn', text: `Tin thiếu thông tin bắt buộc: ${missing.join(', ')}. Tin đã đăng thì điều khoản không sửa được; hãy đóng tin và đăng tin mới đầy đủ.` }) : null,
   ];
 }
 
+function hiringPage(content, summary) {
+  const head = content[0];
+  head.querySelector('h1').tabIndex = -1;
+  return h('div', { class: 'hiring-figma' },
+    h('div', { class: 'hiring-content stack' }, content),
+    h('footer', { class: 'hiring-footer' }, h('div', null, `AgriDispatch VN · ${summary}`)));
+}
+
+function hiringMetrics(rows) {
+  return h('dl', { class: 'hiring-metrics' }, rows.map(([label, value]) => h('div', null,
+    h('dt', null, label), h('dd', null, value))));
+}
+
 async function recruit(ctx) {
   const nav = hiringNav(ctx);
+  const figma = ctx.code === 'H-10';
   const jobs = await loadMyJobs(ctx);
   const liveJobs = jobs.filter((j) => j.status === 'OPEN' && !jobExpired(j));
 
@@ -2041,24 +2085,26 @@ async function recruit(ctx) {
   const payDueIn = ui.input({ type: 'datetime-local', name: 'payDueAtLocal' });
   const lodgingIn = ui.input({ name: 'lodgingResponsibility', maxlength: 200, placeholder: 'Ví dụ: Bên tuyển hỗ trợ chỗ ở tại xã' });
   const travelIn = ui.input({ name: 'travelResponsibility', maxlength: 200, placeholder: 'Ví dụ: Thợ tự túc đi lại trong bán kính 10 km' });
+  const field = (o) => hiringField(figma, o);
 
   const createForm = apiForm({
+    className: figma ? 'stack hiring-create' : 'stack',
     fields: [
       ui.note({ tone: 'info', text: 'Ứng tuyển chưa giữ chỗ. Chỉ khi bạn gửi đề nghị và thợ bấm nhận, một chỗ mới được tính.' }),
-      ui.field({ label: 'Tiêu đề tin tuyển', input: titleIn, required: true }),
-      ui.field({ label: 'Địa bàn làm việc', input: localityIn, required: true }),
-      ui.field({ label: 'Số lượng thợ cần tuyển', input: capIn, required: true }),
-      ui.field({ label: 'Bắt đầu dự kiến', input: startIn, required: true }),
-      ui.field({ label: 'Kết thúc dự kiến', input: endIn, required: true }),
-      ui.field({ label: 'Loại máy cần vận hành', input: machineTypeIn, required: true }),
-      ui.field({ label: 'Nhiệm vụ cụ thể', hint: 'Nêu thửa, diện tích, loại lúa và điều kiện ruộng. Tin đã đăng không sửa được.', input: taskIn, required: true }),
-      ui.field({ label: 'Hình thức trả công', hint: 'Chọn Thỏa thuận nếu chưa chốt mức tiền; không hiển thị mức giả định.', input: wageTypeIn, required: true }),
+      field({ label: 'Tiêu đề tin tuyển', input: titleIn, required: true }),
+      field({ label: 'Địa bàn làm việc', input: localityIn, required: true }),
+      field({ label: 'Số lượng thợ cần tuyển', input: capIn, required: true }),
+      field({ label: 'Bắt đầu dự kiến', input: startIn, required: true }),
+      field({ label: 'Kết thúc dự kiến', input: endIn, required: true }),
+      field({ label: 'Loại máy cần vận hành', input: machineTypeIn, required: true }),
+      field({ label: 'Nhiệm vụ cụ thể', hint: 'Nêu thửa, diện tích, loại lúa và điều kiện ruộng. Tin đã đăng không sửa được.', input: taskIn, required: true }),
+      field({ label: 'Hình thức trả công', hint: 'Chọn Thỏa thuận nếu chưa chốt mức tiền; không hiển thị mức giả định.', input: wageTypeIn, required: true }),
       ui.field({ label: 'Mức tiền công, đồng', hint: 'Bắt buộc khi trả theo ha hoặc theo ca. 1 ha = 10.000 m².', input: wageAmountIn }),
       ui.field({ label: 'Số giờ mỗi ca', hint: 'Bắt buộc khi trả theo ca, từ 1 đến 24 giờ.', input: shiftHoursIn }),
-      ui.field({ label: 'Hạn trả công', input: payDueIn, required: true }),
-      ui.field({ label: 'Kinh nghiệm yêu cầu', input: experienceIn, required: true }),
-      ui.field({ label: 'Ăn ở do bên nào chịu', input: lodgingIn, required: true }),
-      ui.field({ label: 'Đi lại do bên nào chịu', input: travelIn, required: true }),
+      field({ label: 'Hạn trả công', input: payDueIn, required: true }),
+      field({ label: 'Kinh nghiệm yêu cầu', input: experienceIn, required: true }),
+      field({ label: 'Ăn ở do bên nào chịu', input: lodgingIn, required: true }),
+      field({ label: 'Đi lại do bên nào chịu', input: travelIn, required: true }),
       ui.field({ label: 'Kỹ năng cần có', hint: 'Không bắt buộc, phân cách bằng dấu phẩy.', input: skillsIn }),
       ui.note({ tone: 'info', text: 'Yêu cầu tuyển do bên tuyển tự khai, không phải xác nhận chứng chỉ.' }),
     ],
@@ -2097,8 +2143,51 @@ async function recruit(ctx) {
       ctx.rerender();
     },
   });
-
-  return h('div', { class: 'stack' },
+  const metrics = [
+    ['Đang tuyển', liveJobs.length],
+    ['Hết hạn', jobs.filter((j) => jobExpired(j)).length],
+    ['Tổng ứng viên', jobs.reduce((s, j) => s + (Number(j.applicationCount) || 0), 0)],
+    ['Đã nhận việc', jobs.reduce((s, j) => s + (Number(j.acceptedCount) || 0), 0)],
+  ];
+  const policy = ui.note({ tone: 'info', text: 'Tin chỉ được đăng khi đủ nhiệm vụ, tiền công kèm đơn vị, hạn trả công và bên chịu ăn ở, đi lại. Hết ngày kết thúc, tin tự hiện trạng thái hết hạn và không nhận ứng tuyển mới.' });
+  const records = jobs.map((j) => h('div', { class: 'stack-sm' },
+    h('div', { class: figma ? 'row hiring-record-head' : 'row row--between' },
+      h('strong', null, j.title),
+      ui.badge(...jobStateBadge(j))),
+    h('div', { class: 'small muted' }, `${j.locality} · ${formatWindow(j.startAt, j.endAt)}`),
+    figma ? ui.kv([
+      ['Tiền công', jobTermsText(j, false)],
+      ['Hạn trả công', j.payDueAt ? hiringDateTime(j.payDueAt) : 'Chưa nêu'],
+      ['Ăn ở', j.lodgingResponsibility || 'Chưa nêu'],
+      ['Đi lại', j.travelResponsibility || 'Chưa nêu'],
+      ['Loại máy', MACHINE_TYPE_LABEL[j.machineType] || j.machineType || 'Chưa nêu'],
+    ]) : [
+      h('div', { class: 'small muted' }, jobTermsText(j)),
+      h('div', { class: 'small muted' }, `Hạn trả công: ${j.payDueAt ? formatDateTime(j.payDueAt) : 'chưa nêu'} · Ăn ở: ${j.lodgingResponsibility || 'chưa nêu'} · Đi lại: ${j.travelResponsibility || 'chưa nêu'}`),
+    ],
+    h('div', { class: 'small muted' }, `Kinh nghiệm: ${j.experienceRequirement || 'chưa nêu'}`),
+    j.taskSummary ? h('div', { class: 'small' }, `Nhiệm vụ: ${j.taskSummary}`) : null,
+    jobSkillsText(j) ? h('div', { class: 'small muted' }, jobSkillsText(j)) : null,
+    h('div', { class: figma ? 'small hiring-count' : 'small' }, `Đã nhận: ${j.acceptedCount}/${j.capacity} · Ứng viên: ${j.applicationCount}`),
+    ...jobStateNotes(j, figma),
+    h('div', { class: 'btn-row' },
+      ui.button({ label: `Xem ứng viên (${j.applicationCount})`, size: 'sm', kind: 'primary', href: ctx.url(nav.role, nav.detail, { id: j.id }) }),
+      j.status === 'OPEN'
+        ? pButton({
+          label: 'Đóng tin',
+          size: 'sm',
+          kind: 'secondary',
+          confirm: {
+            title: 'Đóng tin tuyển này?',
+            text: 'Sau khi đóng tin, thợ sẽ không nộp thêm ứng tuyển và các đề nghị đang chờ không thể bấm nhận.',
+            confirmLabel: 'Đóng tin',
+          },
+          run: () => ctx.api.request('POST', `/api/jobs/${j.id}/close`, { auth: true, body: {} }),
+          okText: 'Đã đóng tin tuyển',
+          onDone: () => ctx.rerender(),
+        })
+        : null)));
+  const content = [
     ui.screenHead({
       title: 'Tuyển thợ',
       sub: `${jobs.length} tin đã đăng · bên tuyển: ${nav.posterLabel}`,
@@ -2106,46 +2195,12 @@ async function recruit(ctx) {
         ? [ui.button({ label: 'Thợ của tôi', icon: 'users', kind: 'secondary', href: ctx.url('chu-may', 'P-05') })]
         : [],
     }),
-    ui.summaryLine([
-      ['Đang tuyển', liveJobs.length],
-      ['Hết hạn', jobs.filter((j) => jobExpired(j)).length],
-      ['Tổng ứng viên', jobs.reduce((s, j) => s + (Number(j.applicationCount) || 0), 0)],
-      ['Đã nhận việc', jobs.reduce((s, j) => s + (Number(j.acceptedCount) || 0), 0)],
-    ]),
-    ui.note({ tone: 'info', text: 'Tin chỉ được đăng khi đủ nhiệm vụ, tiền công kèm đơn vị, hạn trả công và bên chịu ăn ở, đi lại. Hết ngày kết thúc, tin tự hiện trạng thái hết hạn và không nhận ứng tuyển mới.' }),
-    h('div', { class: 'split provider-split' },
+    figma ? [policy, hiringMetrics(metrics)] : [ui.summaryLine(metrics), policy],
+    h('div', { class: figma ? 'hiring-rails' : 'split provider-split' },
       ui.card({
         title: 'Tin tuyển của bạn',
-        body: jobs.length
-          ? ui.list(jobs.map((j) => h('div', { class: 'stack-sm' },
-            h('div', { class: 'row row--between' },
-              h('strong', null, j.title),
-              ui.badge(...jobStateBadge(j))),
-            h('div', { class: 'small muted' }, `${j.locality} · ${formatWindow(j.startAt, j.endAt)}`),
-            h('div', { class: 'small muted' }, jobTermsText(j)),
-            h('div', { class: 'small muted' }, `Hạn trả công: ${j.payDueAt ? formatDateTime(j.payDueAt) : 'chưa nêu'} · Ăn ở: ${j.lodgingResponsibility || 'chưa nêu'} · Đi lại: ${j.travelResponsibility || 'chưa nêu'}`),
-            h('div', { class: 'small muted' }, `Kinh nghiệm: ${j.experienceRequirement || 'chưa nêu'}`),
-            j.taskSummary ? h('div', { class: 'small' }, `Nhiệm vụ: ${j.taskSummary}`) : null,
-            jobSkillsText(j) ? h('div', { class: 'small muted' }, jobSkillsText(j)) : null,
-            h('div', { class: 'small' }, `Đã nhận: ${j.acceptedCount}/${j.capacity} · Ứng viên: ${j.applicationCount}`),
-            ...jobStateNotes(j),
-            h('div', { class: 'btn-row' },
-              ui.button({ label: `Xem ứng viên (${j.applicationCount})`, size: 'sm', kind: 'primary', href: ctx.url(nav.role, nav.detail, { id: j.id }) }),
-              j.status === 'OPEN'
-                ? pButton({
-                  label: 'Đóng tin',
-                  size: 'sm',
-                  kind: 'secondary',
-                  confirm: {
-                    title: 'Đóng tin tuyển này?',
-                    text: 'Sau khi đóng tin, thợ sẽ không nộp thêm ứng tuyển và các đề nghị đang chờ không thể bấm nhận.',
-                    confirmLabel: 'Đóng tin',
-                  },
-                  run: () => ctx.api.request('POST', `/api/jobs/${j.id}/close`, { auth: true, body: {} }),
-                  okText: 'Đã đóng tin tuyển',
-                  onDone: () => ctx.rerender(),
-                })
-                : null))))
+        body: records.length
+          ? (figma ? h('ul', { class: 'list hiring-jobs' }, records.map((record) => h('li', null, record))) : ui.list(records))
           : ui.empty({
             icon: 'megaphone',
             title: 'Chưa có tin tuyển thợ nào',
@@ -2156,14 +2211,21 @@ async function recruit(ctx) {
         ui.card({
           title: 'Đăng tin tuyển mới',
           body: createForm,
-        }))));
+        }))),
+  ];
+  return figma ? hiringPage(content, 'Tuyển thợ') : h('div', { class: 'stack' }, content);
+}
+
+function hiringField(figma, options) {
+  if (figma && options.required) options.input.required = true;
+  return ui.field(figma ? { ...options, requiredMark: true } : options);
 }
 
 /* ---------- P-09: Ứng viên và đề nghị ---------- */
 
 // Employer side of the accepted offer: amend terms (both consents), start, complete, report the manual transfer, review.
 // Shape follows GET /api/offers/:id; a pending amendment keeps the previous effective version in force.
-function providerOfferJourney(ctx, offer, reviews) {
+function providerOfferJourney(ctx, offer, reviews, figma) {
   if (!offer || offer.status !== 'ACCEPTED') return null;
   const work = offer.work || {};
   const payment = work.payment || null;
@@ -2174,27 +2236,38 @@ function providerOfferJourney(ctx, offer, reviews) {
     ? 'Thỏa thuận, hai bên chốt trực tiếp'
     : `${WAGE_TYPE_LABEL[values.wageType] || 'Chưa nêu'}${values.wageAmountVnd ? ` · ${formatVnd(values.wageAmountVnd)}${WAGE_UNIT_LABEL[values.wageType] || ''}` : ''}${values.wageType === 'PER_SHIFT' && values.shiftHours ? ` · ${values.shiftHours} giờ/ca` : ''}`;
 
-  const nodes = [
-    ui.kv([
-      ['Điều khoản', terms ? `Bản ${terms.version}${terms.effective ? ' · hai bên đã đồng ý' : ' · chờ thợ xác nhận'}` : 'Chưa có bản điều khoản'],
-      ['Tiền công', wage],
-      ['Hạn trả công', values.payDueAt ? formatDateTime(values.payDueAt) : 'Chưa nêu'],
-      ['Nhiệm vụ', values.taskSummary || 'Chưa mô tả'],
-      ['Kinh nghiệm yêu cầu', values.experienceRequirement || 'Chưa nêu'],
-      ['Ăn ở', values.lodgingResponsibility || 'Chưa nêu'],
-      ['Đi lại', values.travelResponsibility || 'Chưa nêu'],
-      ['Bắt đầu', work.startedAt ? 'Cả hai đã xác nhận' : work.operatorStartedAt ? 'Thợ đã xác nhận, chờ bạn' : work.providerStartedAt ? 'Bạn đã xác nhận, chờ thợ' : 'Chưa bắt đầu'],
-      ['Hoàn thành', work.completedAt ? `Đã ghi hoàn thành${work.completionNote ? `: ${work.completionNote}` : ''}` : 'Chưa'],
-      ['Tiền công', payment
+  const termRows = [
+    ['Điều khoản', terms ? `Bản ${terms.version}${terms.effective ? ' · hai bên đã đồng ý' : ' · chờ thợ xác nhận'}` : 'Chưa có bản điều khoản'],
+    ['Tiền công', wage],
+    ['Hạn trả công', values.payDueAt ? (figma ? hiringDateTime(values.payDueAt) : formatDateTime(values.payDueAt)) : 'Chưa nêu'],
+    ['Nhiệm vụ', values.taskSummary || 'Chưa mô tả'],
+    ['Kinh nghiệm yêu cầu', values.experienceRequirement || 'Chưa nêu'],
+    ['Ăn ở', values.lodgingResponsibility || 'Chưa nêu'],
+    ['Đi lại', values.travelResponsibility || 'Chưa nêu'],
+  ];
+  const workRows = [
+    ['Bắt đầu', work.startedAt ? 'Cả hai đã xác nhận' : work.operatorStartedAt ? 'Thợ đã xác nhận, chờ bạn' : work.providerStartedAt ? 'Bạn đã xác nhận, chờ thợ' : 'Chưa bắt đầu'],
+    ['Hoàn thành', work.completedAt ? `Đã ghi hoàn thành${work.completionNote ? `: ${work.completionNote}` : ''}`
+        : figma && work.providerCompletedAt ? 'Bạn đã xác nhận, chờ thợ'
+          : figma && work.operatorCompletedAt ? 'Thợ đã xác nhận, chờ bạn' : 'Chưa'],
+    [figma ? 'Chuyển tiền ngoài hệ thống' : 'Tiền công', payment
         ? (payment.confirmedAt ? `Thợ đã xác nhận nhận ${formatVnd(payment.amountVnd)}` : `Đã báo chuyển ${formatVnd(payment.amountVnd)}, chờ thợ xác nhận`)
         : 'Chưa báo chuyển tiền'],
-    ]),
-    pending
-      ? ui.note({ tone: 'warn', text: `Bản điều khoản ${terms.version} chưa có hiệu lực cho tới khi thợ xác nhận. Chưa bắt đầu công việc được.` })
-      : null,
   ];
+  const pendingNotice = !pending ? null : ui.note({ tone: 'warn', text: figma
+    ? `Bản điều khoản ${terms.version} chờ thợ xác nhận.${work.startedAt ? '' : ' Chưa thể xác nhận bắt đầu cho đến khi đủ đồng thuận.'}`
+    : `Bản điều khoản ${terms.version} chưa có hiệu lực cho tới khi thợ xác nhận. Chưa bắt đầu công việc được.` });
+  // DTO returns only the latest values, so don't label proposed values as the earlier effective version.
+  const termsSection = figma ? h('section', { class: 'stack-sm' },
+    h('h4', null, 'Điều khoản hiệu lực'),
+    pending ? h('p', { class: 'small' }, offer.termsEffectiveVersion
+      ? `Bản ${offer.termsEffectiveVersion} vẫn có hiệu lực. Nội dung bên dưới là bản đề xuất.` : 'Chưa có bản điều khoản hiệu lực.') : null,
+    pending ? h('h4', null, 'Điều khoản đề xuất') : null,
+    ui.kv(termRows), pendingNotice) : null;
+  const nodes = figma ? [termsSection, h('section', { class: 'stack-sm' }, h('h4', null, 'Tiến độ và tiền công'), ui.kv(workRows))]
+    : [ui.kv([...termRows, ...workRows]), pendingNotice];
 
-  if (!work.startedAt) {
+  if (!work.startedAt && !(figma && pending)) {
     nodes.push(pButton({
       label: 'Xác nhận bắt đầu công việc',
       icon: 'play',
@@ -2206,7 +2279,7 @@ function providerOfferJourney(ctx, offer, reviews) {
   }
 
   if (work.startedAt && !work.completedAt) {
-    nodes.push(apiForm({
+    const completeForm = apiForm({
       fields: [ui.field({ label: 'Ghi chú hoàn thành (không bắt buộc)', input: ui.textarea({ name: 'note', maxlength: MAX_TEXT }) })],
       submitLabel: 'Ghi hoàn thành công việc',
       submitKind: 'secondary',
@@ -2219,7 +2292,8 @@ function providerOfferJourney(ctx, offer, reviews) {
         }
       },
       onDone() { ctx.toast('Đã ghi hoàn thành', 'ok'); ctx.rerender(); },
-    }));
+    });
+    nodes.push(figma ? h('section', { class: 'stack-sm hiring-completion' }, h('h4', null, 'Hoàn thành công việc'), completeForm) : completeForm);
   }
 
   if (work.completedAt && !payment) {
@@ -2246,23 +2320,41 @@ function providerOfferJourney(ctx, offer, reviews) {
   nodes.push(reviewsSection(ctx, offer, reviews, 'provider'));
 
   if (terms && !pending) {
-    nodes.push(h('details', { class: 'stack-sm' },
+    const field = (o) => hiringField(figma, o);
+    const task = field({ label: 'Nhiệm vụ', hint: figma ? 'Tối đa 1.000 ký tự.' : null, input: ui.textarea({ name: 'taskSummary', rows: 3, maxlength: 1000, value: values.taskSummary || '' }), required: true });
+    const experience = field({ label: 'Kinh nghiệm yêu cầu', hint: figma ? 'Tối đa 200 ký tự.' : null, input: ui.input({ name: 'experienceRequirement', maxlength: 200, value: values.experienceRequirement || '' }), required: true });
+    const fixedWage = values.wageType === 'PER_HA' || values.wageType === 'PER_SHIFT';
+    const amount = field({ label: figma && fixedWage ? `Mức tiền công (đ${WAGE_UNIT_LABEL[values.wageType]})` : 'Mức tiền công, đồng',
+      hint: figma && fixedWage ? 'Nhập số nguyên dương.' : 'Để trống nếu trả theo thỏa thuận.',
+      input: ui.input({ name: 'wageAmountVnd', type: 'number', min: 1, step: 1, inputmode: 'numeric', value: values.wageAmountVnd || '' }), required: figma && fixedWage });
+    const hours = values.wageType === 'PER_SHIFT'
+      ? field({ label: 'Số giờ mỗi ca', hint: figma ? 'Từ 1 đến 24 giờ.' : null,
+        input: ui.input({ name: 'shiftHours', type: 'number', min: 1, max: 24, step: 1, inputmode: 'numeric', value: values.shiftHours || '' }), required: true })
+      : null;
+    const deadline = field({ label: 'Hạn trả công', hint: figma && values.payDueAt ? `Hạn đang hiệu lực: ${hiringDateTime(values.payDueAt)}.` : null,
+      input: ui.input({ name: 'payDueAtLocal', type: 'datetime-local' }), required: true });
+    const lodging = field({ label: 'Ăn ở do bên nào chịu', hint: figma ? 'Tối đa 200 ký tự.' : null, input: ui.input({ name: 'lodgingResponsibility', maxlength: 200, value: values.lodgingResponsibility || '' }), required: true });
+    const travel = field({ label: 'Đi lại do bên nào chịu', hint: figma ? 'Tối đa 200 ký tự.' : null, input: ui.input({ name: 'travelResponsibility', maxlength: 200, value: values.travelResponsibility || '' }), required: true });
+    const info = ui.note({ tone: 'info', text: figma
+      ? 'Sau khi gửi, bản mới chờ thợ xác nhận. Bản đang có hiệu lực giữ nguyên cho tới khi cả hai bên xác nhận bản mới.'
+      : 'Mỗi lần sửa tạo một bản điều khoản mới. Bản đang có hiệu lực vẫn giữ nguyên cho tới khi cả hai bên xác nhận bản mới.' });
+    const editFields = figma ? [
+      info,
+      h('div', { class: 'hiring-field-group' }, task, experience),
+      h('div', { class: 'hiring-field-group' },
+        h('div', { class: 'hiring-pay-mode' },
+          h('p', null, h('strong', null, 'Hình thức trả công: '), WAGE_TYPE_LABEL[values.wageType] || 'Chưa nêu'),
+          h('p', { class: 'field__hint' }, 'Không đổi trong lần sửa này.')),
+        amount, hours, deadline),
+      h('div', { class: 'hiring-field-group' }, lodging, travel),
+    ] : [info, task, amount, hours, experience, deadline, lodging, travel];
+    nodes.push(h('details', { class: figma ? 'hiring-amend' : 'stack-sm' },
       h('summary', { class: 'small muted' }, 'Sửa điều khoản đã thỏa thuận (cần thợ xác nhận lại)'),
       apiForm({
-        fields: [
-          ui.note({ tone: 'info', text: 'Mỗi lần sửa tạo một bản điều khoản mới. Bản đang có hiệu lực vẫn giữ nguyên cho tới khi cả hai bên xác nhận bản mới.' }),
-          ui.field({ label: 'Nhiệm vụ', input: ui.textarea({ name: 'taskSummary', rows: 3, maxlength: 1000, value: values.taskSummary || '' }), required: true }),
-          ui.field({ label: 'Mức tiền công, đồng', hint: 'Để trống nếu trả theo thỏa thuận.', input: ui.input({ name: 'wageAmountVnd', type: 'number', min: 1, step: 1, inputmode: 'numeric', value: values.wageAmountVnd || '' }) }),
-          values.wageType === 'PER_SHIFT'
-            ? ui.field({ label: 'Số giờ mỗi ca', input: ui.input({ name: 'shiftHours', type: 'number', min: 1, max: 24, step: 1, inputmode: 'numeric', value: values.shiftHours || '' }), required: true })
-            : null,
-          ui.field({ label: 'Kinh nghiệm yêu cầu', input: ui.input({ name: 'experienceRequirement', maxlength: 200, value: values.experienceRequirement || '' }), required: true }),
-          ui.field({ label: 'Hạn trả công', input: ui.input({ name: 'payDueAtLocal', type: 'datetime-local' }), required: true }),
-          ui.field({ label: 'Ăn ở do bên nào chịu', input: ui.input({ name: 'lodgingResponsibility', maxlength: 200, value: values.lodgingResponsibility || '' }), required: true }),
-          ui.field({ label: 'Đi lại do bên nào chịu', input: ui.input({ name: 'travelResponsibility', maxlength: 200, value: values.travelResponsibility || '' }), required: true }),
-        ],
+        fields: editFields,
+        className: figma ? 'stack hiring-amend-form' : 'stack',
         submitLabel: 'Gửi bản điều khoản mới',
-        submitKind: 'secondary',
+        submitKind: figma ? 'primary' : 'secondary',
         async run(fd) {
           const terms2 = validateJobTermsInput({
             taskSummary: fd.get('taskSummary'),
@@ -2297,11 +2389,12 @@ function providerOfferJourney(ctx, offer, reviews) {
       })));
   }
 
-  return h('div', { class: 'stack-sm' }, nodes);
+  return h('div', { class: figma ? 'hiring-journey stack' : 'stack-sm' }, nodes);
 }
 
 async function applicantsScreen(ctx) {
   const nav = hiringNav(ctx);
+  const figma = ctx.code === 'H-11';
   if (ctx.params.id && !isUuid(ctx.params.id)) {
     return ui.empty({
       icon: 'magnifying-glass',
@@ -2378,7 +2471,60 @@ async function applicantsScreen(ctx) {
     })
     : null;
 
-  return h('div', { class: 'stack' },
+  const records = applications.map((app) => {
+    const statusKey = applicationStatusKey(app);
+    const badgeSpec = APP_STATUS_BADGE[statusKey] || [statusKey, 'outline'];
+    const offerBadge = app.activeOffer ? (OFFER_STATUS_BADGE[app.activeOffer.status] || [app.activeOffer.status, 'outline']) : null;
+    const opName = opNameById.get(app.operatorId);
+    const canOffer = applicationCanOffer(selectedJob, app);
+
+    return h('div', { class: 'stack-sm' },
+      h('div', { class: figma ? 'row hiring-record-head' : 'row row--between' },
+        h('div', { class: 'stack-sm' },
+          h('strong', null, opName || `Ứng viên ${shortId(app.operatorId)}`),
+          figma ? null : h('span', { class: 'small muted mono' }, app.operatorId)),
+        h('div', { class: 'row' },
+          ui.badge(...badgeSpec),
+          offerBadge && statusKey !== 'ACCEPTED' && !(figma && statusKey === 'OFFERED') ? ui.badge(...offerBadge) : null)),
+      figma ? h('div', { class: 'small muted hiring-id' }, 'Mã ứng viên: ', h('span', { class: 'mono' }, app.operatorId)) : null,
+      app.note ? h('p', { class: 'small' }, `Lời nhắn: ${app.note}`) : h('p', { class: 'small muted' }, 'Không có lời nhắn kèm theo.'),
+      h('div', { class: 'small muted' }, `Ứng tuyển lúc ${formatDateTime(app.createdAt)}`),
+      jobExpired(selectedJob) && canOffer
+        ? ui.note({ tone: 'warn', text: 'Tin đã quá ngày kết thúc nên không nhận đơn ứng tuyển mới. Đơn đã có vẫn gửi đề nghị và xử lý tiếp được.' })
+        : null,
+      figma && app.activeOffer?.status === 'OFFERED'
+        ? ui.note({ tone: 'info', text: 'Lịch chỉ khóa khi thợ chấp nhận đề nghị và tin tuyển còn chỗ.' }) : null,
+      canOffer
+        ? pButton({
+          label: 'Gửi đề nghị nhận việc',
+          icon: 'paper-plane-tilt',
+          kind: 'primary',
+          confirm: {
+            title: 'Gửi đề nghị cho ứng viên này?',
+            text: 'Lịch của thợ chỉ khóa khi thợ tự bấm chấp nhận đề nghị và tin tuyển còn chỗ.',
+            confirmLabel: 'Gửi đề nghị',
+          },
+          run: () => ctx.api.request('POST', `/api/applications/${app.id}/offers`, { auth: true, body: {} }),
+          okText: 'Đã gửi đề nghị nhận việc',
+          onDone: () => ctx.rerender(),
+        })
+        : null,
+      providerOfferJourney(ctx, offerById.get(app.activeOffer?.id), reviewsByOffer.get(app.activeOffer?.id) || [], figma),
+      statusKey === 'ACCEPTED' && nav.role === 'chu-may'
+        ? ui.link('Thợ đã sẵn sàng, xem trong Thợ của tôi', ctx.url('chu-may', 'P-05'), 'caret-right')
+        : null);
+  });
+  const metrics = [
+    ['Trạng thái tin', jobStateBadge(selectedJob)[0]],
+    ['Đã nhận việc', `${selectedJob.acceptedCount}/${selectedJob.capacity}`],
+    ['Tổng ứng viên', applications.length],
+  ];
+  const empty = records.length ? null : ui.empty({
+    icon: 'users',
+    title: 'Chưa có ứng viên nào cho tin này',
+    text: 'Khi thợ lái bấm ứng tuyển ở màn Tìm việc, hồ sơ sẽ hiện ở đây.',
+  });
+  const content = [
     ui.screenHead({
       title: 'Ứng viên và đề nghị',
       sub: selectedJob.title,
@@ -2401,66 +2547,22 @@ async function applicantsScreen(ctx) {
       ].filter(Boolean),
     }),
     jobSwitcher ? ui.field({ label: 'Chọn tin tuyển', input: jobSwitcher }) : null,
-    ui.summaryLine([
-      ['Trạng thái tin', jobExpired(selectedJob) ? 'Hết hạn' : (selectedJob.status === 'OPEN' ? 'Đang tuyển' : 'Đã đóng')],
-      ['Đã nhận việc', `${selectedJob.acceptedCount}/${selectedJob.capacity}`],
-      ['Tổng ứng viên', applications.length],
-    ]),
+    figma ? hiringMetrics(metrics) : ui.summaryLine(metrics),
     ui.card({
       title: selectedJob.title,
       subtitle: `${selectedJob.locality} · ${formatWindow(selectedJob.startAt, selectedJob.endAt)}`,
       actions: ui.badge(...jobStateBadge(selectedJob)),
-      body: h('div', { class: 'stack-sm' },
-        ui.kv(jobTermRows(selectedJob, formatWindow(selectedJob.startAt, selectedJob.endAt))),
-        jobSkillsText(selectedJob) ? h('div', { class: 'small muted' }, jobSkillsText(selectedJob)) : null,
-        ...jobStateNotes(selectedJob),
-        applications.length
-        ? ui.list(applications.map((app) => {
-          const statusKey = applicationStatusKey(app);
-          const badgeSpec = APP_STATUS_BADGE[statusKey] || [statusKey, 'outline'];
-          const offerBadge = app.activeOffer ? (OFFER_STATUS_BADGE[app.activeOffer.status] || [app.activeOffer.status, 'outline']) : null;
-          const opName = opNameById.get(app.operatorId);
-          const canOffer = applicationCanOffer(selectedJob, app);
-
-          return h('div', { class: 'stack-sm' },
-            h('div', { class: 'row row--between' },
-              h('div', { class: 'stack-sm' },
-                h('strong', null, opName || `Ứng viên ${shortId(app.operatorId)}`),
-                h('span', { class: 'small muted mono' }, app.operatorId)),
-              h('div', { class: 'row' },
-                ui.badge(...badgeSpec),
-                offerBadge && statusKey !== 'ACCEPTED' ? ui.badge(...offerBadge) : null)),
-            app.note ? h('p', { class: 'small' }, `Lời nhắn: ${app.note}`) : h('p', { class: 'small muted' }, 'Không có lời nhắn kèm theo.'),
-            h('div', { class: 'small muted' }, `Ứng tuyển lúc ${formatDateTime(app.createdAt)}`),
-            jobExpired(selectedJob) && canOffer
-              ? ui.note({ tone: 'warn', text: 'Tin đã quá ngày kết thúc nên không nhận đơn ứng tuyển mới. Đơn đã có vẫn gửi đề nghị và xử lý tiếp được.' })
-              : null,
-            canOffer
-              ? pButton({
-                label: 'Gửi đề nghị nhận việc',
-                icon: 'paper-plane-tilt',
-                kind: 'primary',
-                confirm: {
-                  title: 'Gửi đề nghị cho ứng viên này?',
-                  text: 'Lịch của thợ chỉ khóa khi thợ tự bấm chấp nhận đề nghị và tin tuyển còn chỗ.',
-                  confirmLabel: 'Gửi đề nghị',
-                },
-                run: () => ctx.api.request('POST', `/api/applications/${app.id}/offers`, { auth: true, body: {} }),
-                okText: 'Đã gửi đề nghị nhận việc',
-                onDone: () => ctx.rerender(),
-              })
-              : null,
-            providerOfferJourney(ctx, offerById.get(app.activeOffer?.id), reviewsByOffer.get(app.activeOffer?.id) || []),
-            statusKey === 'ACCEPTED' && nav.role === 'chu-may'
-              ? ui.link('Thợ đã sẵn sàng, xem trong Thợ của tôi', ctx.url('chu-may', 'P-05'), 'caret-right')
-              : null);
-        }))
-        : ui.empty({
-          icon: 'users',
-          title: 'Chưa có ứng viên nào cho tin này',
-          text: 'Khi thợ lái bấm ứng tuyển ở màn Tìm việc, hồ sơ sẽ hiện ở đây.',
-        })),
-    }));
+      body: h('div', { class: figma ? 'hiring-job-detail' : 'stack-sm' },
+        ui.kv(figma ? hiringJobTerms(selectedJob) : jobTermRows(selectedJob, formatWindow(selectedJob.startAt, selectedJob.endAt))),
+        !figma && jobSkillsText(selectedJob) ? h('div', { class: 'small muted' }, jobSkillsText(selectedJob)) : null,
+        ...jobStateNotes(selectedJob, figma),
+        figma ? h('section', { class: 'hiring-applicant-section' },
+          h('h3', null, `Ứng viên (${applications.length})`),
+          records.length ? h('ul', { class: 'list hiring-applications' }, records.map((record) => h('li', null, record))) : empty)
+          : records.length ? ui.list(records) : empty),
+    }),
+  ];
+  return figma ? hiringPage(content, 'Ứng viên và đề nghị') : h('div', { class: 'stack' }, content);
 }
 
 /* ---------- P-10: Phản hồi khiếu nại ---------- */

@@ -210,6 +210,12 @@ try {
   await browser.hash('#/tho-lai/O-06');
   await browser.waitText('Nhận đề nghị');
   await browser.waitText('Rút ứng tuyển');
+  await browser.waitText('Đề nghị từ chủ máy');
+  await browser.clickText('Từ chối', 'button');
+  await browser.waitText('Đơn ứng tuyển của bạn sẽ quay lại trạng thái chờ bên tuyển xem xét.');
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+  await browser.waitFor(`!document.querySelector('.modal')`);
   await browser.clickText('Nhận đề nghị', 'button');
   await browser.clickText('Nhận đề nghị', '.modal button');
   await browser.waitText('Đã nhận việc');

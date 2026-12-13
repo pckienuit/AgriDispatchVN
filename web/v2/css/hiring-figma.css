@@ -1,0 +1,107 @@
+/* H-10/H-11 only. Keep real shell navigation, form controls and theme tokens. */
+main#main:has(.hiring-figma) {
+  max-width: none;
+  padding: 0 0 var(--bottom-reserve, 0px);
+}
+.hiring-figma {
+  --hiring-gutter: clamp(20px, 4.58334vw, 66px);
+  --hiring-width: min(100% - 2 * var(--hiring-gutter), 1308px);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.hiring-figma .hiring-content, .hiring-figma .hiring-footer > div {
+  width: var(--hiring-width);
+  margin-inline: auto;
+}
+.hiring-figma .hiring-content { padding-block: 28px; }
+.hiring-figma .hiring-content > .row .stack-sm { gap: 6px; }
+.hiring-figma h1 { font-size: 34px; line-height: 1.15; letter-spacing: -.035em; }
+.hiring-figma h1 + p { font-size: 15px; line-height: 20px; }
+.hiring-figma .hiring-footer {
+  border-top: 1px solid var(--line);
+  padding-block: 14px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.hiring-figma .hiring-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+.hiring-figma .hiring-metrics > div { display: flex; flex-direction: column-reverse; gap: 4px; justify-content: flex-end; }
+.hiring-figma .hiring-metrics dt { color: var(--ink-2); font-size: 13px; line-height: 20px; }
+.hiring-figma .hiring-metrics dd { margin: 0; font-size: 34px; line-height: 58px; font-weight: 600; }
+.hiring-figma .hiring-rails {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
+  gap: 36px;
+  align-items: start;
+}
+.hiring-figma .card { padding: 19px; }
+.hiring-figma .card__head h2 { font-size: 18px; line-height: 27px; }
+.hiring-figma .card__head > div { min-width: 0; }
+.hiring-figma .card__head .badge { flex-shrink: 0; }
+.hiring-figma :is(.hiring-jobs, .hiring-applications) {
+  display: grid;
+  gap: 14px;
+  border: 0;
+  background: transparent;
+}
+.hiring-figma .hiring-jobs { gap: 12px; }
+.hiring-figma :is(.hiring-jobs, .hiring-applications) > li { display: block; min-width: 0; border: 0; padding: 0; }
+.hiring-figma :is(.hiring-jobs, .hiring-applications) > li + li { border-top: 1px solid var(--line); padding-top: 12px; }
+.hiring-figma :is(.hiring-jobs, .hiring-applications) > li > div { gap: 6px; }
+.hiring-figma .hiring-record-head { justify-content: space-between; align-items: start; gap: 6px 12px; }
+.hiring-figma .hiring-record-head strong { font-size: 16px; line-height: 23px; font-weight: 600; }
+.hiring-figma :is(.hiring-applications, .hiring-journey) .action { align-items: flex-start; }
+.hiring-figma .hiring-count { font-weight: 600; }
+.hiring-figma .hiring-id { font-size: 12px; }
+.hiring-figma :is(.small, .kv):not(.hiring-id) { font-size: 13px; line-height: 20px; }
+.hiring-figma .kv { grid-template-columns: minmax(0, min(260px, 32%)) minmax(0, 1fr); gap: 12px; }
+.hiring-figma .kv dd { font-weight: 600; }
+.hiring-figma .hiring-jobs .kv { grid-template-columns: minmax(88px, 16%) minmax(0, 1fr); gap: 4px 12px; }
+.hiring-figma .note { font-size: 13px; line-height: 20px; padding: 10px 12px; border-radius: var(--r-ctl); }
+.hiring-figma .note--info { background: var(--surface-2); color: var(--ink-2); }
+.hiring-figma .note--warn { background: var(--fb-warn-bg); color: var(--fb-warn-ink); }
+.hiring-figma .hiring-job-detail > .note { margin-top: 12px; }
+.hiring-figma .hiring-applicant-section { margin-top: 22px; }
+.hiring-figma .hiring-applicant-section > h3 { font-size: 16px; line-height: 23px; margin-bottom: 14px; }
+.hiring-figma .hiring-journey { padding: 12px; background: var(--surface-2); border-radius: var(--r-ctl); }
+.hiring-figma .hiring-journey h4 { font-size: 14px; line-height: 20px; }
+.hiring-figma .hiring-amend-form { width: min(100%, 602px); }
+.hiring-figma .hiring-amend { border-top: 1px solid var(--line); }
+.hiring-figma .hiring-amend summary { align-content: center; cursor: pointer; min-height: 44px; padding-block: 8px; }
+.hiring-figma .hiring-amend[open] > summary { margin-bottom: 8px; }
+.hiring-figma .hiring-amend-form { gap: 12px; }
+.hiring-figma .hiring-amend-form > .note { background: var(--fb-info-bg); color: var(--fb-info-ink); }
+.hiring-figma .hiring-field-group { display: grid; gap: 12px; min-width: 0; }
+.hiring-figma .hiring-field-group + .hiring-field-group { margin-top: 6px; }
+.hiring-figma .hiring-pay-mode { font-size: 13px; line-height: 20px; }
+.hiring-figma .hiring-pay-mode strong { font-weight: 600; }
+.hiring-figma .hiring-create { gap: 10px; }
+.hiring-figma .field { gap: 6px; min-width: 0; }
+.hiring-figma .field__label { font-size: 13px; line-height: 19px; }
+.hiring-figma .field__hint { font-size: 12px; line-height: 20px; order: 1; }
+.hiring-figma .field > :is(.input, .textarea, .select) { min-width: 0; min-height: 44px; font-size: 14px; }
+.hiring-figma .hiring-amend-form textarea[name="taskSummary"] { height: 84px; min-height: 84px; }
+.hiring-figma .btn { min-height: 44px; max-width: 100%; padding: 8px 14px; font-size: 14px; white-space: normal; }
+.hiring-figma :is(.hiring-amend-form, .hiring-completion) button[type="submit"] { align-self: flex-start; width: auto; }
+.hiring-figma .hiring-amend-form button[type="submit"] { padding-inline: 16px; }
+
+@media (max-width: 900px) {
+  .hiring-figma .hiring-rails { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+@media (max-width: 760px) {
+  .hiring-figma .hiring-content { padding-block: 20px; }
+  .hiring-figma h1 { font-size: 27px; }
+  .hiring-figma .hiring-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hiring-figma .hiring-metrics dd { font-size: 23px; line-height: 1.4; }
+  .hiring-figma .card { padding: 14px; }
+}
+@media (max-width: 559px) {
+  .hiring-figma .kv, .hiring-figma .hiring-jobs .kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .hiring-figma .kv dd { margin-bottom: 6px; }
+  .hiring-figma .kv dd:last-child { margin-bottom: 0; }
+  .hiring-figma .field > :is(.input, .textarea, .select) { font-size: 16px; }
+}

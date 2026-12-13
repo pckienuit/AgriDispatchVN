@@ -312,7 +312,7 @@ test('start and HTX inspection serialize on the package lock; the outcome is alw
     } else {
       // Inspection won the lock: the start must see the fresh FAILED result.
       assert.equal(started.status, 409);
-      assert.equal(started.body.error.code, 'FIELD_INSPECTION_REQUIRED');
+      assert.equal(started.body.error.code, 'FIELD_INSPECTION_NOT_PASSED');
       assert.equal(late.status, 201);
       assert.equal(shifts, 0);
     }

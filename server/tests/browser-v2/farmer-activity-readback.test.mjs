@@ -263,11 +263,26 @@ async function runAt(width) {
   await check(`${w} F-02 -> F-04 link opens field access screen`, async () => {
     await browser.ev(`document.querySelector('#main a[href="#/nong-dan/F-04?id=${field.id}"]').click()`);
     await browser.waitFor(`location.hash === '#/nong-dan/F-04?id=${field.id}'`);
-    await browser.waitText('Đường vào và đất ruộng');
+    await browser.waitText('Điều kiện tiếp cận');
+    const titleState = await browser.ev(`(() => { const hs=[...document.querySelectorAll('h1')].filter(x=>x.getBoundingClientRect().width>0); return {n:hs.length, title:hs.map(x=>x.textContent.trim()), main:document.querySelector('#main')?.innerText.includes('Điều kiện tiếp cận')}; })()`);
+    assert.deepEqual(titleState, { n: 1, title: ['Đường vào và đất ruộng'], main: true });
+    assert.equal(await browser.ev(`document.querySelectorAll('#main h1').length`), 0, 'main content must not duplicate shell H1');
+    await browser.shot(join(SHOTS, `${width}-f04-regression.png`));
     await assertLayout(`${w} F-04`);
   });
 
   // 3. Real booking and dispute events through HTTP, then home and list readback.
+  await check(`${w} F-05 selection keeps full field name and area units visible`, async () => {
+    const { items: services } = await ok('GET', '/api/services?limit=100', { token: farmer.token });
+    const service = services.find((item) => item.code === 'harvest-combine');
+    await browser.hash(`#/nong-dan/F-05?field=${field.id}&service=${service.id}`);
+    await browser.waitFor(`!!document.querySelector('select[name=fieldId] option:checked')`);
+    const selection = await browser.ev(`(()=>{const s=document.querySelector('select[name=fieldId]');return {id:s.value,label:s.selectedOptions[0].textContent,detail:document.getElementById(s.getAttribute('aria-describedby'))?.textContent}})()`);
+    assert.deepEqual(selection, { id: field.id, label: `${fieldName} (12.960 m² (1,30 ha · 10,0 công))`, detail: `${fieldName} · ${locality} · 12.960 m² (1,30 ha · 10,0 công)` }, JSON.stringify(selection));
+    await browser.shot(join(SHOTS, `${width}-f05-selection.png`));
+    await assertLayout(`${w} F-05 selection`);
+  });
+
   const { dispute } = await buildActivity({ farmer, fieldId: field.id, tag });
   const latest = (await pool.query('SELECT id FROM dispatch.bookings WHERE owner_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1', [farmer.id])).rows[0].id;
 
@@ -414,6 +429,32 @@ async function runAt(width) {
     assert.ok(!(await mainText()).includes('Mã khiếu nại không hợp lệ'), 'F-13 rendered invalid-id screen');
     await assertLayout(`${w} F-13`);
     await browser.shot(join(SHOTS, `${width}-f13-from-c03.png`));
+  });
+
+  await check(`${w} F-05 distinguishes duplicate long field names and both công bases`, async () => {
+    const name = 'Thửa ruộng '.repeat(10).trim();
+    const rows = [];
+    for (const [areaM2, locality] of [[12960, 'Xã A'], [20000, 'Xã B']]) {
+      const data = await ok('POST', '/api/fields', { token: farmer.token, body: { name, areaM2, locality } });
+      rows.push(data.field);
+    }
+    await browser.hash('#/nong-dan/F-02');
+    await browser.waitText('Tầm cấy 1.000 m²');
+    await browser.clickText('Tầm cấy 1.000 m²', 'button');
+    await browser.hash(`#/nong-dan/F-05?field=${rows[0].id}`);
+    await browser.waitFor(`document.querySelector('select[name=fieldId]')?.value === '${rows[0].id}'`);
+    if (width === 390) await browser.viewport(320, 740, true);
+    const getDetail = () => browser.ev(`(()=>{const el=document.querySelector('#booking-field-details'),s=document.querySelector('select[name=fieldId]');return {text:el.textContent,height:el.clientHeight,line:parseFloat(getComputedStyle(el).lineHeight),id:s.value,options:[...s.options].map(o=>o.textContent)}})()`);
+    const first = await getDetail();
+    assert.equal(first.text, `${name} · Xã A · 12.960 m² (1,30 ha · 13,0 công)`);
+    if (width === 390) assert.ok(first.height > first.line, 'long selected name must wrap');
+    await browser.fill('select[name=fieldId]', rows[1].id);
+    const second = await getDetail();
+    assert.equal(second.id, rows[1].id);
+    assert.equal(second.text, `${name} · Xã B · 20.000 m² (2,00 ha · 20,0 công)`);
+    assert.ok(second.options.some((text) => text.startsWith(name) && text.includes('13,0 công')));
+    assert.ok(second.options.some((text) => text.startsWith(name) && text.includes('20,0 công')));
+    await assertLayout(`${w} F-05 duplicate names`);
   });
 
   pageErrors.push(...browser.errors);

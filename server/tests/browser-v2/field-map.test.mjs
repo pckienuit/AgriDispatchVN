@@ -144,6 +144,32 @@ async function runAt(width) {
     assert.equal(tileUrls.length, 0);
   });
 
+  await check(`${w} F-03 final map control, validation and save remain reachable with a toast`, async () => {
+    await browser.click('#main form button[type=submit]');
+    await browser.waitFor(`document.querySelector('#main form > .msg--error:not([hidden])')`);
+    await browser.ev(`(async()=>{
+      const {ui}=await import('/v2/kit/ui.js');
+      scrollTo(0,document.scrollingElement.scrollHeight);
+      ui.toast('Đã lưu thửa ruộng. '.repeat(5));
+    })()`);
+    await browser.sleep(140);
+    const bounds = await browser.ev(`(()=>{
+      scrollTo(0,document.scrollingElement.scrollHeight);
+      const t=document.querySelector('.toast').getBoundingClientRect(),form=document.querySelector('#main form');
+      const error=form.querySelector(':scope > .msg--error').getBoundingClientRect();
+      const submit=form.querySelector('button[type=submit]'),r=submit.getBoundingClientRect();
+      const map=[...form.querySelectorAll('button')].find(b=>b.textContent.trim()==='Vẽ ranh trên bản đồ');
+      const end=document.scrollingElement.scrollHeight-innerHeight;
+      return {scrollY,end,toastTop:t.top,errorBottom:error.bottom,saveBottom:r.bottom,mapBottom:map.getBoundingClientRect().bottom,
+        submitHit:submit.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
+    })()`);
+    assert.ok(bounds.scrollY >= bounds.end-1 && bounds.submitHit, JSON.stringify(bounds));
+    if (width < 761) assert.ok(Math.max(bounds.saveBottom,bounds.errorBottom,bounds.mapBottom) <= bounds.toastTop-4, JSON.stringify(bounds));
+    log('F-03 toast geometry', bounds);
+    await browser.shot(join(SHOTS, `${width}-f03-validation-toast.png`));
+    await browser.ev(`(async()=>{(await import('/v2/kit/ui.js')).ui.clearToasts()})()`);
+  });
+
   await browser.clickText('Vẽ ranh trên bản đồ', 'button');
   await browser.waitFor(`!!document.querySelector('.leaflet-container')`);
   await browser.waitFor(`document.querySelectorAll('.leaflet-tile').length > 0`);

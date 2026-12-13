@@ -11,6 +11,53 @@ const PAGE = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})$/;
 
+// A-04 vùng đọc: nhãn và đơn vị lấy từ chính khóa của server/src/platform-controls.js
+// (PLATFORM_PARAMETER_DEFAULTS), không đặt thêm ngữ nghĩa nghiệp vụ. Khóa lạ giữ nguyên
+// khóa gốc và giá trị gốc để không mất dữ liệu. Ô JSON nhập vẫn giữ số thô.
+const PARAM_READ = {
+  clusterMinHa: ['Diện tích gom tối thiểu', 'ha'],
+  clusterTargetHa: ['Diện tích gom mục tiêu', 'ha'],
+  clusterMaxHa: ['Diện tích gom tối đa', 'ha'],
+  droneMinHa: ['Diện tích tối thiểu cho drone', 'ha'],
+  radiusM: ['Bán kính gom', 'm'],
+  dtDays: ['Chênh lệch ngày chín tối đa', 'ngày'],
+  tier1Km: ['Bán kính vòng 1', 'km'],
+  tier2Km: ['Bán kính vòng 2', 'km'],
+  round1Hours: ['Thời gian vòng 1', 'giờ'],
+  basePerHa: ['Giá cơ bản', 'đ/ha'],
+  muddyPerHa: ['Phụ phí ruộng lầy', 'đ/ha'],
+  lodgedPerHa: ['Phụ phí lúa đổ', 'đ/ha'],
+  lodgedThresholdPct: ['Ngưỡng lúa đổ', '%'],
+  dieselBase: ['Giá dầu cơ sở', 'đ/lít'],
+  dieselNow: ['Giá dầu hiện tại', 'đ/lít'],
+  dieselLitersPerHa: ['Dầu tiêu thụ', 'lít/ha'],
+  depositPct: ['Tỷ lệ đặt cọc', '%'],
+  depositHours: ['Hạn đặt cọc', 'giờ'],
+  disputeHours: ['Hạn khiếu nại', 'giờ'],
+  platformFeePct: ['Phí nền tảng (giả định)', '%'],
+  hubCommissionPct: ['Hoa hồng HTX (giả định)', '%'],
+};
+
+// Số vi-VN theo đúng số chữ số thập phân của giá trị gốc; giá trị không phải số giữ nguyên chuỗi.
+export function paramReadText(key, value) {
+  const meta = Object.hasOwn(PARAM_READ, key) ? PARAM_READ[key] : null;
+  const raw = String(value);
+  const decimals = raw.split('.')[1]?.length || 0;
+  return {
+    label: meta ? meta[0] : key,
+    unit: meta ? meta[1] : '',
+    num: typeof value === 'number' && Number.isFinite(value) && !raw.includes('e') ? ui.fmt.num(value, decimals) : raw,
+  };
+}
+
+export function paramReadRow(key, value) {
+  const read = paramReadText(key, value);
+  return [
+    read.unit ? h('span', { title: key }, read.label) : key,
+    h('span', { class: 'param-read__value' }, read.num, read.unit ? h('span', { class: 'small muted' }, ` ${read.unit}`) : null),
+  ];
+}
+
 const ROLE_LABEL = {
   farmer: 'Nông dân',
   provider: 'Chủ máy',
@@ -586,7 +633,7 @@ async function roleRequestsScreen(ctx) {
     body: h('div', { class: 'stack-sm' },
       items.length
         ? h('div', { class: 'stack-sm', role: 'group', 'aria-label': 'Yêu cầu vai trò' }, listNodes)
-        : ui.empty({ icon: 'seal-check', title: offset ? 'Không còn yêu cầu ở trang này' : 'Chưa có yêu cầu vai trò nào', text: 'Khi người dùng gửi yêu cầu vai trò mới, hồ sơ sẽ hiện tại đây.' }),
+        : ui.empty({ icon: 'seal-check', title: offset ? 'Không còn yêu cầu ở trang này' : 'Chưa có yêu cầu vai trò nào', text: 'Khi người dùng gửi yêu cầu vai trò mới, hồ sơ sẽ hiện ở đây.' }),
       pager),
   });
 
@@ -1144,7 +1191,7 @@ async function disputeDetailNode(ctx, disputeId) {
           h('strong', null, item.title),
           h('span', { class: 'small muted' }, fmtTime(item.time))),
         item.text ? h('p', null, item.text) : null)))
-      : ui.empty({ icon: 'file-text', title: 'Chưa có diễn biến', text: 'Diễn biến khiếu nại và phản hồi sẽ hiện tại đây.' }),
+      : ui.empty({ icon: 'file-text', title: 'Chưa có diễn biến', text: 'Diễn biến khiếu nại và phản hồi sẽ hiện ở đây.' }),
   });
 
   const proposalsCard = ui.card({
@@ -1289,7 +1336,7 @@ async function disputeReviewScreen(ctx) {
           title: tab === 'mine' ? 'Chưa có vụ việc bạn hòa giải' : 'Không có vụ việc phù hợp',
           text: tab === 'mine'
             ? 'Vụ việc bạn được gán làm người hòa giải sẽ hiện ở đây kể cả sau khi đóng.'
-            : (capFilter === 'all' ? 'Vụ việc đang mở mà bạn không liên quan sẽ hiện tại đây.' : 'Không có vụ việc nào ở cấp lọc này trên trang hiện tại.'),
+            : (capFilter === 'all' ? 'Vụ việc đang mở mà bạn không liên quan sẽ hiện ở đây.' : 'Không có vụ việc nào ở cấp lọc này trên trang hiện tại.'),
         }),
       pager),
   });
@@ -1333,7 +1380,9 @@ async function platformParametersScreen(ctx) {
   }
 
   const { data } = await ctx.api.request('GET', '/api/admin/platform-parameters', { auth: true });
-  const rows = Object.entries(data.effective.values || {}).map(([key, value]) => [key, String(value)]);
+  const rows = Object.entries(data.effective.values || {}).map(([key, value]) => paramReadRow(key, value));
+  const readback = ui.kv(rows);
+  readback.classList.add('param-read');
   const note = ui.textarea({ name: 'note', rows: 2, maxlength: 500 });
   const valuesArea = ui.textarea({ name: 'values', rows: 8, maxlength: 4000, value: JSON.stringify(data.effective.values || {}, null, 2) });
   const form = apiForm({ submitLabel: 'Lưu phiên bản giả định', fields: [ui.note({ tone: 'warn', text: 'Tham số gom cụm và báo giá đều là giả định vận hành, chưa xác nhận bằng khảo sát. Không phải mức phí thực thu.' }), ui.field({ label: 'Tham số dạng JSON', required: true, hint: 'Chỉ khóa đã hỗ trợ. Giá trị có giới hạn máy chủ.', input: valuesArea }), ui.field({ label: 'Lý do thay đổi', required: true, input: note })], async run(fd) {
@@ -1343,7 +1392,7 @@ async function platformParametersScreen(ctx) {
   return h('div', { class: 'stack admin-screen' },
     ui.screenHead({ title: 'Tham số vận hành', sub: 'Các giá trị là giả định được gắn nhãn. Không cấu hình thu phí thật.' }),
     switcher,
-    ui.card({ title: `Phiên bản ${data.effective.version}`, subtitle: data.effective.createdAt ? fmtTime(data.effective.createdAt) : 'Chưa lưu phiên bản', body: h('div', { class: 'stack' }, ui.kv(rows), form) }),
+    ui.card({ title: `Phiên bản ${data.effective.version}`, subtitle: data.effective.createdAt ? fmtTime(data.effective.createdAt) : 'Chưa lưu phiên bản', body: h('div', { class: 'stack' }, readback, form) }),
     ui.card({ title: 'Lịch sử phiên bản', body: ui.table({
       rows: data.history,
       emptyTitle: 'Chưa có phiên bản tham số đã lưu',
@@ -1365,7 +1414,7 @@ async function complianceScreen(ctx) {
     ui.table({
       rows: items,
       emptyTitle: 'Chưa có sự kiện tuân thủ nào',
-      emptyText: 'Nhật ký thay đổi tham số, tuyển dụng và báo cáo tin tuyển sẽ hiện tại đây.',
+      emptyText: 'Nhật ký thay đổi tham số, tuyển dụng và báo cáo tin tuyển sẽ hiện ở đây.',
       cols: [
         { key: 'source', label: 'Nguồn', render: (r) => h('span', { class: 'admin-wrap-text' }, r.source || '') },
         { key: 'action', label: 'Sự kiện', render: (r) => h('span', { class: 'admin-wrap-text' }, r.action || '') },
@@ -1465,7 +1514,7 @@ async function jobReportsScreen(ctx) {
   return h('div', { class: 'stack admin-screen' },
     ui.screenHead({ title: 'Báo cáo tin tuyển', sub: 'Xem xét báo cáo không tự đóng tin hoặc thay đổi đề nghị đã được nhận.' }),
     ui.summaryLine([['Trang', Math.floor(offset / limit) + 1], ['Hiển thị', items.length], ['Chờ xem xét', items.filter((r) => r.status === 'OPEN').length]]),
-    cards.length ? cards : ui.empty({ icon: 'flag', title: 'Không có báo cáo trên trang này', text: 'Báo cáo do thợ gửi sẽ hiện tại đây.' }),
+    cards.length ? cards : ui.empty({ icon: 'flag', title: 'Không có báo cáo trên trang này', text: 'Báo cáo do thợ gửi sẽ hiện ở đây.' }),
     h('div', { class: 'btn-row' },
       offset > 0 ? ui.button({ label: 'Trang trước', icon: 'arrow-left', href: ctx.url('quan-tri', 'A-06', { offset: Math.max(0, offset - limit) || null }) }) : null,
       cards.length === limit && offset + limit <= 10000 ? ui.button({ label: 'Trang sau', icon: 'arrow-right', href: ctx.url('quan-tri', 'A-06', { offset: offset + limit }) }) : null,
