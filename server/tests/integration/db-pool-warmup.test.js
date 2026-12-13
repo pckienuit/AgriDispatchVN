@@ -90,6 +90,18 @@ function startContentionProxy(targetHost, targetPort, getDelayMs, { holdFirstCon
   });
 }
 
+function holdReplacements(pool, count) {
+  const gate = Promise.withResolvers();
+  const removed = Promise.withResolvers();
+  pool.options.onConnect = () => gate.promise;
+  const onRemove = () => { if (--count === 0) removed.resolve(); };
+  pool.on('remove', onRemove);
+  return {
+    removed: removed.promise,
+    release: () => { gate.resolve(); pool.off('remove', onRemove); },
+  };
+}
+
 test('real PG17 holds configured warm minimum across idleTimeoutMillis and eliminates injected cold-burst 503s', { timeout: 30000 }, async (t) => {
   const db = await createDisposableDatabase(ROOT.href);
   const observer = createPool(db.url);
@@ -360,7 +372,9 @@ test('real PG17 invalidates /ready after 9 of 10 backends are terminated and re-
 
   const pool = createPool(db.url, { min: 10, max: 10 });
   let held = null;
+  let eviction;
   t.after(async () => {
+    eviction?.release();
     try { held?.release(); } catch { /* already released */ }
     if (!pool.ended) await pool.end();
   });
@@ -385,18 +399,20 @@ test('real PG17 invalidates /ready after 9 of 10 backends are terminated and re-
   const heldPid = held.processID;
   assert.equal((await fetch(`${baseUrl}/ready`)).status, 200);
 
+  eviction = holdReplacements(pool, 9);
   // Terminate the 9 idle backends on PG17
   const { rows: [{ terminated }] } = await observer.query(
     'SELECT count(*)::int AS terminated FROM (SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid() AND pid <> $2) t',
     [db.name, heldPid],
   );
   assert.equal(terminated, 9);
-  while (pool.totalCount > 1) await delay(10);
+  await eviction.removed;
 
   assert.equal(readiness.ready, false);
   assert.equal((await fetch(`${baseUrl}/ready`)).status, 503);
 
-  // /ready polling recovers pool back to 10 connections
+  eviction.release();
+  // Probe until automatic refill completes.
   let status = 0;
   for (let i = 0; i < 80; i += 1) {
     status = (await fetch(`${baseUrl}/ready`)).status;
@@ -446,7 +462,9 @@ test('real PG17 /ready rechecks readiness after identity await and returns 503 w
 
   const pool = createPool(db.url, { min: 10, max: 10 });
   let held = null;
+  let eviction;
   t.after(async () => {
+    eviction?.release();
     try { held?.release(); } catch { /* already released */ }
     if (!pool.ended) await pool.end();
   });
@@ -474,19 +492,21 @@ test('real PG17 /ready rechecks readiness after identity await and returns 503 w
   holdIdentity = true;
   const inFlightReady = fetch(`${baseUrl}/ready`);
   await identityReached;
+  eviction = holdReplacements(pool, 9);
 
   const { rows: [{ terminated }] } = await observer.query(
     'SELECT count(*)::int AS terminated FROM (SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid() AND pid <> $2) t',
     [db.name, heldPid],
   );
   assert.equal(terminated, 9);
-  while (pool.totalCount > 1 || readiness.ready) await delay(10);
+  await eviction.removed;
 
   releaseIdentity();
   const res = await inFlightReady;
   assert.equal(res.status, 503);
   assert.deepEqual(await res.json(), { status: 'unavailable' });
 
+  eviction.release();
   holdIdentity = false;
   let status = 0;
   for (let i = 0; i < 80; i += 1) {
@@ -556,7 +576,11 @@ test('real PG17 mounted SSE last-unsubscribe keeps booking API 200 with 9 health
   t.after(() => new Promise((done) => { accountStub.closeAllConnections?.(); accountStub.close(done); }));
 
   const pool = createPool(db.url, { min: 10, max: 10 });
-  t.after(async () => { if (!pool.ended) await pool.end(); });
+  const replacement = Promise.withResolvers();
+  t.after(async () => {
+    replacement.resolve();
+    if (!pool.ended) await pool.end();
+  });
   const readiness = createPoolReadiness(pool, { target: 10, concurrency: 2, retryCooldownMs: 20 });
   t.after(() => readiness.stop());
 
@@ -599,20 +623,31 @@ test('real PG17 mounted SSE last-unsubscribe keeps booking API 200 with 9 health
     await delay(10);
   }
 
-  // Last subscriber disconnects -> shared listener executes client.release(true)
+  // Last subscriber disconnects -> shared listener executes client.release(true).
+  const started = Promise.withResolvers();
+  pool.options.onConnect = () => { started.resolve(); return replacement.promise; };
+  const discarded = new Promise((resolve) => {
+    const onRelease = (err) => {
+      if (err !== true) return;
+      pool.off('release', onRelease);
+      globalThis.queueMicrotask(() => resolve(pool.totalCount));
+    };
+    pool.on('release', onRelease);
+  });
   await reader.cancel().catch(() => {});
   ac.abort();
-  while (pool.totalCount > 9 || readiness.ready) await delay(10);
-  assert.equal(pool.totalCount, 9);
+  assert.equal(await discarded, 9);
   assert.equal(readiness.ready, false);
 
-  // Booking API must stay 200 on the 9 healthy connections
+  // Booking API must stay 200 while automatic refill is blocked before /ready.
+  assert.equal(await Promise.race([started.promise.then(() => true), delay(1000, false)]), true);
   const afterClose = await fetch(`${baseUrl}/api/services`);
   assert.equal(afterClose.status, 200);
   assert.deepEqual(await afterClose.json(), { items: [], limit: 20, offset: 0 });
 
   // /ready still reports 503 and recovers to 200 with 10 PG17 backends
   assert.equal((await fetch(`${baseUrl}/ready`)).status, 503);
+  replacement.resolve();
   let status = 0;
   for (let i = 0; i < 80; i += 1) {
     status = (await fetch(`${baseUrl}/ready`)).status;

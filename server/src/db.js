@@ -264,20 +264,80 @@ export function createPoolReadiness(pool, { target = pool.options?.min ?? 0, con
   let controller = null;
   let stopPromise = null;
   let lastAttemptFailedAt = -Infinity;
+  let nextRefillAt = -Infinity;
+  let refillTimer = null;
+  const refillIntervalMs = 100;
+  const cooldownRemaining = () => retryCooldownMs - (Date.now() - lastAttemptFailedAt);
+  const refillWaitRemaining = () => Math.max(
+    cooldownRemaining(), tracker.count() < target ? nextRefillAt - Date.now() : 0,
+  );
+  const waitingForSlot = () => tracker.count() < target && pool.totalCount >= max;
   const unsubTracker = tracker.subscribe(() => {
-    if (ready && tracker.count() < target) ready = false;
+    if (tracker.count() < target) {
+      ready = false;
+      scheduleRefill();
+    } else if (admitted && !inFlight && !stopped && !pool.ending && !pool.ended && cooldownRemaining() <= 0) {
+      ready = true;
+      clearTimeout(refillTimer);
+      refillTimer = null;
+    }
   });
 
+  function scheduleRefill(delayMs = 1) {
+    if (!admitted || ready || stopped || inFlight || refillTimer || pool.ending || pool.ended) return;
+    // pg-pool emits release before removing a discarded client. Refill outside its event stack.
+    refillTimer = setTimeout(() => {
+      refillTimer = null;
+      void startWarm();
+    }, Math.max(delayMs, refillWaitRemaining()));
+    refillTimer.unref?.();
+  }
+
+  async function refill(signal) {
+    // ponytail: pg-pool 3.14 has no public fresh checkout; connect() would hoard idle clients.
+    // Use its pinned newClient path only for free slots; switch to a public API if pg exposes one.
+    let budget = target - tracker.count();
+    while (budget > 0 && !signal.aborted && !pool.ending && !pool.ended) {
+      const batch = Math.min(concurrency, budget, target - tracker.count(), max - pool.totalCount);
+      if (batch <= 0) return;
+      budget -= batch;
+      const results = await Promise.allSettled(Array.from({ length: batch }, () => new Promise((resolve, reject) => {
+        pool.newClient({ callback: (error, client) => {
+          if (error) return reject(normalizePoolError(error));
+          client.release(signal.aborted || pool.ending || pool.ended);
+          resolve();
+        } });
+      })));
+      const failure = results.find((item) => item.status === 'rejected');
+      if (failure) throw failure.reason;
+    }
+  }
+
   function startWarm() {
-    if (ready || stopped || inFlight) return inFlight ?? Promise.resolve(target);
+    if (ready || stopped || inFlight || pool.ending || pool.ended) return inFlight ?? Promise.resolve(target);
+    if (admitted) {
+      const blocked = waitingForSlot();
+      if (blocked || refillWaitRemaining() > 0) {
+        // A failed foreground handshake can free a slot without emitting a pool event.
+        scheduleRefill(blocked ? refillIntervalMs : 1);
+        return Promise.resolve(target);
+      }
+    }
+    clearTimeout(refillTimer);
+    refillTimer = null;
     const ac = new globalThis.AbortController();
     controller = ac;
-    const run = warmPool(pool, target, { concurrency, signal: ac.signal })
+    const run = (admitted ? refill(ac.signal) : warmPool(pool, target, { concurrency, signal: ac.signal }))
       .then(() => {
-        if (!stopped && !ac.signal.aborted && tracker.count() >= target) {
-          ready = true;
-          admitted = true;
+        if (stopped || ac.signal.aborted || pool.ending || pool.ended) return;
+        if (tracker.count() < target) {
+          if (!admitted) throw new Error('Pool warm target lost');
+          // A successful batch can lose clients during refill. Pace retries, not readiness.
+          nextRefillAt = Date.now() + refillIntervalMs;
+          return;
         }
+        ready = true;
+        admitted = true;
       })
       .catch(() => {
         lastAttemptFailedAt = Date.now();
@@ -285,6 +345,7 @@ export function createPoolReadiness(pool, { target = pool.options?.min ?? 0, con
       .finally(() => {
         if (inFlight === run) inFlight = null;
         if (controller === ac) controller = null;
+        scheduleRefill();
       });
     inFlight = run;
     return run;
@@ -309,6 +370,8 @@ export function createPoolReadiness(pool, { target = pool.options?.min ?? 0, con
     ready = false;
     admitted = false;
     unsubTracker();
+    clearTimeout(refillTimer);
+    refillTimer = null;
     controller?.abort();
     stopPromise = Promise.resolve(inFlight).catch(() => {});
     return stopPromise;
