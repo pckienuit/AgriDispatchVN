@@ -13,6 +13,53 @@
 .provider-filter { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
 .provider-filter .field { min-width: 0; }
 .provider-filter .input { width: 180px; max-width: 100%; }
+
+/* P-01: dải lọc và danh sách theo Figma 1:4851; số liệu lấy từ gói việc hiện có. */
+.provider-feed__head, .provider-feed__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+.provider-feed__head { border-bottom: 1px solid var(--line); padding-bottom: var(--sp-4); }
+.provider-feed__head h1 { font-size: clamp(var(--t-24), 3.3vw, var(--t-40)); }
+.provider-feed__scopes .btn { min-height: 44px; border-radius: 999px; }
+.provider-feed__scopes .btn[aria-pressed='true'] { background: var(--ink); color: var(--ink-inverse); }
+.provider-feed__advanced[open] { flex-basis: 100%; }
+.provider-feed__advanced > summary { width: fit-content; min-height: 44px; }
+.provider-feed__advanced .provider-filter { margin-block-start: var(--sp-3); }
+.provider-feed__filter-hint { flex-basis: 100%; }
+.provider-feed__list { list-style: none; padding: 0; margin: 0; border-bottom: 1px solid var(--line); }
+.provider-feed__item {
+  display: grid;
+  gap: var(--sp-3);
+  align-items: center;
+  padding-block: var(--sp-4);
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.provider-feed__item .badge { white-space: normal; align-self: start; }
+.provider-feed__item h2 { font-size: var(--t-18); }
+.provider-feed__stats {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  margin: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-frame);
+  font-variant-numeric: tabular-nums;
+}
+.provider-feed__stats > div { padding: var(--sp-3); }
+.provider-feed__stats > div + div { border-inline-start: 1px solid var(--line); }
+.provider-feed__stats dt { font-size: var(--t-14); color: var(--ink-2); }
+.provider-feed__stats dd { margin: 0; font-weight: 600; }
+.provider-feed__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.provider-feed__actions .btn { min-height: 44px; flex: 1 1 auto; white-space: normal; }
+@media (min-width: 1100px) {
+  #main:has(.provider-feed) { width: calc(100% - 132px); max-width: 1308px; padding-inline: 0; }
+  .provider-feed__item { grid-template-columns: minmax(0, 165fr) minmax(0, 472fr) minmax(0, 420fr) minmax(0, 180fr); column-gap: var(--sp-5); }
+}
 @media (max-width: 760px) {
   .provider-filter { width: 100%; }
   .provider-filter .field { width: 100%; flex: 1 1 100%; }

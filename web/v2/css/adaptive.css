@@ -48,31 +48,10 @@
 
 /* 2. Nút Thêm và Bảng trượt đáy */
 .tabbar__more {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 64px;
-  min-width: 0;
-  padding: 6px 4px;
-  color: var(--ink-2);
   background: transparent;
   border: 0;
-  font-size: var(--t-12, 12px);
-  font-weight: 600;
-  line-height: 1.2;
-  text-align: center;
   cursor: pointer;
   font-family: inherit;
-}
-.tabbar__more .ph {
-  font-size: 24px;
-  flex: none;
-}
-.tabbar__more[aria-current="page"] {
-  color: var(--accent-hover);
-  box-shadow: inset 0 3px 0 var(--accent);
 }
 .tabbar__more:focus-visible,
 .sheet__item:focus-visible,
@@ -195,7 +174,7 @@
     max-width: none;
   }
   .app--desk.app--has-tab .actionbar--above-tab {
-    bottom: calc(var(--strip, 0px) + var(--tabbar-h, 64px));
+    bottom: calc(var(--strip, 0px) + var(--tabbar-h, 68px + env(safe-area-inset-bottom)));
   }
 }
 

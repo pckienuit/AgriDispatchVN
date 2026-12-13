@@ -641,7 +641,7 @@ async function roleRequestsScreen(ctx) {
     ? roleRequestDecisionCard(ctx, selected)
     : ui.empty({ icon: 'seal-check', title: 'Chưa chọn yêu cầu', text: 'Chọn một yêu cầu ở danh sách để xem và quyết định.' });
 
-  return h('div', { class: 'stack admin-screen' },
+  return h('div', { class: 'stack admin-screen admin-role-queue' },
     ui.screenHead({
       title: 'Duyệt hồ sơ vai trò',
       sub: 'Quản trị viên duyệt từng yêu cầu xin vai trò chủ máy, thợ lái hoặc HTX. Không tự duyệt yêu cầu của chính mình.',

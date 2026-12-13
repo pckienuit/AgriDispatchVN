@@ -171,15 +171,17 @@ try {
   await browser.waitText('Quản lý đội máy');
 
   // Summary counts match DB (all 0)
-  const emptySummary = await browser.ev(`(()=>{
-    return [...document.querySelectorAll('.summary-line__item')].map((el) => el.innerText.trim().replace(/\\s+/g, ' '));
-  })()`);
-  assert.ok(emptySummary.some((s) => s.includes('Gói đang mở') && s.includes('0')), 'open packages count is 0');
-  assert.ok(emptySummary.some((s) => s.includes('Đơn trong gói mở') && s.includes('0')), 'open bookings count is 0');
-  assert.ok(emptySummary.some((s) => s.includes('Gói bạn đã nhận') && s.includes('0')), 'claimed packages count is 0');
+  const emptyFeed = await browser.ev(`(()=>({
+    scopes: [...document.querySelectorAll('.provider-feed__scopes button')].map((el) => el.innerText.trim()),
+    summary: document.querySelector('.provider-feed__head').innerText.trim().replace(/\\s+/g, ' '),
+  }))()`);
+  assert.ok(emptyFeed.scopes.some((s) => s.includes('Tất cả (0)')), 'all package count is 0');
+  assert.ok(emptyFeed.scopes.some((s) => s.includes('Đang mở nhận (0)')), 'open package count is 0');
+  assert.ok(emptyFeed.scopes.some((s) => s.includes('Gói việc của bạn (0)')), 'claimed package count is 0');
+  assert.ok(emptyFeed.summary.includes('0 đơn trong gói mở') && emptyFeed.summary.includes('0 gói đã nhận'), 'open booking and claimed counts are 0');
 
   // "Gói việc của bạn" card is absent when no claimed packages exist
-  assert.equal(await browser.ev('!!document.querySelector(".table")'), false, 'no tables in empty P-01');
+  assert.equal(await browser.ev('!!document.querySelector(".provider-feed__list")'), false, 'no package list in empty P-01');
   await assertLayoutNoOverflow('P-01 empty mobile');
   await browser.shot(join(SHOTS, 'p01-empty-mobile.png'));
 
@@ -332,12 +334,14 @@ try {
   await browser.waitText('Vĩnh Thạnh, Cần Thơ');
 
   // Verify Summary counts match PostgreSQL exactly
-  const feedSummary = await browser.ev(`(()=>{
-    return [...document.querySelectorAll('.summary-line__item')].map((el) => el.innerText.trim().replace(/\\s+/g, ' '));
-  })()`);
-  assert.ok(feedSummary.some((s) => s.includes('Gói đang mở') && s.includes(String(dbOpenCount))), 'open package count matches DB (2)');
-  assert.ok(feedSummary.some((s) => s.includes('Đơn trong gói mở') && s.includes(String(dbOpenBookings))), 'open booking count matches DB (3)');
-  assert.ok(feedSummary.some((s) => s.includes('Gói bạn đã nhận') && s.includes(String(dbClaimedCount))), 'claimed count matches DB (1)');
+  const feedCounts = await browser.ev(`(()=>({
+    scopes: [...document.querySelectorAll('.provider-feed__scopes button')].map((el) => el.innerText.trim()),
+    summary: document.querySelector('.provider-feed__head').innerText.trim().replace(/\\s+/g, ' '),
+  }))()`);
+  assert.ok(feedCounts.scopes.some((s) => s.includes(`Tất cả (${dbOpenCount + dbClaimedCount})`)), 'all package count matches DB');
+  assert.ok(feedCounts.scopes.some((s) => s.includes(`Đang mở nhận (${dbOpenCount})`)), 'open package count matches DB');
+  assert.ok(feedCounts.scopes.some((s) => s.includes(`Gói việc của bạn (${dbClaimedCount})`)), 'claimed package count matches DB');
+  assert.ok(feedCounts.summary.includes(`${dbOpenBookings} đơn trong gói mở`) && feedCounts.summary.includes(`${dbClaimedCount} gói đã nhận`), 'open booking and claimed totals match DB');
 
   // Verify claimed package card
   await browser.waitText('Gói việc của bạn');
@@ -390,18 +394,18 @@ try {
 
   // Sort by bookings-desc: Package 1 (2 bookings) should precede Package 2 (1 booking)
   await browser.fill('select[name=sort]', 'bookings-desc');
-  const tableRowsOrder = await browser.ev(`(()=>{
-    const trs = [...document.querySelectorAll('table tbody tr')];
+  const packageItemsOrder = await browser.ev(`(()=>{
+    const trs = [...document.querySelectorAll('.provider-feed__list > li')];
     return trs.map((tr) => tr.innerText.replace(/\\s+/g, ' '));
   })()`);
-  assert.ok(tableRowsOrder[0].includes('Thoại Sơn, An Giang') && tableRowsOrder[0].includes('2 đơn'), 'Package 1 with 2 bookings is first');
+  assert.ok(packageItemsOrder[0].includes('Thoại Sơn, An Giang') && packageItemsOrder[0].includes('2'), 'Package 1 with 2 bookings is first');
 
   // 4f. Clicking package opens P-02 detail
   log('Step 4f: Clicking package "Chi tiết" opens P-02');
   await browser.ev(`(()=>{
-    const tr = [...document.querySelectorAll('table tbody tr')].find((r) => r.textContent.includes('Thoại Sơn, An Giang'));
-    if (!tr) throw new Error('Package 1 row missing');
-    const btn = [...tr.querySelectorAll('a,button')].find((el) => el.textContent.trim() === 'Chi tiết');
+    const item = [...document.querySelectorAll('.provider-feed__list > li')].find((r) => r.textContent.includes('Thoại Sơn, An Giang'));
+    if (!item) throw new Error('Package 1 item missing');
+    const btn = [...item.querySelectorAll('a,button')].find((el) => el.textContent.trim() === 'Chi tiết');
     if (!btn) throw new Error('Chi tiet button missing');
     btn.click();
   })()`);

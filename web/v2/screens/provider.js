@@ -676,122 +676,75 @@ async function feed(ctx) {
     paintOpen();
   }
 
+  let status = 'all';
+  const resultCount = h('p', { class: 'sr-only', role: 'status' });
+  const filters = h('details', { class: 'provider-feed__advanced' },
+    h('summary', { class: 'btn btn--secondary' }, 'Lọc và sắp xếp'),
+    h('div', { class: 'provider-filter' },
+      h('p', { class: 'small muted provider-feed__filter-hint' }, 'Áp dụng cho gói đang mở.'),
+      ui.field({ label: 'Dịch vụ', input: serviceSel }),
+      ui.field({ label: 'Địa phương', input: searchIn }),
+      ui.field({ label: 'Từ ngày', input: fromIn }),
+      ui.field({ label: 'Đến ngày', input: toIn }),
+      ui.field({ label: 'Sắp xếp', input: sortSel }),
+      ui.button({ label: 'Đặt lại', kind: 'ghost', onClick: resetFilters })));
+  const scopes = [
+    ['all', `Tất cả (${packages.length})`],
+    ['open', `Đang mở nhận (${openPackages.length})`],
+    ['mine', `Gói việc của bạn (${myPackages.length})`],
+  ].map(([value, label]) => h('button', {
+    type: 'button', class: 'btn btn--secondary', 'aria-pressed': String(status === value),
+    on: { click() {
+      status = value;
+      scopes.forEach((b) => b.setAttribute('aria-pressed', String(b === this)));
+      filters.hidden = status === 'mine';
+      paintOpen();
+    } },
+  }, label));
+
   function paintOpen() {
-    listWrap.textContent = '';
-    const filtered = filterAndSortPackages(openPackages, servicesById, filterState);
-    if (!filtered.length) {
-      const hasFilter = filterState.serviceId !== 'all' || filterState.q || filterState.from || filterState.to;
-      listWrap.appendChild(ui.empty({
+    const open = filterAndSortPackages(openPackages, servicesById, filterState);
+    const rows = [...(status === 'mine' ? [] : open), ...(status === 'open' ? [] : myPackages)];
+    const hasFilter = filterState.serviceId !== 'all' || filterState.q || filterState.from || filterState.to;
+    const missingOpen = status !== 'mine' && !open.length;
+    resultCount.textContent = `${rows.length} gói việc đang hiển thị`;
+    listWrap.replaceChildren(
+      ...[missingOpen ? ui.empty({
         icon: 'package',
         title: hasFilter ? 'Không có gói việc khớp bộ lọc' : 'Chưa có gói việc đang mở',
-        text: hasFilter
-          ? 'Thử xóa bộ lọc để xem lại toàn bộ gói việc đang mở.'
+        text: hasFilter ? 'Thử xóa bộ lọc để xem lại toàn bộ gói việc đang mở.'
           : 'HTX chưa mở gói việc mới hoặc các gói hiện có đã được nhận.',
         action: hasFilter
           ? ui.button({ label: 'Xóa bộ lọc', icon: 'arrows-clockwise', kind: 'secondary', onClick: resetFilters })
           : ui.button({ label: 'Quản lý đội máy', icon: 'wrench', kind: 'secondary', href: ctx.url('chu-may', 'P-04') }),
-      }));
-      return;
-    }
-
-    listWrap.appendChild(ui.table({
-      caption: 'Danh sách gói việc đang mở',
-      rows: filtered,
-      cols: [
-        {
-          label: 'Gói / Địa phương',
-          render: (p) => h('div', { class: 'stack-sm' },
-            h('span', { class: 'provider-strong' }, p.locality),
-            h('span', { class: 'small muted mono' }, `Gói ${shortId(p.id)}`)),
-        },
-        {
-          label: 'Dịch vụ',
-          render: (p) => servicePriceNode(servicesById.get(p.serviceId)),
-        },
-        {
-          label: 'Số đơn',
-          align: 'r',
-          render: (p) => h('strong', null, `${p.bookingCount} đơn`),
-        },
-        {
-          label: 'Khung thời gian',
-          render: (p) => h('span', { class: 'small' }, formatWindow(p.window?.startAt, p.window?.endAt)),
-        },
-        {
-          label: 'Thao tác',
-          render: (p) => h('div', { class: 'btn-row' },
-            ui.button({ label: 'Chi tiết', kind: 'secondary', size: 'sm', href: ctx.url('chu-may', 'P-02', { id: p.id }) }),
-            ui.button({ label: 'Nhận việc', kind: 'primary', size: 'sm', href: ctx.url('chu-may', 'P-03', { id: p.id }) })),
-        },
-      ],
-    }));
+      }) : null,
+      status === 'mine' && !rows.length ? ui.empty({ icon: 'package', title: 'Bạn chưa có gói việc nào đã nhận hoặc đã hủy' }) : null,
+      rows.length ? h('ul', { class: 'provider-feed__list', 'aria-label': 'Danh sách gói việc' }, rows.map((p) => h('li', { class: 'provider-feed__item' },
+        h('div', { class: 'provider-feed__id stack-sm' }, h('strong', { class: 'mono' }, `Gói ${shortId(p.id)}`),
+          ui.badge(...(PACKAGE_STATUS_BADGE[p.status] || [p.status, 'outline']))),
+        h('div', { class: 'stack-sm' }, h('h2', null, p.locality), servicePriceNode(servicesById.get(p.serviceId))),
+        h('dl', { class: 'provider-feed__stats' },
+          h('div', null, h('dt', null, 'Số đơn'), h('dd', null, p.bookingCount)),
+          h('div', null, h('dt', null, 'Khung thời gian'), h('dd', null, formatWindow(p.window?.startAt, p.window?.endAt)))),
+        h('div', { class: 'provider-feed__actions' },
+          ui.button({ label: 'Chi tiết', kind: 'secondary', href: ctx.url('chu-may', 'P-02', { id: p.id }) }),
+          p.status === 'OPEN' ? ui.button({ label: 'Nhận việc', kind: 'primary', href: ctx.url('chu-may', 'P-03', { id: p.id }) }) : null,
+          p.status === 'CLAIMED' ? ui.button({ label: 'Ca máy', kind: 'ghost', href: ctx.url('chu-may', 'P-06') }) : null)))) : null].filter(Boolean));
   }
 
   paintOpen();
-
-  return h('div', { class: 'stack' },
-    ui.screenHead({
-      title: 'Bảng tin gói việc',
-    }),
+  const hasSamplePrice = [...servicesById.values()].some((s) => s.dataLabel === 'synthetic' && packages.some((p) => p.serviceId === s.id));
+  return h('section', { class: 'provider-feed stack', 'aria-labelledby': 'provider-feed-title' },
+    h('header', { class: 'provider-feed__head' },
+      h('div', { class: 'stack-sm' }, h('h1', { id: 'provider-feed-title' }, 'Bảng tin gói việc'),
+        h('p', { class: 'muted' }, 'Xem gói HTX đang mở và theo dõi gói việc của bạn.')),
+      h('p', { class: 'muted' }, `${openBookingTotal} đơn trong gói mở · ${myPackages.filter((p) => p.status === 'CLAIMED').length} gói đã nhận`)),
+    h('div', { class: 'provider-feed__controls' },
+      h('div', { class: 'btn-row provider-feed__scopes', role: 'group', 'aria-label': 'Trạng thái gói việc' }, scopes), filters),
+    hasSamplePrice ? ui.note({ tone: 'warn', text: 'Giá có nhãn mô phỏng chỉ để tham khảo, không phải báo giá chính thức.' }) : null,
     bankReminder,
-    ui.summaryLine([
-      ['Gói đang mở', openPackages.length],
-      ['Đơn trong gói mở', openBookingTotal],
-      ['Gói bạn đã nhận', myPackages.filter((p) => p.status === 'CLAIMED').length],
-    ]),
-    ui.card({
-      title: 'Gói việc đang mở',
-      subtitle: 'Giá dịch vụ hiển thị là giá mô phỏng tham khảo, không phải báo giá chính thức.',
-      body: h('div', { class: 'stack' },
-        h('details', null,
-          h('summary', { class: 'btn btn--secondary btn--sm' }, 'Lọc và sắp xếp'),
-          h('div', { class: 'provider-filter', style: 'margin-top:12px' },
-            ui.field({ label: 'Dịch vụ', input: serviceSel }),
-            ui.field({ label: 'Địa phương', input: searchIn }),
-            ui.field({ label: 'Từ ngày', input: fromIn }),
-            ui.field({ label: 'Đến ngày', input: toIn }),
-            ui.field({ label: 'Sắp xếp', input: sortSel }),
-            ui.button({ label: 'Đặt lại', kind: 'ghost', size: 'sm', onClick: resetFilters }))),
-        listWrap),
-    }),
-    myPackages.length
-      ? ui.card({
-        title: 'Gói việc của bạn',
-        subtitle: 'Các gói bạn đã nhận hoặc đã hủy.',
-        body: ui.table({
-          caption: 'Gói việc của chủ máy',
-          rows: myPackages,
-          cols: [
-            {
-              label: 'Gói / Địa phương',
-              render: (p) => h('div', { class: 'stack-sm' },
-                h('span', { class: 'provider-strong' }, p.locality),
-                h('span', { class: 'small muted mono' }, `Gói ${shortId(p.id)}`)),
-            },
-            {
-              label: 'Dịch vụ',
-              render: (p) => servicePriceNode(servicesById.get(p.serviceId)),
-            },
-            {
-              label: 'Trạng thái',
-              render: (p) => ui.badge(...(PACKAGE_STATUS_BADGE[p.status] || [p.status, 'outline'])),
-            },
-            {
-              label: 'Khung thời gian',
-              render: (p) => h('span', { class: 'small' }, formatWindow(p.window?.startAt, p.window?.endAt)),
-            },
-            {
-              label: 'Thao tác',
-              render: (p) => h('div', { class: 'btn-row' },
-                ui.button({ label: 'Chi tiết', kind: 'secondary', size: 'sm', href: ctx.url('chu-may', 'P-02', { id: p.id }) }),
-                p.status === 'CLAIMED'
-                  ? ui.button({ label: 'Ca máy', kind: 'ghost', size: 'sm', href: ctx.url('chu-may', 'P-06') })
-                  : null),
-            },
-          ],
-        }),
-      })
-      : null);
+    resultCount,
+    listWrap);
 }
 
 /* ---------- P-02: Chi tiết gói việc & dời lịch ---------- */

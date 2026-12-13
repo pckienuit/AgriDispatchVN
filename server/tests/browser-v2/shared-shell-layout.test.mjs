@@ -243,6 +243,41 @@ try {
   await browser.ev(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`);
   assert.equal(await browser.ev("document.activeElement.id==='f9'"), true, 'Escape did not restore modal trigger focus');
 
+  // F-01 (1:7734) and O-01 (1:2898) share a cream bar and a mint current tab.
+  const tabAppearance = await browser.ev(`(async()=>{
+    const read=()=>{
+      const bar=document.querySelector('.tabbar__in'), current=bar.querySelector('[aria-current=page]');
+      const inactive=bar.querySelector('a:not([aria-current])');
+      return {
+        base:getComputedStyle(bar).backgroundColor,
+        active:getComputedStyle(current).backgroundColor,
+        color:getComputedStyle(current).color,
+        inactive:getComputedStyle(inactive).backgroundColor,
+        indicator:getComputedStyle(current).boxShadow,
+        height:bar.getBoundingClientRect().height,
+      };
+    };
+    const original=document.documentElement.getAttribute('data-theme');
+    const theme=async name=>{
+      document.documentElement.dataset.theme=name;
+      await Promise.allSettled(document.querySelector('.tabbar__more').getAnimations().map(a=>a.finished));
+      return read();
+    };
+    const light=await theme('light');
+    const dark=await theme('dark');
+    if(original===null) document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.dataset.theme=original;
+    return {light,dark};
+  })()`);
+  const { height: lightTabHeight, ...lightTabColors } = tabAppearance.light;
+  assert.deepEqual(lightTabColors, {
+    base: 'rgb(252, 249, 237)', active: 'rgb(227, 241, 230)', color: 'rgb(25, 55, 34)',
+    inactive: 'rgba(0, 0, 0, 0)', indicator: 'rgb(21, 128, 61) 0px 3px 0px 0px inset',
+  }, 'light narrow bar and active More must match F-01/O-01 treatment');
+  assert.ok(lightTabHeight >= 68, 'tabbar must be at least 68px even when labels wrap');
+  assert.notEqual(tabAppearance.dark.active, tabAppearance.dark.base, 'active More must have a tinted fill in dark mode');
+  assert.equal(tabAppearance.dark.height, lightTabHeight, 'theme must not change tabbar height');
+
   // Use real operator tab labels: all five destinations must fit without horizontal swipe or ellipses.
   await browser.ev(`(async()=>{
     window.__ui.dispose();

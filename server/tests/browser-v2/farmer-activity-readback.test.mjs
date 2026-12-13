@@ -145,6 +145,10 @@ async function signInUi(email) {
 }
 
 const mainText = () => browser.ev(`document.querySelector('#main')?.innerText || ''`);
+const homeCounts = () => browser.ev(`[...document.querySelectorAll('#main .farmer-home__counts > div')]
+  .map(row => [row.querySelector('dt').textContent.trim(), row.querySelector('dd').textContent.trim()])`);
+const currentOrders = () => browser.ev(`[...document.querySelectorAll('#main .card__head h2')]
+  .filter(h => h.textContent.trim() === 'Đơn đang theo dõi').length`);
 const mainLinks = () => browser.ev(`[...document.querySelectorAll('#main a')].map((a) => ({ text: a.textContent.trim(), href: a.getAttribute('href') }))`);
 const waitLink = (href, text) => browser.waitFor(`[...document.querySelectorAll('#main a')].some((a) => a.getAttribute('href') === ${JSON.stringify(href)} && a.textContent.includes(${JSON.stringify(text)}))`);
 const hasLink = async (href, text) => (await mainLinks()).some((l) => l.href === href && l.text.includes(text));
@@ -198,7 +202,8 @@ async function runAt(width) {
   await check(`${w} F-01 empty: prompt, action link, and empty activity in quick links`, async () => {
     await browser.waitText('Chưa có thửa ruộng nào');
     assert.ok(await hasLink('#/nong-dan/F-03', 'Thêm thửa đầu tiên'), 'F-03 action missing');
-    assert.ok(!(await mainText()).includes('Đơn đang theo dõi'), 'order card shown without bookings');
+    assert.deepEqual(await homeCounts(), [['Thửa đã khai báo', '0'], ['Đơn đang theo dõi', '0']]);
+    assert.equal(await currentOrders(), 0, 'order card shown without bookings');
     const text = await mainText();
     assert.ok(text.includes('Chưa có cập nhật'), 'activity empty meta missing');
     assert.ok(text.includes('Chưa có vụ việc'), 'disputes empty meta missing');
@@ -296,11 +301,15 @@ async function runAt(width) {
 
   await check(`${w} F-01 active: field and order summary, dispute count, activity summary, action links`, async () => {
     await browser.hash('#/nong-dan/F-01');
-    await browser.waitText(`1 thửa, tổng ${fmtNum(AREA_M2)} m²`);
+    await browser.waitText('Thửa đã khai báo');
+    assert.deepEqual(await homeCounts(), [['Thửa đã khai báo', '1'], ['Đơn đang theo dõi', String(EXTRA_BOOKINGS + 1)]]);
+    const area = `${fmtNum(AREA_M2 / 10000, 2)} ha · ${fmtNum(AREA_M2 / 1296, 1)} công`;
+    assert.equal(await browser.ev(`document.querySelector('#main .farmer-home__intro p').textContent.trim()`),
+      `Tổng diện tích: ${fmtNum(AREA_M2)} m² (${area}).`);
+    assert.equal(await currentOrders(), 1, 'expected separate current-order card');
+    assert.ok(await hasLink(`#/nong-dan/F-07?id=${latest}`, fieldName), 'field link missing');
+    assert.ok(await hasLink('#/nong-dan/F-05', 'Đặt dịch vụ gặt mới'), 'booking action missing');
     const text = await mainText();
-    assert.ok(text.includes(`(${fmtNum(AREA_M2 / 10000, 2)} ha · ${fmtNum(AREA_M2 / 1296, 1)} công)`), 'area conversion missing');
-    assert.ok(text.includes(`${EXTRA_BOOKINGS + 1} đơn đang theo dõi`), 'running booking count wrong');
-    assert.ok(text.includes('Đơn đang theo dõi'), 'current order card missing');
     assert.ok(text.includes('1 vụ việc'), 'dispute count missing');
     assert.ok(text.includes('10 cập nhật mới'), 'activity summary missing');
     assert.ok(await hasLink(`#/nong-dan/F-07?id=${latest}`, 'Chi tiết'), 'order detail link missing');
