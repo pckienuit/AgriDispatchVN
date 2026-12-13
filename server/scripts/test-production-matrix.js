@@ -107,7 +107,9 @@ export const SUITE_SETS = {
     'server/tests/browser-v2/service-management.test.mjs',
     'server/tests/browser-v2/integrated-sse-services-evidence.test.mjs',
     'server/tests/browser-v2/auth-figma-parity.test.mjs',
+    'server/tests/browser-v2/ui-figma-common.test.mjs',
     'server/tests/browser-v2/hiring-ui-local.test.mjs',
+    'server/tests/browser-v2/ui-hiring-figma.test.mjs',
   ],
 };
 

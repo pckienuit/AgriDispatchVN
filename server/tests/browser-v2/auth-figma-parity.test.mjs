@@ -1,4 +1,4 @@
-// Static UI parity check for C-01 auth (Figma 2:69254 login, 2:69351 register, 2:70142/2:70205 mobile).
+// Static UI parity check for C-01 auth (login 2:69254 / 1:2562; register 2:69351 / 2:70205).
 // No database, no API calls, no credentials: one local static server of web/ plus headless Chromium.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -33,7 +33,7 @@ const browser = await open({ width: 1440, height: 900, mobile: false });
 const el = (selector) => browser.ev(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;const b=e.getBoundingClientRect();const s=getComputedStyle(e);return {text:(e.innerText||'').trim(),href:e.getAttribute('href'),x:b.x,y:b.y,w:b.width,h:b.height,bg:s.backgroundColor,color:s.color,display:s.display,disabled:e.disabled===true,visible:e.offsetParent!==null}})()`);
 const contrast = (selector) => browser.ev(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;const px=s=>s.match(/[\\d.]+/g).slice(0,3).map(Number);const lum=c=>{const [r,g,b]=c.map(v=>{v/=255;return v<=.03928?v/12.92:((v+.055)/1.055)**2.4});return .2126*r+.7152*g+.0722*b};const s=getComputedStyle(e);const a=lum(px(s.color)),b=lum(px(s.backgroundColor));return Math.round(((Math.max(a,b)+.05)/(Math.min(a,b)+.05))*100)/100})()`);
 
-// Accepted card frames: Figma 2:69254 (480x657.7), 2:69351 (560x766.2), 2:70142 (350x680.7), 2:70205 (350x930).
+// Accepted card frames: Figma 2:69254 (480x657.7), 2:69351 (560x766.2), 1:2562 (350x702), 2:70205 (350x930).
 const assertCardFrame = async (label, selector, [w, h]) => {
   const card = await el(selector);
   assert.ok(card, `${label}: auth card missing`);
@@ -133,6 +133,11 @@ try {
   const visibleRows = rows.map((r) => r.filter((a) => a.vis)).filter((r) => r.length);
   assert.deepEqual(visibleRows.map((r) => r.map((a) => a.t)), [['Đăng ký tài khoản mới'], ['Chuyển đổi tài khoản cũ sang email']]);
   assert.match(visibleRows[0][0].h, /buoc=dang-ky/);
+  const signupPrompt = await el('.auth-row--signup > .muted:not([class*="auth-mob-only"])');
+  const signupAction = await el('.auth-row--signup a');
+  assert.equal(signupPrompt?.text, 'Chưa có tài khoản?', 'desktop signup prompt must be visible');
+  assert.ok(signupPrompt.visible && signupPrompt.x + signupPrompt.w < signupAction.x);
+  assert.ok(Math.abs(signupPrompt.y + signupPrompt.h / 2 - (signupAction.y + signupAction.h / 2)) < 1);
   const legacy = await el('.auth-row--legacy a.auth-link--strong');
   assert.equal(legacy.text, 'Chuyển đổi tài khoản cũ sang email');
   assert.match(legacy.href, /buoc=chuyen-doi/);
@@ -343,25 +348,44 @@ try {
   const mCard = await el('.auth-panel .card');
   const mIntro = await el('.auth-intro');
   assert.equal(Math.round(mCard.x), Math.round(mIntro.x));
-  await assertCardFrame('mobile-390-login-card', '.auth-panel .card', [350, 680.7]);
+  assert.equal(Math.round(mCard.w), 350, 'mobile login card width');
   assert.equal(Math.round((await el('.topbar')).h), 70, 'mobile auth header must be 70px');
   assert.equal(Math.round((await el('.auth-panel button[type=submit]')).h), 48, 'mobile submit height must be 48');
   const mobileRows = await browser.ev("(()=>[...document.querySelectorAll('.auth-row--signup, .auth-row--legacy')].filter(r=>r.offsetParent!==null).map(r=>(r.innerText||'').replace(/\\n/g,' / ')))()");
-  assert.deepEqual(mobileRows, ['Chưa có tài khoản? / Đăng ký tài khoản mới', 'Tài khoản cũ dùng SĐT? / Chuyển đổi sang email'], `mobile action rows ${JSON.stringify(mobileRows)}`);
+  assert.deepEqual(mobileRows, ['Chưa có tài khoản hoặc đang dùng tài khoản cũ? / Đăng ký tài khoản mới', 'Chuyển đổi tài khoản cũ sang email'], `mobile action rows ${JSON.stringify(mobileRows)}`);
   assert.ok((await browser.layout()).sw <= 390, 'mobile overflow');
   assert.equal(await browser.ev("getComputedStyle(document.querySelector('.auth-header-cta')).display"), 'none');
   assert.equal(await browser.ev("getComputedStyle(document.querySelector('.auth-points')).display"), 'none');
   const taps = await browser.ev("(()=>{const ids=['.password-toggle','.auth-back','.auth-link'];const out={};for(const s of ids){const e=document.querySelector(s);out[s]=e?Math.round(e.getBoundingClientRect().height):null}return out})()");
   assert.ok(Object.values(taps).every((v) => v >= 44), `touch targets ${JSON.stringify(taps)}`);
   const mFoot = await browser.ev("(()=>{const f=document.querySelector('.auth-footer').getBoundingClientRect();const t=document.querySelector('.auth-footer__text').innerText.trim();const tx=document.querySelector('.auth-footer__text').getBoundingClientRect().x;return {x:f.x,y:f.y,w:f.width,h:f.height,textX:tx,text:t}})()");
-  assert.ok(Math.abs(mFoot.y - 1011) <= 1.5, `mobile login footer y ${mFoot.y} != 1011`);
+  assert.ok(mFoot.y >= mCard.y + mCard.h + 39, `mobile login footer overlaps card: ${JSON.stringify(mFoot)}`);
   assert.ok(Math.abs(mFoot.x) <= 1 && Math.abs(mFoot.w - 390) <= 1, `mobile login footer rule not full width ${JSON.stringify(mFoot)}`);
   assert.ok(Math.abs(mFoot.textX - 20) <= 1, `mobile login footer text x ${mFoot.textX} != 20`);
   assert.ok(mFoot.text.startsWith('AgriDispatch VN · Dữ liệu mẫu minh họa.'), `mobile login footer ${JSON.stringify(mFoot)}`);
+  // Latest mobile login 1:2562: positions are document coordinates at DPR 1.
+  await browser.ev('document.fonts.ready.then(()=>1)');
+  const mobileFrame = await browser.ev(`(()=>{
+    const q=s=>document.querySelector(s), top=e=>e.getBoundingClientRect().top+scrollY;
+    const subtitle=q('.auth-panel .card__head p'), note=q('.auth-note'), divider=q('[data-auth-part=divider]');
+    const actions=[...q('.auth-actions[data-auth-order]').querySelectorAll('a')];
+    return {subtitle:subtitle.innerText.trim(), note:note.innerText.trim(),
+      points:[top(q('.auth-panel .card')),top(divider),...actions.map(top),top(note),top(q('.auth-footer'))],
+      strokes:actions.map(a=>getComputedStyle(a).borderTopColor),
+      fills:actions.map(a=>getComputedStyle(a).backgroundColor)};
+  })()`);
+  assert.equal(mobileFrame.subtitle, 'Chỉ dùng email đã xác minh để đăng nhập.');
+  assert.equal(mobileFrame.note, 'Quản trị viên dùng tài khoản nội bộ do nền tảng cấp, đăng nhập bằng email tại đây.');
+  for (const [i, ref] of [290.31, 650.31, 711.31, 765.31, 819.31, 895.31, 1032].entries()) {
+    assert.ok(Math.abs(mobileFrame.points[i] - ref) <= 1.5, `C-01 mobile point ${i} != ${ref}: ${JSON.stringify(mobileFrame)}`);
+  }
+  assert.equal(mobileFrame.fills[0], 'rgb(255, 255, 255)');
+  assert.notEqual(mobileFrame.strokes[0], mobileFrame.strokes[1], 'signup needs the stronger outline');
+  assert.equal(mobileFrame.strokes[1], mobileFrame.strokes[2], 'tertiary actions share outline');
+  ok('mobile login copy, outline hierarchy and C-01 frame rhythm', { mobileFrame });
   // The beige notice fill is a surface decision, not a desktop one: both widths keep it.
   assert.equal(await browser.ev("getComputedStyle(document.querySelector('.auth-note')).backgroundColor"), 'rgb(243, 239, 221)', 'mobile light login notice fill');
-  // Real Tab traversal after the submit button must follow the visual rows: register y667,
-  // recovery y742, legacy y807 in reference 2:70142 (no backwards jump).
+  // Real Tab traversal follows updated mobile frame 1:2562 (no backwards jump).
   await browser.ev("document.querySelector('.auth-panel button[type=submit]').focus();1");
   const tabKey = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 };
   const tabPositions = [];
@@ -371,11 +395,17 @@ try {
     await browser.sleep(80);
     tabPositions.push(await browser.ev("(()=>{const e=document.activeElement;const r=e.getBoundingClientRect();const row=e.closest('.auth-actions__row');const rr=row?row.getBoundingClientRect():r;return {text:(e.innerText||'').trim(),y:+(r.y+scrollY).toFixed(1),rowY:+(rr.y+scrollY).toFixed(1)}})()"));
   }
-  assert.deepEqual(tabPositions.map((t) => t.text), ['Đăng ký tài khoản mới', 'Quên mật khẩu?', 'Chuyển đổi sang email'], `mobile Tab order ${JSON.stringify(tabPositions)}`);
+  assert.deepEqual(tabPositions.map((t) => t.text), ['Đăng ký tài khoản mới', 'Chuyển đổi tài khoản cũ sang email', 'Quên mật khẩu?'], `mobile Tab order ${JSON.stringify(tabPositions)}`);
   const positiveTabs = await browser.ev("[...document.querySelectorAll('.auth-actions [tabindex], .auth-panel [tabindex]')].filter(e=>Number(e.getAttribute('tabindex'))>0).length");
   assert.equal(positiveTabs, 0, 'DOM order must be fixed, not positive tabindex');
   assert.ok(tabPositions[0].rowY < tabPositions[1].rowY && tabPositions[1].rowY < tabPositions[2].rowY, `Tab order must follow visual order ${JSON.stringify(tabPositions)}`);
-  assert.ok(Math.abs(tabPositions[0].rowY - 667.3) <= 2 && Math.abs(tabPositions[1].rowY - 742.3) <= 2 && Math.abs(tabPositions[2].rowY - 807.3) <= 2, `mobile Tab rows ${JSON.stringify(tabPositions)}`);
+  const secondaryButtons = await browser.ev(`Array.from(document.querySelectorAll('.auth-actions[data-auth-order] a'),a=>{const r=a.getBoundingClientRect();return {w:r.width,h:r.height,border:getComputedStyle(a).borderTopWidth}})`);
+  assert.ok(secondaryButtons.every(({ w, h, border }) => w >= 306 && h >= 44 && border === '1px'), JSON.stringify(secondaryButtons));
+  for (const selector of ['.auth-row--legacy a', '.auth-row--signup a', '.auth-form--login button[type=submit]']) {
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', modifiers: 8, ...tabKey });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', modifiers: 8, ...tabKey });
+    assert.ok(await browser.ev(`document.activeElement.matches(${JSON.stringify(selector)})`), `Shift+Tab missed ${selector}`);
+  }
 
   // Every auth action is one DOM node per logical action: real Tab focus must survive 390 -> 1440
   // -> 390 and 1440 -> 390 -> 1440 without falling to BODY or to a duplicate hidden twin.
@@ -395,8 +425,42 @@ try {
     }
     return false;
   };
+
+  const reachable = () => browser.ev(`(()=>{const a=document.activeElement,r=a.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return {text:a.innerText.trim(),scrollY,y:r.y,bottom:r.bottom,height:innerHeight,hit:a.contains(hit)}})()`);
+  const destinations = [
+    ['.auth-row--signup a', 'dang-ky', '#register-error'],
+    ['.auth-row--legacy a', 'chuyen-doi', '#legacy-migration-error'],
+    ['.auth-forgot', 'quen-mat-khau', '#forgot-error'],
+  ];
+  const reachability = [];
+  for (const width of [390, 1440]) {
+    await browser.viewport(width, width === 390 ? 844 : 900, width === 390);
+    for (const [selector, step, formError] of destinations) {
+      await browser.hash('#/chung/C-01');
+      await browser.waitFor(`document.querySelector(${JSON.stringify(selector)})`);
+      assert.ok(await tabTo(selector), `${selector} unreachable at ${width}px`);
+      let link = await reachable();
+      if (link.y < 0 || link.bottom > link.height || !link.hit) {
+        await browser.ev(`document.activeElement.scrollIntoView({block:'center'})`);
+        link = await reachable();
+      }
+      assert.ok(link.y >= 0 && link.bottom <= link.height && link.hit, `link still covered at ${width}px: ${JSON.stringify(link)}`);
+      await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await browser.waitFor(`location.hash.includes('buoc=${step}') && document.querySelector('${formError}')`);
+      const submit = `form:has(${formError}) button[type=submit]`;
+      assert.ok(await tabTo(submit), `${step} submit unreachable at ${width}px`);
+      const submitBox = await reachable();
+      assert.ok(submitBox.y >= 0 && submitBox.bottom <= submitBox.height && submitBox.hit, `${step} submit covered at ${width}px: ${JSON.stringify(submitBox)}`);
+      reachability.push({ width, step, link, submit: submitBox });
+    }
+  }
+  ok('C-01 signup, legacy conversion and recovery destinations and submits reachable by keyboard at 390/1440', { reachability });
+  await browser.hash('#/chung/C-01');
+  await browser.waitFor("document.querySelector('.auth-form--login')");
+  await tagProbes();
   const matrix = [];
-  for (const [start, end] of [[390, 1440], [1440, 390]]) {
+  for (const [start, end] of [[390, 1440], [1440, 390], [959, 960], [960, 959]]) {
     for (const probe of ['back', 'signup', 'forgot', 'legacy']) {
       const selector = { back: '.auth-back', signup: '.auth-row--signup a', forgot: '.auth-forgot', legacy: '.auth-row--legacy a' }[probe];
       await browser.viewport(start, start === 390 ? 844 : 900, start === 390);
@@ -416,13 +480,7 @@ try {
         assert.match(state.href || '', probe === 'back' ? /^\/landing\/$/ : probe === 'signup' ? /buoc=dang-ky/ : probe === 'forgot' ? /buoc=quen-mat-khau/ : /buoc=chuyen-doi/, `${label} step ${i}: destination changed ${state.href}`);
         assert.ok(state.text.length > 0, `${label} step ${i}: empty label`);
       }
-      // Responsive copy swaps on the same node instead of swapping nodes.
-      if (probe === 'legacy') {
-        for (const [i, width] of [start, end, start].entries()) {
-          const want = width === 390 ? 'Chuyển đổi sang email' : 'Chuyển đổi tài khoản cũ sang email';
-          assert.equal(at[i].text, want, `legacy copy at ${width} in ${label}: ${at[i].text}`);
-        }
-      }
+      if (probe === 'legacy') assert.ok(at.every(({ text }) => text === 'Chuyển đổi tài khoản cũ sang email'), `legacy copy in ${label}`);
       matrix.push({ probe, from: start, via: end, text: at.map((s) => s.text) });
     }
   }
@@ -444,7 +502,7 @@ try {
   }
   assert.equal(headerMid.text, 'Đăng ký tài khoản', `header CTA copy ${headerMid.text}`);
   ok('all auth action links keep one node and real Tab focus across both width directions', { matrix, header: [headerWide.text, headerMid.text] });
-  ok('mobile 390 single column, no overflow, 44px targets, footer y1011, forward Tab order', { taps, mFoot, tabPositions });
+  ok('mobile 390 single column, no overflow, 44px targets, separated footer and forward Tab order', { taps, mFoot, tabPositions, secondaryButtons });
 
   // Accepted frame renders at the four Figma sizes. Same width and a fitting height, not a claim
   // that the raster is pixel-identical to Figma.
@@ -452,7 +510,7 @@ try {
   const frames = [
     ['1440-login', 1440, 900, '#/chung/C-01', '.auth-page:not(.auth-page--wide)'],
     ['1440-register', 1440, 1009, '#/chung/C-01?buoc=dang-ky', '.auth-page--wide'],
-    ['390-login', 390, 1063, '#/chung/C-01', '.auth-page:not(.auth-page--wide)'],
+    ['390-login', 390, 1085, '#/chung/C-01', '.auth-page:not(.auth-page--wide)'],
     ['390-register', 390, 1393, '#/chung/C-01?buoc=dang-ky', '.auth-page--wide'],
   ];
   await browser.ev("document.documentElement.removeAttribute('data-theme');1");

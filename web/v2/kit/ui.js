@@ -614,12 +614,17 @@ const doc = root.document;
     if (box) while (box.firstChild) box.removeChild(box.firstChild);
   };
 
-  ui.toast = function (text, kind) {
+  function toastRegion() {
     var box = doc.getElementById('toasts');
     if (!box) {
       box = h('div', { id: 'toasts', class: 'toasts', 'aria-live': 'polite', 'aria-atomic': 'true' });
       if (doc.body) doc.body.appendChild(box);
     }
+    return box;
+  }
+
+  ui.toast = function (text, kind) {
+    var box = toastRegion();
     while (box.firstChild) box.removeChild(box.firstChild);
     var tone = (kind === 'error' || kind === 'err') ? 'error' : (kind === 'warn' ? 'warn' : '');
     var t = h('div', { class: 'toast' + (tone ? ' toast--' + tone : ''), role: tone === 'error' ? 'alert' : 'status' },
@@ -636,11 +641,13 @@ const doc = root.document;
   };
 
   /* ---------- Khung ứng dụng ---------- */
-  /* Giữ khoảng đệm đáy dựa trên độ cao thật của thanh hành động, tabbar và demo-strip */
+  /* Giữ khoảng đệm đáy dựa trên kích thước thật của các lớp cố định. */
   ui.bindReserve = function (appNode) {
     if (!doc || !appNode) return;
     var ro = null, mo = null, lastReserve = -1, lastTabH = -1, lastTopH = -1, lastToastTop = -1, lastToastBottom = -1;
-    var scheduled = false;
+    var scheduled = false, disposed = false;
+    var toasts = toastRegion();
+    var narrow = root.matchMedia?.('(max-width: 760px)');
 
     function clearProp(el, name) {
       if (!el || !el.style) return;
@@ -655,7 +662,7 @@ const doc = root.document;
 
     function measure() {
       scheduled = false;
-      if (doc.contains && !doc.contains(appNode)) return;
+      if (disposed || (doc.contains && !doc.contains(appNode))) return;
       if (typeof root.getComputedStyle !== 'function') return;
 
       var hdr = appNode.querySelector ? appNode.querySelector('.topbar:not([hidden]), .mbar:not([hidden])') : null;
@@ -736,23 +743,31 @@ const doc = root.document;
       }
 
       var obstacle = hasFixed ? Math.max(0, Math.ceil(vh - topMost)) : 0;
-      var reserve = obstacle > 0 ? Math.ceil((obstacle + 16) / 4) * 4 : 0;
-
-      if (reserve !== lastReserve) {
-        lastReserve = reserve;
-        if (reserve > 0) setProp(appNode, '--bottom-reserve', reserve + 'px');
-        else clearProp(appNode, '--bottom-reserve');
-      }
-
       if (obstacle !== lastToastBottom) {
         lastToastBottom = obstacle;
         if (obstacle > 0) setProp(doc.documentElement, '--toast-bottom', obstacle + 'px');
         else clearProp(doc.documentElement, '--toast-bottom');
       }
+
+      // A bottom toast adds clearance, but must not feed back into its own offset.
+      var toastRect = toasts.getBoundingClientRect?.();
+      var bottomToast = narrow?.matches && toastRect?.height > 0;
+      var covered = bottomToast ? Math.max(obstacle, Math.ceil(vh - toastRect.top)) : obstacle;
+      var reserve = covered > 0 ? Math.ceil((covered + 16) / 4) * 4 : 0;
+
+      if (reserve !== lastReserve) {
+        var scroller = doc.scrollingElement;
+        var atEnd = bottomToast && lastReserve >= 0 && reserve > lastReserve && scroller?.scrollTop > 0 &&
+          scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2;
+        lastReserve = reserve;
+        if (reserve > 0) setProp(appNode, '--bottom-reserve', reserve + 'px');
+        else clearProp(appNode, '--bottom-reserve');
+        if (atEnd) scroller.scrollTop = scroller.scrollHeight;
+      }
     }
 
     function scheduleMeasure() {
-      if (scheduled) return;
+      if (disposed || scheduled) return;
       scheduled = true;
       if (typeof root.requestAnimationFrame === 'function') {
         root.requestAnimationFrame(measure);
@@ -766,6 +781,7 @@ const doc = root.document;
       try { ro.disconnect(); } catch { /* bỏ qua: trình duyệt không hỗ trợ hoặc đã gỡ */ }
       try {
         ro.observe(appNode);
+        ro.observe(toasts);
         var hdr = appNode.querySelector ? appNode.querySelector('.topbar, .mbar') : null;
         if (hdr) ro.observe(hdr);
         var ab = appNode.querySelector ? appNode.querySelector('.actionbar') : null;
@@ -810,6 +826,7 @@ const doc = root.document;
     }
 
     ui._cleanups.push(function () {
+      disposed = true;
       if (ro) { try { ro.disconnect(); } catch { /* bỏ qua: trình duyệt không hỗ trợ hoặc đã gỡ */ } }
       if (mo) { try { mo.disconnect(); } catch { /* bỏ qua: trình duyệt không hỗ trợ hoặc đã gỡ */ } }
       if (root.removeEventListener) { root.removeEventListener('resize', onResize); }
@@ -955,6 +972,10 @@ const doc = root.document;
     var backNode = o.back && !o.isRoot
       ? ui.button({ href: o.back.href, kind: 'ghost', icon: 'arrow-left', ariaLabel: o.back.label || 'Quay lại' })
       : null;
+    if (backNode && o.back.mobileLabel) {
+      backNode.classList.add('catalog-shell-back');
+      backNode.append(h('span', { class: 'catalog-shell-back__label' }, o.back.label));
+    }
     var notifNode = o.notif !== undefined ? o.notif : (ui._notifSlot ? ui._notifSlot(o) : null);
     var appCls = 'frame app app--desk role-' + (o.size || 'desk') + (o.action ? ' app--has-action' : '') + (showNarrowTab ? ' app--has-tab' : '');
     var wrapClass = 'wrap' + (o.focused ? ' wrap--focused' : '');
@@ -971,6 +992,7 @@ const doc = root.document;
       o.offline ? ui.offlineBar(o.offline) : null,
       o.title ? h('div', { class: wrapClass + ' mbar' }, backNode, h('h1', { tabindex: '-1' }, o.title)) : null,
       h('main', { class: wrapClass, id: 'main', tabindex: '-1' }, h('div', { class: 'stack' }, o.body, actionNode)),
+      o.footer,
       tabBuilt.nav,
       tabBuilt.scrim);
     ui.bindReserve(appNode);

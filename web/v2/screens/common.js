@@ -280,8 +280,22 @@ function authLinkRow(left, right, rightHref, rowClass) {
     h('a', { class: 'auth-link auth-link--strong', href: rightHref }, right));
 }
 
-function authPage({ intro, panel, wide, footer }) {
-  return h('div', { class: 'auth-wrap' },
+export const LOGIN_ACTION_LABEL = Object.freeze({
+  signup: 'Đăng ký tài khoản mới',
+  legacy: 'Chuyển đổi tài khoản cũ sang email',
+  forgot: 'Quên mật khẩu?',
+});
+export const loginActionOrder = (narrow) => narrow ? ['signup', 'legacy', 'forgot'] : ['forgot', 'signup', 'legacy'];
+const loginActionOrderWithDivider = (narrow) => narrow ? ['divider', 'signup', 'legacy', 'forgot'] : ['forgot', 'divider', 'signup', 'legacy'];
+
+export function errorActions({ signedIn, denied }) {
+  const actions = [{ label: signedIn ? 'Về trang chính' : 'Đăng nhập', kind: 'primary', block: true, target: signedIn ? 'home' : 'login' }];
+  if (signedIn && denied) actions.push({ label: 'Tài khoản và vai trò', kind: 'secondary', block: true, target: 'account' });
+  return actions;
+}
+
+function authPage({ intro, panel, wide, footer, login = false }) {
+  return h('div', { class: 'auth-wrap' + (login ? ' auth-wrap--login' : '') },
     h('div', { class: 'auth-page' + (wide ? ' auth-page--wide' : '') }, intro, panel),
     footer);
 }
@@ -290,14 +304,15 @@ function authPage({ intro, panel, wide, footer }) {
    mobile puts register first. Reorder the real nodes so DOM and keyboard order follow the visual
    order instead of CSS order or positive tabindex. */
 const AUTH_NARROW = globalThis.matchMedia?.('(max-width: 959px)') || null;
-function arrangeLoginActions() {
+export function arrangeLoginActions() {
   const box = globalThis.document?.querySelector?.('.auth-actions[data-auth-order]');
   if (!box) return;
   const parts = {};
   for (const child of [...box.children]) {
     if (child.dataset?.authPart) parts[child.dataset.authPart] = child;
   }
-  const order = AUTH_NARROW?.matches ? ['divider', 'signup', 'forgot', 'legacy'] : ['forgot', 'divider', 'signup', 'legacy'];
+  const narrow = AUTH_NARROW ? AUTH_NARROW.matches : (globalThis.matchMedia?.('(max-width: 959px)').matches === true);
+  const order = loginActionOrderWithDivider(narrow);
   const desired = order.map((key) => parts[key]).filter(Boolean);
   if (desired.length === box.children.length && desired.every((el, i) => box.children[i] === el)) return;
   // appendChild moves nodes and blurs a focused action at the breakpoint; restore that same
@@ -851,7 +866,7 @@ function login(ctx) {
     name: 'email',
     autocomplete: 'email',
     maxlength: 254,
-    placeholder: 'Ví dụ: ban@example.com',
+    placeholder: 'Ví dụ: nongdan@example.com',
     value: lastLoginEmail,
   });
   const password = passwordInput({ autocomplete: 'current-password' });
@@ -913,18 +928,18 @@ function login(ctx) {
   const forgotHref = url('chung', 'C-01', { buoc: 'quen-mat-khau', tiep: ctx.params.tiep });
   f.form.classList.add('auth-form--login');
   globalThis.setTimeout(arrangeLoginActions, 0);
-  const signupRow = authLinkRow('Chưa có tài khoản?', 'Đăng ký tài khoản mới', registerHref, 'auth-row--signup');
+  const signupRow = h('div', { class: 'auth-actions__row auth-row--signup' },
+    h('span', { class: 'muted auth-desk-only' }, 'Chưa có tài khoản?'),
+    h('span', { class: 'muted auth-mob-only' }, 'Chưa có tài khoản hoặc đang dùng tài khoản cũ?'),
+    h('a', { class: 'auth-link auth-link--strong', href: registerHref }, LOGIN_ACTION_LABEL.signup));
   signupRow.dataset.authPart = 'signup';
-  // One anchor for one destination: the two labels swap by breakpoint so real Tab focus keeps
-  // pointing at the same visible node instead of dropping to BODY when a twin is hidden.
+
   const legacyRow = h('div', { class: 'auth-actions__row auth-row--legacy' },
-    h('span', { class: 'muted auth-mob-only' }, 'Tài khoản cũ dùng SĐT?'),
-    h('a', { class: 'auth-link auth-link--strong', href: legacyHref },
-      h('span', { class: 'auth-desk-only' }, 'Chuyển đổi tài khoản cũ sang email'),
-      h('span', { class: 'auth-mob-only' }, 'Chuyển đổi sang email')));
+    h('a', { class: 'auth-link auth-link--strong', href: legacyHref }, LOGIN_ACTION_LABEL.legacy));
   legacyRow.dataset.authPart = 'legacy';
 
   return authPage({
+    login: true,
     intro: authIntro({
       backHref: '/landing/',
       backLabel: 'Quay lại Trang chủ',
@@ -941,15 +956,17 @@ function login(ctx) {
       unverifiedBox,
       ui.card({
         title: 'Đăng nhập',
-        subtitle: 'Đăng nhập bằng email và mật khẩu.',
+        subtitle: [h('span', { class: 'auth-desk-only' }, 'Đăng nhập bằng email và mật khẩu.'),
+          h('span', { class: 'auth-mob-only' }, 'Chỉ dùng email đã xác minh để đăng nhập.')],
         body: h('div', { class: 'stack-sm auth-panel__body' },
           f.form,
           h('div', { class: 'auth-actions', 'data-auth-order': '' },
-            h('a', { class: 'btn btn--secondary btn--block auth-forgot', href: forgotHref, 'data-auth-part': 'forgot' }, 'Quên mật khẩu?'),
+            h('a', { class: 'btn btn--secondary btn--block auth-forgot', href: forgotHref, 'data-auth-part': 'forgot' }, LOGIN_ACTION_LABEL.forgot),
             h('hr', { class: 'divider', 'data-auth-part': 'divider' }),
             signupRow,
             legacyRow),
-          h('p', { class: 'auth-note' }, 'Quản trị viên dùng tài khoản nội bộ do nền tảng cấp, đăng nhập tại đây.')),
+          h('p', { class: 'auth-note' }, 'Quản trị viên dùng tài khoản nội bộ do nền tảng cấp, đăng nhập',
+            h('span', { class: 'auth-mob-only' }, ' bằng email'), ' tại đây.')),
       }),
       ),
     footer: authLinksFooter('AgriDispatch VN · Dữ liệu mẫu minh họa. ', { links: false }),
@@ -1223,14 +1240,18 @@ function errorPage(ctx) {
   const denied = ctx.params.loai === 'khong-co-quyen';
   const signedIn = ctx.session.isSignedIn();
   const reason = ctx.params.ly_do ? `${ctx.params.ly_do}. ` : '';
-  return h('div', { class: 'stack' },
+  const actions = errorActions({ signedIn, denied });
+  return h('div', { class: 'stack common-error-page' },
     ui.empty({
       icon: denied ? 'lock' : 'question',
       title: denied ? 'Tài khoản chưa có quyền xem nội dung này' : 'Không tìm thấy trang này',
       text: denied ? 'Màn này thuộc vai trò khác. Xin thêm vai trò ở mục Tài khoản, hoặc đăng nhập đúng tài khoản.' : `${reason}Đường dẫn có thể đã đổi hoặc bị gõ sai.`,
-      action: h('div', { class: 'btn-row' },
-        signedIn ? ui.button({ label: 'Về trang chính', kind: 'primary', href: ctx.session.homeHash() }) : ui.button({ label: 'Đăng nhập', kind: 'primary', href: url('chung', 'C-01') }),
-        signedIn && denied ? ui.button({ label: 'Tài khoản và vai trò', href: url('chung', 'C-02') }) : null),
+      action: h('div', { class: 'stack-sm common-error-page__actions' }, actions.map((action) => {
+        const target = action.target === 'home' ? ctx.session.homeHash() : action.target === 'account' ? url('chung', 'C-02') : url('chung', 'C-01');
+        const button = ui.button({ label: action.label, kind: action.kind, block: action.block, href: target });
+        button.dataset.commonErrorAction = action.target;
+        return button;
+      })),
     }));
 }
 

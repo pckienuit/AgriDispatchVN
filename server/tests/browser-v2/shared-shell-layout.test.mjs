@@ -56,6 +56,16 @@ try {
     await browser.shot(join(shotsDir, `shot-${width}.png`));
   }
 
+  // At maximum document scroll, verify toast clears final content with measured fixed obstacles.
+  await browser.viewport(390, 740, true);
+  await browser.ev(`(()=>{const main=document.querySelector('main');main.insertAdjacentHTML('beforeend','<section id="toast-last" style="height:80px">Last content</section>');window.__ui.toast('F-03 saved boundary');document.scrollingElement.scrollTop=document.scrollingElement.scrollHeight})()`);
+  await browser.sleep(200);
+  const maxScrollToast = await browser.ev(`(()=>{const t=document.querySelector('.toast').getBoundingClientRect(),last=document.querySelector('#toast-last').getBoundingClientRect(),bar=document.querySelector('.actionbar').getBoundingClientRect();return {scrollY,scrollMax:document.scrollingElement.scrollHeight-innerHeight,toastBottom:t.bottom,lastTop:last.top,lastBottom:last.bottom,actionTop:bar.top,collision:!(t.bottom<=last.top||t.top>=last.bottom)}})()`);
+  assert.ok(maxScrollToast.scrollY >= maxScrollToast.scrollMax - 2, `not at max scroll: ${JSON.stringify(maxScrollToast)}`);
+  assert.equal(maxScrollToast.collision, false, `F-03 toast collides with final content: ${JSON.stringify(maxScrollToast)}`);
+  assert.ok(maxScrollToast.toastBottom <= maxScrollToast.actionTop, `toast collides with fixed actionbar: ${JSON.stringify(maxScrollToast)}`);
+  await browser.shot(join(shotsDir, 'shot-390-toast-max-scroll.png'));
+
   // Toast close button accessibility and aria-label
   const toastMeta = await browser.ev(`(()=>{
     const btn = document.querySelector('.toast__close');
@@ -94,6 +104,55 @@ try {
   assert.equal(toastCardOverlap.overlapsHead, false, `toast covers header at 390px: ${JSON.stringify(toastCardOverlap)}`);
   assert.equal(toastCardOverlap.overlapsAction, false, `toast overlaps actionbar at 390px: ${JSON.stringify(toastCardOverlap)}`);
   await browser.shot(join(shotsDir, 'shot-390-toast.png'));
+
+  // Same frame through resize, repeated toast, real Tab focus, and close/clear/expiry.
+  const measureEnd = () => browser.ev(`(()=>{
+    const main=document.querySelector('main'), last=document.querySelector('#f9'), toast=document.querySelector('.toast');
+    const bar=document.querySelector('.actionbar'), scrolling=document.scrollingElement, r=last.getBoundingClientRect();
+    const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2), tr=toast?.getBoundingClientRect();
+    const bottomBar=getComputedStyle(bar).position==='fixed';
+    const bottomToast=tr && matchMedia('(max-width: 760px)').matches;
+    return {scrollY,max:scrolling.scrollHeight-scrolling.clientHeight,toastTop:tr?.top ?? null,toastH:tr?.height ?? 0,
+      barTop:bar.getBoundingClientRect().top,lastBottom:r.bottom,hit:hit===last,focused:document.activeElement===last,
+      reserve:parseFloat(getComputedStyle(main).paddingBottom),
+      measuredReserve:getComputedStyle(main).getPropertyValue('--bottom-reserve').trim(),
+      covered:Math.max(bottomBar?innerHeight-bar.getBoundingClientRect().top:0,bottomToast?innerHeight-tr.top:0)};
+  })()`);
+  await browser.ev(`document.querySelector('#toast-last').remove(); window.__ui.clearToasts()`);
+  for (const width of [320, 390, 1024, 1440]) {
+    const narrow = width < 761;
+    await browser.viewport(width, 740, narrow);
+    await browser.ev(`document.scrollingElement.scrollTop=document.scrollingElement.scrollHeight`);
+    const baseline = await measureEnd();
+    await browser.ev(`document.querySelector('#f8').focus({preventScroll:true}); window.__ui.toast('Đã lưu')`);
+    await browser.sleep(100);
+    const short = await measureEnd();
+    await browser.ev(`window.__ui.toast('Đã lưu các thay đổi. '.repeat(10))`);
+    await browser.sleep(100);
+    await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    const wrapped = await measureEnd();
+    assert.ok(wrapped.focused && wrapped.hit && wrapped.lastBottom <= 740, `Tab did not expose final input at ${width}px: ${JSON.stringify(wrapped)}`);
+    assert.ok(wrapped.scrollY >= wrapped.max - 2, `toast did not preserve end scroll at ${width}px: ${JSON.stringify(wrapped)}`);
+    if (narrow) {
+      assert.ok(wrapped.toastH > short.toastH && wrapped.reserve > short.reserve);
+      assert.ok(wrapped.lastBottom <= wrapped.toastTop - 4, `wrapped toast covers final input at ${width}px: ${JSON.stringify(wrapped)}`);
+      assert.ok(wrapped.reserve - wrapped.covered >= 16 && wrapped.reserve - wrapped.covered < 21, `excess bottom reserve at ${width}px: ${JSON.stringify(wrapped)}`);
+    } else {
+      assert.equal(wrapped.reserve, baseline.reserve, `desktop toast added overlay padding at ${width}px`);
+      assert.equal(wrapped.measuredReserve, '', `desktop toast wrote a bottom reserve at ${width}px`);
+    }
+    await browser.shot(join(shotsDir, `toast-end-${width}.png`));
+    if (width === 320) await browser.click('.toast__close');
+    else if (width === 390) await browser.waitFor(`!document.querySelector('.toast')`);
+    else await browser.ev(`window.__ui.clearToasts()`);
+    await browser.sleep(100);
+    const cleared = await measureEnd();
+    assert.equal(cleared.toastTop, null);
+    assert.equal(cleared.reserve, baseline.reserve, `toast left bottom reserve at ${width}px`);
+    console.log(`toast geometry ${width}px: ${JSON.stringify({ baseline, short, wrapped, cleared })}`);
+  }
+  await browser.viewport(390, 740, true);
 
   // td.r stacked label alignment at 390px
   const stackedTableAlign = await browser.ev(`(()=>{

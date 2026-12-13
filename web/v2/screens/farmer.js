@@ -1026,13 +1026,12 @@ async function fieldAccessScreen(ctx) {
       },
     }) : null);
 
-  return wrap(ui.screenHead({ title: 'Đường vào và đất ruộng', actions: [back] }),
-    ui.card({ title: 'Điều kiện tiếp cận', subtitle: 'Thông tin do chủ ruộng khai báo. Không thay đổi diện tích hoặc ranh thửa.', body: form }),
+  return wrap(ui.card({ title: 'Điều kiện tiếp cận', subtitle: 'Thông tin do chủ ruộng khai báo. Không thay đổi diện tích hoặc ranh thửa.', body: form }),
     ui.card({
       title: 'Ranh thửa trên bản đồ',
       subtitle: 'Việc vẽ và chỉnh ranh thửa được gộp về màn Sửa thửa để tránh nhập hai nơi.',
       body: h('div', { class: 'stack-sm' }, h('p', { class: 'muted' }, boundarySummary), boundaryActions),
-    }));
+    }), back);
 }
 
 /* ---------- F-05 Dat dich vu & F-06 Bang gia truoc khi xac nhan ---------- */
@@ -1100,12 +1099,19 @@ async function bookServiceScreen(ctx) {
   let sowDate = '';
   let harvestDate = '';
 
+  const fieldSelectionDetails = h('p', { id: 'booking-field-details', class: 'small muted farmer-field-details', 'aria-live': 'polite' });
   const fieldSelect = ui.select({
     name: 'fieldId',
     value: selectedFieldId,
     options: fields.map((f) => [f.id, `${f.name} (${formatAreaM2(f.areaM2)})`]),
-    on: { change: (e) => { selectedFieldId = e.target.value; refreshEstimate(); } },
+    on: { change: (e) => { selectedFieldId = e.target.value; refreshFieldSelection(); refreshEstimate(); } },
   });
+  fieldSelect.setAttribute('aria-describedby', fieldSelectionDetails.id);
+  function refreshFieldSelection() {
+    const field = fields.find((item) => item.id === selectedFieldId);
+    fieldSelectionDetails.textContent = field ? [field.name, field.locality, formatAreaM2(field.areaM2)].filter(Boolean).join(' · ') : 'Chưa chọn thửa ruộng.';
+  }
+  refreshFieldSelection();
   const serviceChoices = ui.choices({
     name: 'serviceId',
     label: 'Chọn dịch vụ',
@@ -1232,6 +1238,7 @@ async function bookServiceScreen(ctx) {
     },
   },
   ui.field({ label: 'Thửa ruộng', input: fieldSelect, required: true }),
+  fieldSelectionDetails,
   h('div', { class: 'field' },
     h('div', { class: 'field__label' }, 'Dịch vụ (bắt buộc)'),
     serviceChoices),

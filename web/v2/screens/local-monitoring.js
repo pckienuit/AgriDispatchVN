@@ -102,7 +102,7 @@ async function telemetryScreen(ctx, scope) {
   const farmer = scope === 'booking';
   const back = ui.button({ label: farmer ? 'Về đơn dịch vụ' : 'Về ca máy', kind: 'secondary', href: farmer ? ctx.url('nong-dan', 'F-07', valid ? { id } : undefined) : ctx.url('tho-lai', 'O-01', valid ? { id } : undefined) });
   return h('div', { class: 'stack' },
-    ui.screenHead({ title: farmer ? 'Theo dõi máy' : 'Buồng lái', actions: [back, valid ? ui.button({ label: 'Tải lại chỉ số', kind: 'ghost', onClick: () => ctx.rerender() }) : null].filter(Boolean) }),
+    h('div', { class: 'btn-row' }, back, valid ? ui.button({ label: 'Tải lại chỉ số', kind: 'ghost', onClick: () => ctx.rerender() }) : null),
     valid ? await telemetryCard(ctx, scope, id) : ui.empty({ icon: 'binoculars', title: farmer ? 'Chưa chọn đơn' : 'Chưa chọn ca', text: farmer ? 'Mở theo dõi từ chi tiết đơn.' : 'Mở buồng lái từ ca máy.' }));
 }
 

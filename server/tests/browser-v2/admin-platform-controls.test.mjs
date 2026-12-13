@@ -206,8 +206,9 @@ try {
   await check('A-04 readback shows radiusM value and reason in history', async () => {
     const text = await pageText();
     assert.ok(text.includes(SAVE_NOTE), 'reason not visible in history');
-    const radiusRow = await browser.ev(`(()=>{const dt=[...document.querySelectorAll('dt')].find(d=>d.textContent.trim()==='radiusM');return dt&&dt.nextElementSibling?dt.nextElementSibling.textContent.trim():null;})()`);
-    assert.equal(radiusRow, '1600');
+    // A-04 readback shows the Vietnamese label/unit and vi-VN number. The source test uses raw key locator.
+    const radiusRow = await browser.ev(`(()=>{const dt=[...document.querySelectorAll('dt')].find(d=>d.querySelector('span[title="radiusM"]'));return dt&&dt.nextElementSibling?dt.nextElementSibling.textContent.replace(/\\s+/g,' ').trim():null;})()`);
+    assert.equal(radiusRow, '1.600 m');
   });
 
   await check('A-04 no unexpected control state after save', async () => {

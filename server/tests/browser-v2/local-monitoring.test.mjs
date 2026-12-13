@@ -157,9 +157,15 @@ try {
 
   // 1. Pre-shift and no-package states show zero progress with simulated label.
   await signIn(farmer);
+  await browser.viewport(390, 844, true);
   await browser.hash(`#/nong-dan/F-10?id=${b1.id}`);
   await browser.waitText('Chưa mở ca');
   await browser.waitText('Không phải GPS thật');
+  await browser.waitFor(`document.querySelectorAll('h1').length === 1 && document.querySelector('h1').textContent.trim() === 'Theo dõi máy'`);
+  const mobileHeadings = await browser.ev(`(() => [...document.querySelectorAll('h1')].filter(h => h.getBoundingClientRect().width > 0).map(h => h.textContent.trim()))()`);
+  assert.deepEqual(mobileHeadings, ['Theo dõi máy'], 'F-10 keeps heading in shell only');
+  assert.equal(await browser.ev(`document.querySelectorAll('#main h1').length`), 0, 'F-10 main must not duplicate shell H1');
+  if (process.env.UI_FIGMA_SHOTS) await browser.shot(`${process.env.UI_FIGMA_SHOTS}/f10-390.png`);
   assert.equal(await progressNow(), '0');
   await browser.hash(`#/nong-dan/F-10?id=${b2.id}`);
   await browser.waitText('Chờ nhận gói');
@@ -188,10 +194,15 @@ try {
   console.log('PASS O-02 running, paused, completed transitions reflect after re-render');
 
   // 3. Farmer sees completed state for own booking.
+  await browser.viewport(1440, 900, false);
   await signIn(farmer);
   await browser.hash(`#/nong-dan/F-10?id=${b1.id}`);
   await browser.waitText('Đã xong');
   assert.equal(await progressNow(), '100');
+  const desktopHeadings = await browser.ev(`(() => [...document.querySelectorAll('h1')].filter(h => h.getBoundingClientRect().width > 0).map(h => h.textContent.trim()))()`);
+  assert.deepEqual(desktopHeadings, ['Theo dõi máy'], 'F-10 keeps heading in shell only');
+  assert.equal(await browser.ev(`document.querySelectorAll('#main h1').length`), 0, 'F-10 main must not duplicate shell H1');
+  if (process.env.UI_FIGMA_SHOTS) await browser.shot(`${process.env.UI_FIGMA_SHOTS}/f10-1440.png`);
   console.log('PASS F-10 completed state after operator completion');
 
   // 4. Access scope in browser: outsider farmer, other operator, other HTX see no telemetry.

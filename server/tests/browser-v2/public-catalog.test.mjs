@@ -2,9 +2,11 @@
 // and the order button sending a guest through C-01 and back to the same detail. Disposable PostgreSQL
 // (TEST_DATABASE_URL, loopback *_test) + two real services + headless Chromium at 390 and 1440 px.
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAccountApp } from '../../src/account-app.js';
@@ -22,6 +24,7 @@ const CUSTOMER = syntheticIdentity(1, { prefix: 'c05_cust' });
 const PROVIDER = syntheticIdentity(2, { prefix: 'c05_prov' });
 const PASSWORD = CUSTOMER.password;
 const REAL_NAME = 'Gặt lúa thử nghiệm có giá thật';
+const DESCRIPTION = 'Mô tả kiểm thử: diện tích tính sau nghiệm thu.';
 // What C-05 must show per service: icon from machineType (or the seed code), chip only from the API dataLabel.
 const EXPECTED = [
   ['Cày, xới đất bằng máy kéo (giả lập)', 'ph-tractor', 'Giá mô phỏng'],
@@ -33,12 +36,28 @@ const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
 const pool = createPool(db.url);
 const servers = [];
 const pageErrors = [];
+const bookingRequest = new AsyncLocalStorage();
+let catalogFault;
 let browser;
 let origin;
 let webhook;
 
+// Test only: the real Express admission gate returns DB_UNAVAILABLE. Scope it to one exact GET;
+// leave static assets, Account and other API requests alone. Count all catalog requests, even wrong ones.
+function observeCatalog(app) {
+  return (req, res) => {
+    const fault = catalogFault;
+    if (!fault || !/^\/api\/services(?:[/?]|$)/.test(req.url)) return app(req, res);
+    const blocked = fault.enabled && req.method === 'GET' && req.url === fault.target;
+    const entry = { method: req.method, target: req.url, blocked };
+    fault.requests.push(entry);
+    res.once('finish', () => Object.assign(entry, { status: res.statusCode, id: res.getHeader('X-Request-ID') }));
+    return bookingRequest.run(blocked, () => app(req, res));
+  };
+}
+
 async function listen(app) {
-  const server = app.listen(0, '127.0.0.1');
+  const server = createServer(app).listen(0, '127.0.0.1');
   servers.push(server);
   await once(server, 'listening');
   return { server, url: `http://127.0.0.1:${server.address().port}` };
@@ -93,14 +112,24 @@ async function runFlow(width, { empty }) {
   await b.waitFor("location.hash.startsWith('#/chung/C-06?id=')");
   const detailHash = await hash();
   await b.waitText('Đơn giá');
-  assert.equal(await b.ev("!!document.querySelector('a[href*=\"buoc=dang-ky\"]')"), true, `${tag} detail has no sign-up link`);
   await layoutOk(`c06-guest-${tag}`);
   await b.shot(join(SHOTS, `c06-guest-${width}.png`));
 
-  // Order button: guest goes to C-01 with the detail kept as the return target, then lands back on it.
-  await b.clickText('Đăng nhập');
-  await b.waitFor("location.hash.startsWith('#/chung/C-01')");
-  assert.ok((await hash()).includes('tiep='), `${tag} return target lost`);
+  for (const [selector, step, view] of [
+    ['.topbar .catalog-header-login', null, '.auth-form--login'],
+    ['#main a[href*="buoc=dang-ky"]', 'dang-ky', '.auth-page--wide'],
+    ['#main a.btn--primary', null, '.auth-form--login'],
+  ]) {
+    await b.click(selector);
+    await b.waitFor(`location.hash.startsWith('#/chung/C-01') && !!document.querySelector(${JSON.stringify(view)})`);
+    const [tiep, buoc] = await b.ev("['tiep', 'buoc'].map(k => new URLSearchParams(location.hash.split('?')[1]).get(k))");
+    assert.equal(tiep, detailHash.slice(1), `${tag} ${selector} lost detail UUID`);
+    assert.equal(buoc, step, `${tag} ${selector} wrong auth step`);
+    if (selector !== '#main a.btn--primary') {
+      await b.hash(detailHash);
+      await b.waitText('Đơn giá');
+    }
+  }
   await b.waitFor('!!document.querySelector("input[name=email]")');
   await b.fill('input[name=email]', CUSTOMER.email);
   await b.fill('input[name=password]', PASSWORD);
@@ -120,8 +149,16 @@ async function runFlow(width, { empty }) {
   // The real-labelled service keeps its chip and icon on the detail card.
   await b.hash('#/chung/C-05');
   await b.waitFor("!!document.querySelector('a.item')");
+  assert.match(await b.ev("document.querySelector('.catalog-intro').innerText"), /^Chọn một dịch vụ để xem chi tiết\.$/);
+  assert.equal(await b.ev("document.querySelector('.catalog-header-login, .catalog-cta') === null"), true);
   await b.ev(`[...document.querySelectorAll('a.item')].find((a) => a.querySelector('.item__title').textContent === ${JSON.stringify(REAL_NAME)}).click()`);
   await b.waitText('Nguồn giá');
+  const description = await b.ev(`(()=>{
+    const desc=document.querySelector('.catalog-description'), price=document.querySelector('.catalog-price');
+    return {text:desc?.innerText, before:!!(desc?.compareDocumentPosition(price)&Node.DOCUMENT_POSITION_FOLLOWING),
+      above:desc?.getBoundingClientRect().bottom<=price.getBoundingClientRect().top};
+  })()`);
+  assert.deepEqual(description, { text: DESCRIPTION, before: true, above: true }, `${tag} actual description must appear before price`);
   assert.deepEqual(await b.ev("[document.querySelector('.catalog-price .badge').textContent, !!document.querySelector('.service-title .ph-plant')]"),
     ['Giá thật', true], `${tag} detail chip or icon`);
   await layoutOk(`c06-real-${tag}`);
@@ -136,12 +173,155 @@ async function runFlow(width, { empty }) {
   log(`PASS ${tag}`, { detailHash });
 }
 
+const readAlert = '#main .banner--error[role="alert"]';
+const retryButton = `${readAlert} button`;
+const key = async (b, name) => {
+  const [key, windowsVirtualKeyCode, text] = {
+    Tab: ['Tab', 9], Enter: ['Enter', 13, '\r'], Space: [' ', 32, ' '],
+  }[name];
+  for (const type of ['keyDown', 'keyUp']) {
+    await b.send('Input.dispatchKeyEvent', { type, key, code: name, windowsVirtualKeyCode, text: type === 'keyDown' ? text : undefined });
+  }
+};
+
+async function runReadOutages(width, id, copyFailures, focusFailures) {
+  const b = await openBrowser(width);
+  await b.send('Network.enable');
+  await b.send('Network.setCacheDisabled', { cacheDisabled: true });
+  await b.send('Network.setBypassServiceWorker', { bypass: true });
+  await b.send('Emulation.setEmulatedMedia', { features: [
+    { name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: 'reduce' },
+  ] });
+  const responses = new Map();
+  const finished = new Set();
+  b.on('Network.responseReceived', ({ requestId, response }) => {
+    if (response.url.startsWith(`${origin}/api/services`)) responses.set(requestId, response);
+  });
+  b.on('Network.loadingFinished', ({ requestId }) => finished.add(requestId));
+  await b.go(`${origin}/v2/#/chung/C-04`);
+  await b.waitFor('!!document.querySelector("#main")');
+
+  const routes = [
+    ['C-05', 'Danh mục dịch vụ', '', '/api/services?limit=100&offset=0'],
+    ['C-06', 'Chi tiết dịch vụ', `?id=${id}`, `/api/services/${id}`],
+  ];
+  for (const [activation, screen, title, query, target] of ['Enter', 'Space'].flatMap((activation) => routes.map((route) => [activation, ...route]))) {
+    const tag = `${screen}-${width}-${activation}`;
+    const route = `#/chung/${screen}${query}`;
+    const isRoute = `location.hash === ${JSON.stringify(route)}`;
+    const alert = `document.querySelector(${JSON.stringify(readAlert)})`;
+    const retry = `document.querySelector(${JSON.stringify(retryButton)})`;
+    const fault = { target, enabled: true, requests: [] };
+    assert.equal(catalogFault, undefined);
+    catalogFault = fault;
+    async function wire(status, index) {
+      const entry = fault.requests[index];
+      assert.deepEqual(entry && [entry.method, entry.target, entry.blocked, entry.status],
+        ['GET', target, status === 503, status], `${tag}: catalog request ${index + 1}`);
+      assert.equal(fault.requests.length, index + 1, `${tag}: duplicate or wrong catalog GET`);
+      assert.ok(entry.id, `${tag}: missing server request ID`);
+      const matches = [...responses].filter(([, response]) => Object.entries(response.headers)
+        .some(([name, value]) => name.toLowerCase() === 'x-request-id' && value === entry.id));
+      assert.equal(matches.length, 1, `${tag}: Chromium did not receive exactly one server response`);
+      const [[requestId, response]] = matches;
+      assert.equal(response.url, `${origin}${target}`);
+      assert.equal(response.status, status);
+      assert.ok(finished.has(requestId), `${tag}: response not fully received`);
+      const { result } = await b.send('Network.getResponseBody', { requestId });
+      return JSON.parse(result.body);
+    }
+    try {
+      await b.hash(route);
+      await b.waitFor(`${isRoute} && ${alert}?.getClientRects().length && !document.querySelector('#main [data-loading]')`);
+      assert.deepEqual(await wire(503, 0), { error: { code: 'DB_UNAVAILABLE' } });
+      const state = await b.ev(`(() => {
+        const banner = ${alert}, button = ${retry}, heading = document.activeElement;
+        return { heading: heading.textContent.trim(), focusedHeading: heading.matches('h1[tabindex="-1"]') && heading.offsetWidth > 0,
+          title: banner.querySelector('.banner__title').textContent,
+          copy: banner.querySelector('.banner__title + div').textContent,
+          retry: button.textContent.trim(), width: innerWidth, buttons: banner.querySelectorAll('button').length,
+          staleData: !!document.querySelector('#main .service-catalog, #main .empty') };
+      })()`);
+      assert.deepEqual({ ...state, copy: undefined }, { heading: title, focusedHeading: true,
+        title: 'Chưa tải được màn này', retry: 'Thử lại', width, buttons: 1, staleData: false, copy: undefined }, tag);
+      // Collect copy failures after exercising all four independent retries on RED, too.
+      for (const check of [
+        () => assert.equal(state.copy, 'Tạm thời không tải được dữ liệu dịch vụ. Vui lòng thử lại.'),
+        () => assert.doesNotMatch(state.copy, /kiểm tra.*đơn|đơn của tôi|ghi nhận|gửi lại|kết nối|kiểm tra mạng/i),
+      ]) {
+        try { check(); } catch (error) { copyFailures.push(`${tag}: ${error.message}`); }
+      }
+      for (let tab = 0; tab < 12 && !await b.ev(`document.activeElement === ${retry}`); tab++) await key(b, 'Tab');
+      const contrast = await b.ev(`(() => {
+        const banner = ${alert}, button = ${retry};
+        const style = getComputedStyle(button);
+        const lum = (rgb) => rgb.match(/\\d+/g).slice(0, 3).map(Number).map(x => x / 255)
+          .map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)
+          .reduce((sum, x, i) => sum + x * [.2126, .7152, .0722][i], 0);
+        const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); };
+        const surface = getComputedStyle(banner).backgroundColor;
+        const rect = button.getBoundingClientRect();
+        return { focus: document.activeElement === button && button.matches(':focus-visible'),
+          hit: button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+          ring: style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) >= 2,
+          title: ratio(getComputedStyle(banner.querySelector('.banner__title')).color, surface),
+          copy: ratio(getComputedStyle(banner.querySelector('.banner__title + div')).color, surface),
+          button: ratio(style.color, style.backgroundColor), ringRatio: ratio(style.outlineColor, surface) };
+      })()`);
+      assert.ok(contrast.focus && contrast.hit && contrast.ring, `${tag}: Retry is not visibly keyboard-focused`);
+      assert.ok(Math.min(contrast.title, contrast.copy, contrast.button) >= 4.5 && contrast.ringRatio >= 3,
+        `${tag}: contrast ${JSON.stringify(contrast)}`);
+      await layoutOk(`${tag}-503`);
+      await b.shot(join(SHOTS, `${tag}-503.png`));
+
+      const focusedHeading = `document.activeElement.matches('h1[tabindex="-1"]') && document.activeElement.textContent.trim() === ${JSON.stringify(title)}`;
+      let attempt = 1;
+      if (tag === 'C-05-390-Enter') {
+        await b.ev(`globalThis.beforeRetry = ${retry}`);
+        await key(b, activation);
+        await b.waitFor(`${isRoute} && ${retry} && ${retry} !== globalThis.beforeRetry`);
+        assert.deepEqual(await wire(503, attempt++), { error: { code: 'DB_UNAVAILABLE' } });
+        if (await b.ev(focusedHeading)) await key(b, 'Tab');
+        assert.ok(await b.ev(`document.activeElement === ${retry}`), `${tag}: cannot retry again after another 503`);
+        log('read-retry-still-503', tag);
+      }
+      fault.enabled = false;
+      await key(b, activation);
+      const loaded = screen === 'C-05'
+        ? `document.querySelector(${JSON.stringify(`a.item[href="#/chung/C-06?id=${id}"] .item__title`)})`
+        : "document.querySelector('.service-title > span:not(.badge)')";
+      await b.waitFor(`${isRoute} && !${alert} && ${loaded}?.textContent === ${JSON.stringify(REAL_NAME)}`);
+      const data = await wire(200, attempt);
+      assert.equal(new Set(fault.requests.map(({ id }) => id)).size, attempt + 1, `${tag}: repeated request ID`);
+      const recovered = screen === 'C-05' ? data.items.find((item) => item.id === id) : data.service;
+      assert.deepEqual([recovered?.id, recovered?.name], [id, REAL_NAME], `${tag}: wrong retried service`);
+      const headingFocused = await b.ev(focusedHeading);
+      const active = await b.ev('document.activeElement.tagName');
+      await key(b, 'Tab');
+      const next = await b.ev(`(() => {
+        const el = document.activeElement;
+        return { inContent: el.matches('#main ${screen === 'C-05' ? 'a.item--service' : '.catalog-cta a.btn--primary'}'),
+          tag: el.tagName, href: el.getAttribute('href') };
+      })()`);
+      if (!headingFocused || !next.inContent) focusFailures.push(`${tag}: ${JSON.stringify({ headingFocused, active, next })}`);
+      await b.shot(join(SHOTS, `${tag}-retry.png`));
+      log('read-outage', JSON.stringify({ tag, route, state, contrast, requests: fault.requests, recoveredId: recovered.id,
+        headingFocused, active, next }));
+    } finally {
+      catalogFault = undefined;
+      responses.clear();
+      finished.clear();
+    }
+  }
+}
+
 try {
   await migrate(pool);
   webhook = await startOtpWebhook();
   const secret = randomBytes(32).toString('base64url');
   const account = await listen(createAccountApp({ pool, internalServiceToken: secret, throttle: { loginIpMax: 1000 }, otpEnv: webhook.otpEnv }));
-  const booking = await listen(createApp({ pool, accountServiceUrl: account.url, internalServiceToken: secret }));
+  const booking = await listen(observeCatalog(createApp({ pool, accountServiceUrl: account.url,
+    internalServiceToken: secret, isAdmitted: () => bookingRequest.getStore() !== true })));
   origin = booking.url;
   await registerVerifiedUser(origin, { webhook, ...CUSTOMER, name: 'Thử khách C-05' });
 
@@ -151,9 +331,14 @@ try {
   const { token } = await createVerifiedSession(origin, { pool, roles: ['provider'], webhook, ...PROVIDER, password: PASSWORD, name: 'Thử chủ máy C-05' });
   const created = await fetch(`${origin}/api/services`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ name: REAL_NAME, unit: 'ha', pricePerHaVnd: '1500000', machineType: 'harvester' }),
+    body: JSON.stringify({ name: REAL_NAME, unit: 'ha', pricePerHaVnd: '1500000', machineType: 'harvester', description: DESCRIPTION }),
   });
   assert.equal(created.status, 201, 'create real-labelled service');
+  const { service: { id } } = await created.json();
+  const copyFailures = [];
+  const focusFailures = [];
+  for (const width of [390, 1440]) await runReadOutages(width, id, copyFailures, focusFailures);
+  assert.deepEqual(copyFailures, [], `catalog read error copy:\n${copyFailures.join('\n')}`);
   for (const width of [390, 1440]) await runFlow(width, { empty: false });
 
   // API down: the catalog says so in Vietnamese and offers a retry instead of a blank page.
@@ -172,6 +357,7 @@ try {
 
   pageErrors.push(...browser.errors);
   assert.deepEqual(pageErrors, [], `uncaught page errors: ${pageErrors.join(' | ')}`);
+  assert.deepEqual(focusFailures, [], `catalog retry focus:\n${focusFailures.join('\n')}`);
   log('PASS public catalog C-05/C-06', { shots: SHOTS });
 } finally {
   try {

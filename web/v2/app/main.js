@@ -118,11 +118,16 @@ function frame(route, screen, body, action, titleOverride) {
       ? { href: url('chung', 'C-01', route.params?.tiep ? { tiep: route.params.tiep } : {}), label: 'Đã có tài khoản? Đăng nhập' }
       : { href: url('chung', 'C-01', { buoc: 'dang-ky', tiep: route.params?.tiep }), label: 'Đăng ký tài khoản' })
     : null;
+  const catalogLogin = role.slug === 'chung' && ['C-05', 'C-06'].includes(code)
+    ? h('a', { class: 'btn btn--ghost catalog-header-login', href: url('chung', 'C-01', {
+      tiep: code === 'C-06' && route.params?.id ? url('chung', 'C-06', { id: route.params.id }).slice(1) : null,
+    }) }, 'Đăng nhập')
+    : null;
   const who = session.user && code !== 'C-02' ? h('a', {
     class: 'btn btn--ghost shell-account', href: url(role.slug, 'C-02'), 'aria-label': 'Tài khoản', title: session.user.name,
   }, ui.icon('user')) : (authHeaderCta
     ? h('a', { class: 'btn btn--secondary auth-header-cta', href: authHeaderCta.href }, authHeaderCta.label)
-    : null);
+    : catalogLogin);
   const desktopNav = isAuthScreen
     ? [{ href: '/landing/', label: 'Về trang chủ' }]
     : role.slug === 'chung' ? [
@@ -131,8 +136,10 @@ function frame(route, screen, body, action, titleOverride) {
     ] : nav;
   activeRoleSlug = role.slug === 'chung' ? (homeSlugFor(session.user) || 'chung') : role.slug;
   activeScreenCode = code || null;
+  const catalogFooter = body?.classList?.contains('service-catalog') ? h('footer', { class: 'catalog-footer' },
+    h('p', null, 'AgriDispatch VN', body.hasAttribute('data-catalog-sample') ? ' · Dữ liệu mẫu minh họa.' : null)) : null;
   return ui.deskFrame({ size: role.frame, title, back, nav: desktopNav, tabs: nav, who, body, action, isRoot,
-    focused: ['C-01', 'C-04', 'C-06'].includes(code) });
+    footer: catalogFooter, focused: ['C-01', 'C-04', 'C-06'].includes(code) });
 }
 
 let seq = 0;
@@ -161,6 +168,7 @@ function makeCtx(route, screen, mySeq) {
     url,
     go: (targetHash) => { if (mySeq === seq) loc.hash = targetHash; },
     rerender: () => { if (mySeq === seq) render(true); },
+    retryFrom: (trigger) => { if (!ctx.stale()) render(true, trigger); },
     stale: () => mySeq !== seq || loc.hash !== hash,
     toast: ui.toast,
     mounted: false,
@@ -262,12 +270,12 @@ function restoreFocus(key) {
   return false;
 }
 
-function paint(node, focusMain, restoreKey, { loading = false } = {}) {
+function paint(node, focusMain, restoreKey, { loading = false, focusHeading = focusMain } = {}) {
   if (focusMain && !loading) node.querySelector('main')?.classList.add('route-enter');
   if (focusMain) globalThis.scrollTo(0, 0);
   mount.replaceChildren(node);
   if (restoreKey && restoreFocus(restoreKey)) return;
-  if (focusMain) {
+  if (focusHeading) {
     const main = doc.getElementById('main');
     const heading = [...node.querySelectorAll('h1[tabindex="-1"]')].find((el) => {
       if (el.hidden || el.closest('[hidden]')) return false;
@@ -290,7 +298,7 @@ function deny(route, kind, reason) {
   return frame(r, screen, screen.render(ctx), null);
 }
 
-async function render(keepFocus) {
+async function render(keepFocus, retryFrom) {
   const hash = loc.hash || '';
   const route = parseHash(hash);
   if (restoring && !session.user && !isPublic(route)) {
@@ -373,7 +381,13 @@ async function render(keepFocus) {
     disposeLoading?.();
   }
   if (ctx.stale()) return;
-  paint(frame(route, screen, body, ctx.getAction(), ctx.getTitle()), focusMain, restoreKey);
+  // Retry keeps the old frame while loading. Hand off focus only if the user is still on its button.
+  const retryFocused = isSameRoute && retryFrom && doc.activeElement === retryFrom;
+  const focusKey = retryFrom
+    ? (retryFocused && !body.matches('[role="alert"]') ? null : captureFocusKey())
+    : restoreKey;
+  paint(frame(route, screen, body, ctx.getAction(), ctx.getTitle()), focusMain, focusKey,
+    { focusHeading: focusMain || retryFocused });
   currentRouteKey = routeKey;
   ctx.mounted = true;
 }

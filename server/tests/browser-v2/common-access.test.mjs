@@ -252,6 +252,9 @@ async function runFlow(width) {
   const account = await control('Tài khoản và vai trò');
   assert.deepEqual(home && { href: home.href }, { href: '#/nong-dan/F-01' }, `${tag} denied home link`);
   assert.deepEqual(account && { href: account.href }, { href: '#/chung/C-02' }, `${tag} denied account link`);
+  const actions = await b.ev(`(()=>{const card=document.querySelector('.common-error-page .empty');const css=getComputedStyle(card);const width=card.clientWidth-parseFloat(css.paddingLeft)-parseFloat(css.paddingRight);return {width,buttons:[...card.querySelectorAll('.common-error-page__actions a')].map(a=>{const r=a.getBoundingClientRect();return {w:r.width,h:r.height}})}})()`);
+  assert.equal(actions.buttons.length, 2);
+  assert.ok(actions.buttons.every(({ w, h }) => Math.abs(w - actions.width) <= 1 && h >= 44), JSON.stringify(actions));
   assert.equal(await b.ev("!!document.querySelector('#main')") , true, `${tag} denied page missing main`);
   await layoutOk(`c04-denied-${tag}`);
   const shotDenied = await shot(`c04-denied-${width}`);

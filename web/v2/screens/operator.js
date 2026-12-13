@@ -6,6 +6,8 @@ import { apiButton, apiForm, DEPOSIT_MESSAGES } from '../app/actions.js';
 import { ApiError } from '../../api.js';
 // Shared review card and cross-role completion gate (owner decision: both sides confirm completion).
 import { reviewsSection } from './provider.js';
+// Nhãn loại máy dùng chung với danh mục dịch vụ; không giữ bảng nhãn riêng trong màn thợ lái.
+import { MACHINE_TYPE_LABELS } from './service-management.js';
 
 const h = ui.h;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -75,6 +77,22 @@ const JOB_STATUS_BADGE = {
   CLOSED: ['Đã đóng', 'muted'],
 };
 const WAGE_TYPE_LABEL = { PER_HA: 'Theo ha', PER_SHIFT: 'Theo ca', NEGOTIABLE: 'Thỏa thuận' };
+
+// Enum lạ trả lại đúng giá trị gốc, không bao giờ để trống ô.
+export function machineTypeLabel(type) {
+  return type ? (MACHINE_TYPE_LABELS[type] || String(type)) : '';
+}
+
+// O-06 gọi đúng bên tuyển theo job.posterRole có trong DTO đề nghị; thiếu hoặc trộn vai trò thì dùng nhãn trung tính.
+export function offerSectionLabel(offers) {
+  const roles = new Set((offers || []).map((offer) => offer?.job?.posterRole));
+  if (roles.size === 1) {
+    const [role] = roles;
+    if (role === 'coop') return 'Đề nghị từ hợp tác xã';
+    if (role === 'provider') return 'Đề nghị từ chủ máy';
+  }
+  return 'Đề nghị nhận việc';
+}
 
 export function refusalText(code) {
   return Object.hasOwn(REFUSAL_MESSAGES, code) ? REFUSAL_MESSAGES[code] : null;
@@ -578,7 +596,7 @@ async function jobs(ctx) {
           ['Còn chỗ', left],
           ['Đã ứng tuyển', j.applicationCount],
         ]),
-        h('span', { class:'small muted' }, `${j.wageType ? ({PER_HA:'Theo ha',PER_SHIFT:'Theo ca',NEGOTIABLE:'Thỏa thuận'}[j.wageType] || '') : 'Chưa nêu tiền công'}${j.wageAmountVnd ? ` · ${ui.fmt.vnd(Number(j.wageAmountVnd))}` : ''}${j.machineType ? ` · ${j.machineType}` : ''}`),
+        h('span', { class:'small muted' }, `${j.wageType ? ({PER_HA:'Theo ha',PER_SHIFT:'Theo ca',NEGOTIABLE:'Thỏa thuận'}[j.wageType] || '') : 'Chưa nêu tiền công'}${j.wageAmountVnd ? ` · ${ui.fmt.vnd(Number(j.wageAmountVnd))}` : ''}${j.machineType ? ` · ${machineTypeLabel(j.machineType)}` : ''}`),
         (j.requiredSkills || []).length ? h('span', { class:'small muted' }, `Kỹ năng: ${j.requiredSkills.join(', ')}`) : null);
     });
     listBox.replaceChildren(h('ul', { class: 'list list--grid op-jobs' }, items.map((n) => h('li', null, n))));
@@ -625,7 +643,7 @@ async function jobs(ctx) {
   }, 'Còn chỗ');
 
   const wageFilter = ui.select({ name: 'wageType', options: [['all', 'Mọi hình thức tiền công'], ['PER_HA', 'Theo ha'], ['PER_SHIFT', 'Theo ca'], ['NEGOTIABLE', 'Thỏa thuận']], on: { change(e) { filters.wageType = e.target.value; paintList(); } } });
-  const machineFilter = ui.select({ name: 'machineType', options: [['all', 'Mọi loại máy'], ['harvester', 'Máy gặt'], ['tractor', 'Máy kéo'], ['drone', 'Drone']], on: { change(e) { filters.machineType = e.target.value; paintList(); } } });
+  const machineFilter = ui.select({ name: 'machineType', options: [['all', 'Mọi loại máy'], ['harvester', machineTypeLabel('harvester')], ['tractor', machineTypeLabel('tractor')], ['drone', machineTypeLabel('drone')]], on: { change(e) { filters.machineType = e.target.value; paintList(); } } });
   const skillFilter = ui.input({ name: 'skill', value: ctx.params.skill || '', maxlength: 80, placeholder: 'Kỹ năng cần có', on: { input(e) { filters.skill = foldVi(e.target.value); paintList(); } } });
   const fromFilter = ui.input({ name: 'from', type: 'date', value: filters.from, on: { change(e) { filters.from = e.target.value; paintList(); } } });
   const toFilter = ui.input({ name: 'to', type: 'date', value: filters.to, on: { change(e) { filters.to = e.target.value; paintList(); } } });
@@ -752,7 +770,7 @@ async function jobDetail(ctx) {
         ['Hạn trả công', job.payDueAt ? ui.fmt.dateTime(Date.parse(job.payDueAt)) : 'Hai bên thỏa thuận'],
         ['Ăn ở', job.lodgingResponsibility || 'Hai bên thỏa thuận'],
         ['Đi lại', job.travelResponsibility || 'Hai bên thỏa thuận'],
-        ['Máy dự kiến', job.machineType || 'Bên tuyển chọn khi nhận gói'],
+        ['Máy dự kiến', machineTypeLabel(job.machineType) || 'Bên tuyển chọn khi nhận gói'],
         ['Đăng lúc', ui.fmt.dateTime(Date.parse(job.createdAt))],
         job.closedAt ? ['Đóng lúc', ui.fmt.dateTime(Date.parse(job.closedAt))] : null,
       ]),
@@ -1001,7 +1019,7 @@ async function myWork(ctx) {
         block: true,
         confirm: {
           title: 'Từ chối đề nghị này?',
-          text: 'Đơn ứng tuyển của bạn sẽ quay lại trạng thái chờ chủ máy xem xét.',
+          text: 'Đơn ứng tuyển của bạn sẽ quay lại trạng thái chờ bên tuyển xem xét.',
           confirmLabel: 'Từ chối',
         },
         run: () => ctx.api.request('POST', `/api/offers/${offer.id}/decline`, { auth: true, body: {} }),
@@ -1067,10 +1085,12 @@ async function myWork(ctx) {
     });
   }
 
+  const offersTitle = offerSectionLabel(offers);
+
   return h('div', { class: 'stack' },
     offers.length
-      ? ui.section('Đề nghị từ chủ máy', ...offerCards)
-      : ui.card({ title: 'Đề nghị từ chủ máy', body: h('p', { class: 'muted' }, 'Chưa có đề nghị nào.') }),
+      ? ui.section(offersTitle, ...offerCards)
+      : ui.card({ title: offersTitle, body: h('p', { class: 'muted' }, 'Chưa có đề nghị nào.') }),
     applications.length
       ? ui.section('Đơn đã ứng tuyển', h('ul', { class: 'list op-apps' }, appItems.map((n) => h('li', null, n))))
       : null);

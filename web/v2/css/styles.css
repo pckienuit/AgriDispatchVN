@@ -62,6 +62,65 @@ code, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .catalog-price { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-2) var(--sp-4); margin: 0; padding-block: var(--sp-3); border-block: 1px solid var(--line); }
 .catalog-price dd { margin: 0; font-weight: 600; }
 .catalog-price__amount { font-size: var(--t-24); font-variant-numeric: tabular-nums; }
+/* Figma C-05 363:12 / C-06 364:71: thẻ dịch vụ trắng chạy hết bề ngang, tên và giá đậm,
+   chip nguồn giá có nền giấy, nút phụ chỉ còn viền trên nền trang. Chỉ áp trong danh mục công khai. */
+.service-catalog .list--grid > li { padding: 0; }
+.service-catalog .list--grid a.item { padding: var(--sp-4); border-radius: inherit; }
+.service-catalog .item__title { font-size: var(--t-20); line-height: 1.3; }
+.service-catalog .service-title,
+.service-catalog .service-card__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); overflow-wrap: anywhere; }
+.service-catalog .item--service .grow { min-width: 0; }
+.service-catalog .service-meta { gap: var(--sp-2) var(--sp-3); }
+.service-catalog .service-meta__price { color: var(--ink); font-size: var(--t-18); font-weight: 600; font-variant-numeric: tabular-nums; }
+.service-catalog .catalog-sample { padding: var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-ctl); background: var(--surface-2); }
+.service-catalog .service-card__more { display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--accent-hover); font-weight: 600; }
+.service-catalog .badge--outline { background: var(--surface-2); border-color: transparent; }
+.service-catalog .btn--secondary { background: transparent; }
+.service-catalog .list--grid a.item:focus-visible { outline-offset: -3px; }
+.service-catalog .catalog-price + .small.muted { margin-top: var(--sp-2); }
+.catalog-cta__prompt, .catalog-intro__desktop, .catalog-footer { display: none; }
+.catalog-header-login.btn, .catalog-shell-back.btn, .service-catalog .btn { white-space: normal; overflow-wrap: anywhere; }
+.catalog-header-login.btn { min-height: 44px; }
+.app--desk:has(.catalog-header-login) .topbar .topbar__in { flex-wrap: wrap; }
+@media (max-width: 559px) {
+  /* C-05/C-06: content-sized mobile cards and account actions. */
+  .app--desk:has(.catalog-header-login, .service-catalog) :is(.mbar, .mbar + main) { padding-inline: 20px; }
+  .app--desk:has(.catalog-header-login, .service-catalog) .mbar { padding-top: 20px; }
+  .app--desk:has(.catalog-header-login, .service-catalog) .mbar h1 { line-height: 1.125; }
+  .app--desk:has(.service-catalog .list--grid) .mbar + main { padding-top: 6px; }
+  .app--desk:has(.catalog-header-login) { --topbar-h: 70px; }
+  .app--desk:has(.catalog-header-login) .topbar .topbar__in { min-height: 69px; flex-wrap: wrap; }
+  .app--desk:has(.catalog-header-login) .topbar .brand > span { overflow: visible; white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
+  .app--desk:has(.catalog-header-login) .brand sup { vertical-align: baseline; }
+  .catalog-header-login.btn { min-width: 97px; min-height: 44px; padding: var(--sp-1) 10px; font-size: var(--t-14); }
+  .catalog-header-login.btn, .catalog-shell-back.btn, .service-catalog .btn { white-space: normal; overflow-wrap: anywhere; }
+  .service-catalog .btn { text-align: center; }
+  .mbar:has(.catalog-shell-back) { flex-direction: column; align-items: stretch; gap: var(--sp-4); }
+  .mbar .btn.catalog-shell-back { justify-content: flex-start; padding-inline: 0; text-align: start; }
+  .catalog-shell-back .ph { font-size: 1em; }
+  .catalog-shell-back__label { display: inline; }
+  .service-catalog { gap: var(--sp-4); font-size: var(--t-14); overflow-wrap: anywhere; }
+  .service-catalog .list--grid { gap: 10px; }
+  .service-catalog .list--grid > li:nth-child(n) { border: 0; }
+  .service-catalog .item--service > .ph { display: none; }
+  .service-catalog .list--grid a.item { padding: var(--sp-3); }
+  .service-catalog .item--service .grow { gap: 6px; align-items: stretch; }
+  .service-catalog .service-card__head { align-items: flex-start; }
+  .service-catalog .item__title { font-size: var(--t-14); line-height: 1.43; flex: 1 1 12ch; min-width: 0; }
+  .service-catalog :is(.service-meta, .service-meta__price) { font-size: var(--t-14); line-height: 1.43; }
+  .service-catalog .service-card__more { min-height: 44px; }
+  .service-catalog .service-card__more .ph { order: -1; }
+  .service-catalog .badge { font-size: var(--t-12); white-space: normal; }
+  .service-catalog .service-title { font-size: var(--t-16); }
+  .service-catalog .service-title > span:not(.badge) { flex: 1 1 12ch; min-width: 0; }
+  .service-catalog .catalog-price { flex-direction: column; border: 0; padding-block: 0; }
+  .service-catalog .catalog-price__amount { font-size: var(--t-20); }
+  .service-catalog :is(.catalog-price dt, .catalog-price + .small.muted) { font-size: var(--t-12); }
+  .service-catalog .catalog-price + .small.muted { margin-top: 0; }
+  .service-catalog > .catalog-sample { padding: 10px var(--sp-3); border: 0; font-size: var(--t-14); line-height: 1.43; }
+  .service-catalog .catalog-description { line-height: 1.43; }
+  .service-catalog > .card .stack-sm { gap: var(--sp-3); }
+}
 .action { display: flex; flex-direction: column; gap: var(--sp-2); }
 .action--block { width: 100%; }
 .msg { font-size: var(--fs-sm); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-ctl); max-width: 65ch; }
@@ -149,6 +208,11 @@ table.table { width: 100%; border-collapse: collapse; }
 .banner--offline { background: var(--ink); color: var(--ink-inverse); border-color: var(--ink); }
 .banner .btn { align-self: flex-start; }
 .empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); padding: var(--sp-5) var(--sp-4); border: 1px dashed var(--line-strong); border-radius: var(--r-frame); background: var(--surface); }
+.common-error-page__actions { align-self: stretch; }
+.common-error-page__actions .btn { min-height: 44px; }
+.param-read__value { font-variant-numeric: tabular-nums; }
+@media (min-width: 560px) { .param-read dd { text-align: end; } }
+.farmer-field-details { overflow-wrap: anywhere; }
 .empty > .ph { font-size: 2em; color: var(--ink-2); }
 .skeleton { background: linear-gradient(90deg, var(--surface-2), var(--surface), var(--surface-2)); background-size: 200% 100%; animation: sk 1.2s linear infinite; border-radius: var(--r-ctl); min-height: 16px; }
 @keyframes sk { to { background-position: -200% 0; } }
@@ -201,6 +265,58 @@ body { min-height: 100dvh; display: flex; flex-direction: column; }
 .mbar + main { padding-top: var(--sp-4); }
 .mbar h1 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .mbar .btn { min-height: 44px; min-width: 44px; padding-inline: var(--sp-3); }
+@media (min-width: 560px) {
+  .catalog-header-login.btn { min-width: 118px; padding: var(--sp-1) var(--sp-4); font-size: var(--t-14); }
+  .mbar:has(.catalog-shell-back) { flex-direction: column; align-items: flex-start; gap: var(--sp-4); }
+  .mbar .btn.catalog-shell-back { justify-content: flex-start; padding-inline: 0; color: var(--accent-hover); text-align: start; }
+  .catalog-shell-back .ph { font-size: 1em; }
+}
+@media (min-width: 960px) {
+  /* Desktop C-05/C-06, with nav retained and content allowed to wrap. */
+  .app--desk:has(.catalog-footer) :is(.mbar, #main) { width: min(100% - 48px, 1200px); max-width: none; padding-inline: 0; }
+  .app--desk:has(.catalog-footer) .mbar { padding-top: 40px; }
+  .app--desk:has(.catalog-footer) .mbar:has(.catalog-shell-back) { padding-top: 26px; }
+  .app--desk:has(.catalog-footer) .mbar h1 { font-size: 44px; line-height: 1.205; letter-spacing: -.025em; }
+  .app--desk:has(.catalog-intro) #main { padding-top: 6px; }
+  .mbar .btn.catalog-shell-back { width: min(100%, 290px); font-size: var(--t-14); }
+  .service-catalog { gap: var(--sp-4); overflow-wrap: anywhere; }
+  .service-catalog:has(.list--grid) { gap: var(--sp-5); }
+  .service-catalog .catalog-intro { font-size: var(--t-16); }
+  .catalog-intro__mobile { display: none; }
+  .catalog-intro__desktop { display: inline; }
+  .service-catalog > .catalog-sample { max-width: none; min-height: 48px; display: grid; align-content: center; padding: var(--sp-2) var(--sp-4); border: 0; font-size: var(--t-14); }
+  .service-catalog .list--grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--sp-5); }
+  .service-catalog .list--grid > li:nth-child(n) { border: 0; border-radius: 8px; align-items: stretch; }
+  .service-catalog .list--grid a.item { align-items: stretch; border: 1px solid var(--line); padding: 19px 23px 15px; }
+  .service-catalog .item--service > .ph { display: none; }
+  .service-catalog .item--service .grow { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto 1fr; align-items: start; }
+  .service-catalog .service-card__head { display: contents; }
+  .service-catalog .item__title { min-height: 2lh; font-size: 22px; line-height: 1.2273; text-wrap: wrap; }
+  .service-catalog .service-meta { order: 1; font-size: var(--t-14); line-height: 22px; }
+  .service-catalog .service-meta__price { font-size: 17px; }
+  .service-catalog .badge { min-height: 28px; border-radius: 4px; font-size: var(--t-12); white-space: normal; }
+  .service-catalog .service-card__head .badge { order: 2; justify-self: start; }
+  .service-catalog .service-card__more { order: 3; min-height: 44px; max-width: 100%; width: 196px; gap: var(--sp-2); font-size: var(--t-14); }
+  .service-catalog > .card { padding: 23px; border-radius: 8px; }
+  .service-catalog > .card :is(.card__head, .stack-sm) { gap: var(--sp-4); }
+  .service-catalog > .card .card__head { margin-bottom: var(--sp-4); }
+  .service-catalog .service-title { gap: 10px; font-size: 22px; line-height: 1.2273; }
+  .service-catalog .service-title > .ph { color: var(--accent); font-size: 26px; }
+  .service-catalog .catalog-description, .service-catalog .catalog-price + p { max-width: none; }
+  .service-catalog .catalog-price { justify-content: start; gap: var(--sp-4) var(--sp-6); border-bottom: 0; padding: 15px 0 0; }
+  .service-catalog .catalog-price > div { flex: 0 1 224px; min-width: 0; }
+  .service-catalog .catalog-price > div:first-child { flex-basis: 264px; }
+  .service-catalog .catalog-price dt { margin-bottom: var(--sp-1); font-size: var(--t-14); }
+  .service-catalog .catalog-price__amount { font-size: var(--t-32); line-height: 1.22; }
+  .service-catalog .catalog-price + .small.muted { margin: 0; font-size: var(--t-14); line-height: 20px; }
+  .catalog-cta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--sp-3); min-height: 80px; padding-block: 13px; border-top: 1px solid var(--line); }
+  .catalog-cta__prompt { display: block; }
+  .catalog-cta__actions { flex: 0 1 350px; flex-flow: row wrap; gap: var(--sp-3); margin-inline-start: auto; }
+  .catalog-cta__actions .btn { flex: 1 1 166px; width: auto; min-height: 52px; padding-block: var(--sp-2); text-align: center; }
+  .catalog-cta__actions .btn--secondary { flex-basis: 172px; background: var(--surface); }
+  .catalog-cta__actions .btn--secondary:hover { background: var(--surface-2); }
+  .catalog-footer { display: flex; align-items: center; margin-top: auto; min-height: 52px; padding: var(--sp-3) max(clamp(20px, 4.583vw, 66px), (100% - 1308px) / 2); border-top: 1px solid var(--line); color: var(--ink-2); font-size: var(--t-14); }
+}
 .tabbar { position: fixed; left: 0; right: 0; bottom: var(--strip); z-index: var(--z-tabbar); display: flex; justify-content: center; background: transparent; pointer-events: none; }
 .tabbar__in { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); width: 100%; background: var(--surface); border-top: 1px solid var(--line-strong); pointer-events: auto; }
 .tabbar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 64px; min-width: 0; padding: 6px 4px; color: var(--ink-2); text-decoration: none; font-size: var(--t-12, 12px); font-weight: 600; line-height: 1.2; text-align: center; }
@@ -450,15 +566,24 @@ body { min-height: 100dvh; display: flex; flex-direction: column; }
   .auth-lede { margin-top: -12px; line-height: 21.7px; }
   .auth-actions { margin-top: 20px; }
   .auth-actions .divider { margin: 0 0 16px; }
-  .auth-actions .auth-forgot { align-self: flex-start; width: auto; height: 65px; min-height: 65px; margin-top: 10px; border: 0; background: transparent; padding-inline: 0; color: var(--ink-2); font-size: 14px; font-weight: 600; line-height: 21px; }
   .auth-actions__row { flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 0; min-height: 65px; }
   .auth-actions__row + .auth-actions__row { margin-top: 0; }
+  /* C-01 1:2562: divider-to-prompt 16px; 10px between actions. Keep >3:1 control
+     contrast for the lower-priority outlines rather than the Figma hairline. */
+  .auth-actions[data-auth-order] { gap: 10px; }
+  .auth-actions[data-auth-order] .divider { margin: 0 0 6px; }
+  .auth-actions[data-auth-order] .auth-actions__row { align-items: stretch; gap: 2px; min-height: 0; }
+  .auth-actions[data-auth-order] .auth-link--strong,
+  .auth-actions[data-auth-order] .auth-forgot { justify-content: center; width: 100%; height: auto; min-height: 44px; padding: var(--sp-2) var(--sp-3); border: 1px solid color-mix(in srgb, var(--line-ctl) 91%, var(--surface)); border-radius: var(--r-ctl); background: transparent; font-size: var(--t-14); line-height: 21px; text-align: center; white-space: normal; }
+  .auth-actions[data-auth-order] .auth-row--signup a { border-color: var(--line-ctl); background: var(--surface); }
   .auth-row2 { margin-bottom: 12px; row-gap: 28.5px; }
   /* Accepted mobile sign-up frame sets only 3px between the two-line subtitle and the form. */
   .auth-page--wide .auth-panel .card__head { margin-bottom: 3px; }
   .auth-page--wide .auth-lede { line-height: 22.7px; }
   .auth-note { margin-top: 16px; }
+  .auth-wrap--login .auth-note { margin-top: 32px; min-height: 76px; }
   .auth-footer__text { flex-direction: column; gap: 6px; }
+  .auth-wrap--login .auth-footer__note { color: color-mix(in srgb, var(--ink-2) 82%, var(--surface)); }
   /* Accepted mobile frames run the footer rule edge to edge; copy keeps the 20px gutter. */
   .auth-wrap .auth-footer { width: auto; margin-inline: -20px; }
   .auth-intro .divider, .auth-points { display: none; }
