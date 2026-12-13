@@ -99,3 +99,19 @@
 .field-map__help, .field-map__gate { margin: 0; }
 .field-map .leaflet-control-attribution { font-size: 12px; max-width: 100%; white-space: normal; }
 .farmer .select { min-width: 0; max-width: 100%; }
+
+/* F-01: tóm tắt hai cột và thửa đang đặt gặt, không đổi shell. */
+.farmer-home__intro h2 { font-size: var(--t-28); line-height: 1.25; overflow-wrap: anywhere; }
+.farmer-home__counts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: var(--sp-2) 0 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-frame); }
+.farmer-home__counts > div { display: flex; flex-direction: column-reverse; justify-content: start; gap: var(--sp-1); padding: var(--sp-3) var(--sp-4); }
+.farmer-home__counts > div + div { border-inline-start: 1px solid var(--line); }
+.farmer-home__counts dt { font-size: var(--fs-sm); color: var(--ink-2); overflow-wrap: anywhere; }
+.farmer-home__counts dd { margin: 0; font-size: var(--t-32); font-weight: 700; line-height: 1.2; }
+.farmer-home__counts > div + div dd { color: var(--accent); }
+.farmer-home__field { border-block: 1px solid var(--line); padding-block: var(--sp-2); }
+.farmer-home__field h2 { font-size: var(--fs-sm); color: var(--ink-2); font-weight: 600; }
+.farmer-home__plot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) auto; align-items: center; gap: var(--sp-2); min-height: 48px; color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.farmer-home__plot > span:first-child > span { display: block; }
+.farmer-home__plot > .num { font-weight: 600; text-align: end; max-inline-size: 8em; white-space: normal; }
+.farmer-home__plot:hover strong { text-decoration: underline; }
+.farmer .farmer-home__book .btn { min-height: var(--ctl-h-lg); }

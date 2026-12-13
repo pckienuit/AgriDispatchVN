@@ -65,12 +65,21 @@ async function adminTerritories(ctx) {
 async function coopOverview(ctx) {
   const { data } = await ctx.api.request('GET', '/api/htx/territories/overview', { auth: true });
   if (!Array.isArray(data?.communes) || !data.delegated) throw new Error('Máy chủ trả về phạm vi địa bàn không hợp lệ.');
-  return h('div', { class: 'stack' },
-    ui.screenHead({ title: 'Tổng quan địa bàn', sub: 'Danh sách xã được gán. Chỉ số bên dưới tính các đơn được giao trực tiếp cho HTX, không phải mọi đơn trong xã.' }),
-    ui.note({ tone: 'info', text: 'Mã và tên địa bàn do quản trị viên nhập, không đối chiếu với danh bạ hành chính quốc gia. Tên xã trong hồ sơ ruộng chưa được đối chiếu tự động với mã địa bàn.' }),
-    ui.summaryLine([['Đơn giao trực tiếp', data.delegated.bookingCount], ['Đang chờ gom', data.delegated.requestedCount], ['Đã gom', data.delegated.groupedCount], ['Đã có máy', data.delegated.assignedCount]]),
-    data.communes.length ? data.communes.map((item) => ui.card({ title: `${item.communeName}, ${item.provinceName}`, subtitle: `Mã xã ${item.communeCode} · Địa bàn được gán` }))
-      : ui.empty({ icon: 'map-pin', title: 'Chưa có xã được giao', text: 'Liên hệ quản trị viên để được phân công địa bàn.' }));
+  const { bookingCount, requestedCount, groupedCount, assignedCount } = data.delegated;
+  const metrics = [['Đơn giao trực tiếp', bookingCount], ['Đang chờ gom', requestedCount], ['Đã gom', groupedCount], ['Đã có máy', assignedCount]];
+  return h('div', { class: 'stack htx-overview' },
+    ui.screenHead({ title: 'Tổng quan địa bàn',
+      sub: 'Chỉ số tính các đơn giao trực tiếp cho HTX, không phải mọi đơn trong xã.',
+      actions: [ui.button({ label: requestedCount > 0 ? `Mở danh sách đơn chờ (${ui.fmt.num(requestedCount)})` : 'Mở danh sách đơn chờ',
+        icon: 'list-checks', kind: 'primary', href: ctx.url('htx', 'H-02') })] }),
+    h('dl', { class: 'htx-overview-metrics', 'aria-label': 'Số đơn giao trực tiếp cho HTX' }, metrics.map(([label, value]) =>
+      h('div', null, h('dt', { class: 'small muted' }, label), h('dd', null, ui.fmt.num(value))))),
+    h('div', { class: 'htx-grid--side' },
+      h('section', { class: 'stack-sm', 'aria-label': 'Xã được gán' },
+        h('h2', null, 'Xã được gán'),
+        data.communes.length ? data.communes.map((item) => ui.card({ title: `${item.communeName}, ${item.provinceName}`, subtitle: `Mã xã ${item.communeCode} · Địa bàn được gán` }))
+          : ui.empty({ icon: 'map-pin', title: 'Chưa có xã được giao', text: 'Liên hệ quản trị viên để được phân công địa bàn.' })),
+      ui.card({ title: 'Phạm vi dữ liệu', body: h('p', { class: 'small muted' }, 'Quản trị viên nhập mã và tên địa bàn. Hệ thống chưa đối chiếu với danh bạ hành chính quốc gia hoặc tự khớp tên xã trong hồ sơ ruộng với mã địa bàn.') })));
 }
 
 export const screens = [

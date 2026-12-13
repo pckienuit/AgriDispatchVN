@@ -8,6 +8,11 @@
 /* O-01 */
 .op-hero { display: flex; flex-direction: column; gap: 16px; border-color: var(--line-strong); }
 .op-hero h2 { font-size: var(--fs-h1); }
+.op-hero__actions { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.op-hero__actions > a:not(.btn) { display: inline-flex; gap: 8px; align-items: center; min-height: var(--touch); }
+@media (max-width: 760px) {
+  .op-hero__actions > .btn { width: 100%; }
+}
 .op-steps { gap: 8px; }
 .op-steps li { font-size: var(--fs-sm); }
 .op-fields > li.op-field { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 16px; }

@@ -471,9 +471,10 @@ async function today(ctx) {
           ['Mã gói', activeDetail.packageId.slice(0, 8)],
         ]),
         timelineItems.length ? ui.timeline(timelineItems) : null,
-        h('div', { class: 'btn-row' },
-          ui.link('Mở chi tiết ca', ctx.url('tho-lai', 'O-01', { id: activeDetail.id }), 'caret-right'),
-          ui.link('Mở buồng lái', ctx.url('tho-lai', 'O-02', { id: activeDetail.id }), 'tractor'))),
+        h('div', { class: 'op-hero__actions' },
+          ui.button({ label: 'Mở buồng lái', icon: 'tractor', kind: 'primary', size: 'lg',
+            href: ctx.url('tho-lai', 'O-02', { id: activeDetail.id }) }),
+          ui.link('Mở chi tiết ca', ctx.url('tho-lai', 'O-01', { id: activeDetail.id }), 'caret-right'))),
       activeEvidenceCard);
   }
 

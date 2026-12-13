@@ -690,9 +690,13 @@ async function homeScreen(ctx) {
   if (cur) curDetails = await loadBookingDetails(ctx.api, cur, disputes);
   if (ctx.stale()) return h('div');
 
-  const nodes = [
-    h('p', { class: 'muted' }, `Xin chào, ${ctx.user.name}.`),
-  ];
+  const intro = h('section', { class: 'farmer-home__intro stack-sm', 'aria-labelledby': 'farmer-home-greeting' },
+    h('h2', { id: 'farmer-home-greeting' }, `Chào ${ctx.user.name}`),
+    h('p', { class: 'small muted' }, `Tổng diện tích: ${formatAreaM2(totalM2)}.`),
+    h('dl', { class: 'farmer-home__counts' },
+      h('div', null, h('dt', null, 'Thửa đã khai báo'), h('dd', { class: 'num' }, fmt.num(fields.length, 0))),
+      h('div', null, h('dt', null, 'Đơn đang theo dõi'), h('dd', { class: 'num' }, fmt.num(running.length, 0)))));
+  const nodes = [intro];
 
   if (!fields.length) {
     nodes.push(ui.empty({
@@ -703,7 +707,6 @@ async function homeScreen(ctx) {
     }));
   } else if (!cur) {
     nodes.push(
-      h('p', null, 'Bạn có ', h('strong', null, `${fields.length} thửa`), `, tổng ${formatAreaM2(totalM2)}. Chưa có đơn nào.`),
       ui.empty({
         icon: 'clipboard-text',
         title: 'Chưa có đơn đặt dịch vụ',
@@ -712,12 +715,26 @@ async function homeScreen(ctx) {
       }),
     );
   } else {
+    const detailHref = fUrl('F-07', { id: cur.id });
+    const field = fields.find((item) => item.id === cur.fieldId) || cur.field;
     const step = nextStep(cur, curDetails);
-    if (step) nodes.push(nextBlock(ctx, step));
-    nodes.push(h('p', null, 'Bạn có ', h('strong', null, `${fields.length} thửa`), `, tổng ${formatAreaM2(totalM2)}. `, running.length ? `${running.length} đơn đang theo dõi.` : 'Chưa có đơn đang theo dõi.'));
+    const next = nextBlock(ctx, step);
+    if (next && step.mine) nodes.push(next);
+    if (cur.state !== 'CANCELLED' && field) {
+      nodes.push(h('section', { class: 'farmer-home__field stack-sm', 'aria-labelledby': 'farmer-home-field' },
+        h('h2', { id: 'farmer-home-field' }, 'Thửa đang đặt gặt'),
+        h('a', { class: 'farmer-home__plot', href: detailHref },
+          h('span', null, h('strong', null, field.name),
+            field.locality ? h('span', { class: 'small muted' }, field.locality) : null),
+          h('span', { class: 'num' }, fmt.area(field.areaM2 / 10000, mem.congM2)),
+          ui.icon('caret-right'))));
+    }
+    nodes.push(h('div', { class: 'farmer-home__book' },
+      ui.button({ label: 'Đặt dịch vụ gặt mới', kind: 'primary', size: 'lg', block: true, href: fUrl('F-05'), icon: 'plus' })));
+    if (next && !step.mine) nodes.push(next);
     nodes.push(ui.card({
       title: cur.state === 'CANCELLED' ? 'Đơn gần nhất' : 'Đơn đang theo dõi',
-      actions: ui.button({ label: 'Chi tiết', kind: 'ghost', size: 'sm', href: fUrl('F-07', { id: cur.id }) }),
+      actions: ui.button({ label: 'Chi tiết', kind: 'ghost', size: 'sm', href: detailHref }),
       body: h('div', { class: 'stack' },
         orderHead(cur),
         ui.stepper(stepKey(cur, curDetails)),
