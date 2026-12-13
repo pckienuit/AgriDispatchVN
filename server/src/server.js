@@ -10,7 +10,7 @@ try {
   const config = readBookingConfig();
   const pool = createPool(config.databaseUrl, { min: BOOKING_POOL_MIN });
   const poolReadiness = createPoolReadiness(pool);
-  const server = createApp({ pool, accountServiceUrl: config.accountServiceUrl, internalServiceToken: config.internalServiceToken, trustedProxyHops: config.trustedProxyHops, trustedProxyCidrs: config.trustedProxyCidrs, allowedOrigin: config.allowedOrigin, servicesCacheMs: config.servicesCacheMs, depositExpiryHours: config.depositExpiryHours, buildSha:process.env.BUILD_SHA ?? 'development', evidenceStore:configuredEvidenceStore(process.env), isReady: () => poolReadiness.isReady(), isAdmitted: () => poolReadiness.isAdmitted() }).listen(config.port, '0.0.0.0');
+  const server = createApp({ pool, accountServiceUrl: config.accountServiceUrl, internalServiceToken: config.internalServiceToken, trustedProxyHops: config.trustedProxyHops, trustedProxyCidrs: config.trustedProxyCidrs, allowedOrigin: config.allowedOrigin, servicesCacheMs: config.servicesCacheMs, depositExpiryHours: config.depositExpiryHours, buildSha:process.env.BUILD_SHA ?? 'development', evidenceStore:configuredEvidenceStore(process.env), isReady: () => poolReadiness.isReady(), isAdmitted: () => poolReadiness.isAdmitted(), readinessSnapshot: () => poolReadiness.snapshot }).listen(config.port, '0.0.0.0');
   server.once('listening', () => {
     console.log(`Listening on port ${config.port}`);
     void poolReadiness.startWarm();

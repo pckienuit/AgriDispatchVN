@@ -322,5 +322,8 @@ export function createPoolReadiness(pool, { target = pool.options?.min ?? 0, con
     get ready() { return ready && !stopped; },
     get admitted() { return admitted && !stopped; },
     get warming() { return inFlight !== null; },
+    get snapshot() {
+      return { established: tracker.count(), target, admitted: admitted && !stopped, warming: inFlight !== null };
+    },
   };
 }

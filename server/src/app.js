@@ -1,6 +1,7 @@
 import express from 'express';
 import { rejectNullBytes } from './reject-null-bytes.js';
 import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
 import { createCatalogRouter } from './catalog.js';
 import { createFieldDetailsRouter } from './field-details.js';
 import { createAccountAuth } from './service-auth.js';
@@ -58,7 +59,18 @@ function resolveOrigin({ allowedOrigin, publicAppOrigin }) {
   return parsePublicAppOrigin(process.env);
 }
 
-export function createApp({ pool, accountServiceUrl, internalServiceToken, trustedProxyHops = 0, trustedProxyCidrs = null, allowedOrigin, publicAppOrigin, buildSha = 'development', log, evidenceStore = null, servicesCacheMs = 0, depositExpiryHours, isReady = () => true, isAdmitted = isReady }) {
+function readReadyPool(readinessSnapshot) {
+  try {
+    const state = readinessSnapshot?.();
+    if (!state) return null;
+    const { established, target, admitted, warming } = state;
+    if (!Number.isSafeInteger(established) || established < 0 || !Number.isSafeInteger(target) || target < 0
+      || typeof admitted !== 'boolean' || typeof warming !== 'boolean') return null;
+    return { established, target, admitted, warming };
+  } catch { return null; }
+}
+
+export function createApp({ pool, accountServiceUrl, internalServiceToken, trustedProxyHops = 0, trustedProxyCidrs = null, allowedOrigin, publicAppOrigin, buildSha = 'development', log = entry => console.info(JSON.stringify(entry)), evidenceStore = null, servicesCacheMs = 0, depositExpiryHours, isReady = () => true, isAdmitted = isReady, readinessSnapshot }) {
   const resolvedAllowedOrigin = resolveOrigin({ allowedOrigin, publicAppOrigin });
   const app = express();
   app.disable('x-powered-by');
@@ -69,17 +81,36 @@ export function createApp({ pool, accountServiceUrl, internalServiceToken, trust
   app.get('/health', (req, res) => res.set('Cache-Control', 'no-store').json({ status: 'ok' }));
   app.get('/ready', async (req, res) => {
     res.set('Cache-Control', 'no-store');
+    let stage = 'gate_before';
+    let started = performance.now();
+    const stageMs = {};
+    const enter = nextStage => {
+      const now = performance.now();
+      stageMs[stage] = now - started;
+      started = now;
+      stage = nextStage;
+    };
     try {
       if (!isReady()) throw new Error('Pool not ready');
+      enter('select');
       await pool.query('SELECT 1');
       if (accountServiceUrl) {
+        enter('account');
         const identity = await fetch(new URL('/ready', accountServiceUrl), { redirect: 'error', signal: AbortSignal.timeout(2000) });
         await identity.body?.cancel();
         if (identity.status !== 200) throw new Error('Identity dependency unavailable');
       }
+      enter('gate_after');
       if (!isReady()) throw new Error('Pool not ready');
+      stage = null;
       res.json({ status: 'ready' });
     } catch {
+      if (stage !== null) {
+        try {
+          stageMs[stage] = performance.now() - started;
+          log({ event: 'booking_ready_failure', buildSha, stage, stageMs, pool: readReadyPool(readinessSnapshot) });
+        } catch { /* The diagnostic sink must not prevent the original 503. */ }
+      }
       res.status(503).json({ status: 'unavailable' });
     }
   });
