@@ -123,6 +123,18 @@ function listenControllablePgWire({ onStartup, onSimpleQuery } = {}) {
   });
 }
 
+function holdReplacements(pool, count) {
+  const gate = Promise.withResolvers();
+  const removed = Promise.withResolvers();
+  pool.options.onConnect = () => gate.promise;
+  const onRemove = () => { if (--count === 0) removed.resolve(); };
+  pool.on('remove', onRemove);
+  return {
+    removed: removed.promise,
+    release: () => { gate.resolve(); pool.off('remove', onRemove); },
+  };
+}
+
 async function listenHttp(t, app) {
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -645,7 +657,9 @@ test('evicting 9 of 10 connections invalidates /ready to 503 until replaced whil
 
   const pool = createPool(wire.url, { min: 10, max: 10 });
   const cleanupClients = [];
+  let eviction;
   t.after(async () => {
+    eviction?.release();
     for (const c of cleanupClients) {
       try { c.release(); } catch { /* already released */ }
     }
@@ -677,6 +691,7 @@ test('evicting 9 of 10 connections invalidates /ready to 503 until replaced whil
   assert.equal(readiness.ready, true);
   assert.equal((await fetch(`${url}/ready`)).status, 200);
 
+  eviction = holdReplacements(pool, 9);
   // Evict the 9 idle connections on the wire while keeping listenClient's socket intact
   const listenSocket = listenClient.connection.stream;
   let evicted = 0;
@@ -687,12 +702,13 @@ test('evicting 9 of 10 connections invalidates /ready to 503 until replaced whil
     }
   }
   assert.equal(evicted, 9);
-  while (pool.totalCount > 1) await delay(5);
+  await eviction.removed;
 
   assert.equal(readiness.ready, false);
   assert.equal((await fetch(`${url}/ready`)).status, 503);
 
-  // Subsequent /ready polls drive bounded single-flight re-warm back to 10
+  eviction.release();
+  // Probe until automatic refill completes.
   let readyStatus = 0;
   for (let i = 0; i < 60; i += 1) {
     readyStatus = (await fetch(`${url}/ready`)).status;
@@ -741,7 +757,9 @@ test('in-flight /ready rechecks pool readiness after identity await and returns 
 
   const pool = createPool(wire.url, { min: 10, max: 10 });
   let held = null;
+  let eviction;
   t.after(async () => {
+    eviction?.release();
     try { held?.release(); } catch { /* already released */ }
     if (!pool.ended) await pool.end();
   });
@@ -766,17 +784,19 @@ test('in-flight /ready rechecks pool readiness after identity await and returns 
   holdIdentity = true;
   const inFlightReady = fetch(`${url}/ready`);
   await identityReached;
+  eviction = holdReplacements(pool, 9);
 
   for (const s of sockets) {
     if (s.remotePort !== heldSocket.localPort && !s.destroyed) s.destroy();
   }
-  while (pool.totalCount > 1 || readiness.ready) await delay(5);
+  await eviction.removed;
 
   releaseIdentity();
   const res = await inFlightReady;
   assert.equal(res.status, 503);
   assert.deepEqual(await res.json(), { status: 'unavailable' });
 
+  eviction.release();
   holdIdentity = false;
   let recovered = 0;
   for (let i = 0; i < 60; i += 1) {
@@ -789,9 +809,219 @@ test('in-flight /ready rechecks pool readiness after identity await and returns 
   held.release();
 });
 
+test('admitted pool replaces a client released with error without a readiness probe', { timeout: 5000 }, async (t) => {
+  let seen = 0;
+  const wire = await listenControllablePgWire({ onStartup: () => { seen += 1; } });
+  t.after(() => wire.close());
+  const pool = createPool(wire.url, { min: 10 });
+  const readiness = createPoolReadiness(pool);
+  t.after(async () => { await readiness.stop(); await pool.end(); });
+
+  assert.equal(readiness.isAdmitted(), false);
+  assert.equal(pool.totalCount, 0);
+  await readiness.startWarm();
+  assert.equal(seen, 10);
+  (await pool.connect()).release(true);
+  assert.equal(readiness.ready, false);
+  assert.equal(readiness.isAdmitted(), true);
+  for (let i = 0; i < 100 && !readiness.ready; i += 1) await delay(5);
+  assert.equal(seen, 11, 'missing background dial at 9/10 without /ready');
+  assert.equal(readiness.ready, true);
+  assert.equal(pool.idleCount, 10);
+});
+
+test('/ready recovers immediately when a foreground handshake fills the last slot', { timeout: 5000 }, async (t) => {
+  const started = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  let dials = 0;
+  const wire = await listenControllablePgWire({ onStartup: () => {
+    if (++dials <= 10) return;
+    started.resolve();
+    return gate.promise;
+  } });
+  t.after(() => wire.close());
+  const pool = createPool(wire.url, { min: 10 });
+  const readiness = createPoolReadiness(pool, { retryCooldownMs: 30000 });
+  const held = [];
+  let foreground;
+  t.after(async () => {
+    gate.resolve();
+    for (const client of held) client.release();
+    await foreground?.catch(() => {});
+    await readiness.stop();
+    await pool.end();
+  });
+  const url = await listenHttp(t, createApp({ pool, isReady: readiness.isReady, isAdmitted: readiness.isAdmitted }));
+  await readiness.startWarm();
+  assert.equal((await fetch(`${url}/ready`)).status, 200);
+
+  for (let i = 0; i < 10; i += 1) held.push(await pool.connect());
+  held.pop().release(true);
+  foreground = pool.query('SELECT 1');
+  foreground.catch(() => {});
+  await started.promise;
+  assert.equal(pool.totalCount, 10, 'foreground must reserve the last slot before refill');
+  assert.equal((await fetch(`${url}/ready`)).status, 503);
+  assert.equal(readiness.isAdmitted(), true);
+  for (const client of held.splice(0)) client.release();
+  assert.equal(pool.idleCount, 9);
+
+  gate.resolve();
+  await foreground;
+  assert.equal(pool.idleCount, 10);
+  assert.equal(dials, 11, 'only the foreground replacement should dial');
+  assert.equal((await fetch(`${url}/ready`)).status, 200, 'no cooldown when no refill dial failed');
+});
+
+test('a successful admitted refill schedules another batch after a second eviction', { timeout: 5000 }, async (t) => {
+  const started = Promise.withResolvers();
+  const firstRefill = Promise.withResolvers();
+  const secondRefill = Promise.withResolvers();
+  let dials = 0;
+  const wire = await listenControllablePgWire({ onStartup: () => {
+    if (++dials === 11) {
+      started.resolve();
+      return firstRefill.promise;
+    }
+    if (dials === 12) return secondRefill.promise;
+  } });
+  t.after(() => wire.close());
+  const pool = createPool(wire.url, { min: 10 });
+  const readiness = createPoolReadiness(pool, { retryCooldownMs: 30000 });
+  t.after(async () => {
+    firstRefill.resolve();
+    secondRefill.resolve();
+    await readiness.stop();
+    await pool.end();
+  });
+
+  await readiness.startWarm();
+  (await pool.connect()).release(true);
+  await started.promise;
+  assert.equal(dials, 11);
+  assert.equal(pool.idleCount, 9);
+  (await pool.connect()).release(true);
+  assert.equal(pool.idleCount, 8);
+  firstRefill.resolve();
+
+  // No /ready probe or foreground checkout should be needed to make progress.
+  for (let i = 0; i < 100 && dials < 12; i += 1) await delay(5);
+  assert.equal(dials, 12, 'successful refill must not apply dial-error cooldown');
+  assert.equal(pool.idleCount, 9);
+  assert.equal(readiness.ready, false);
+  assert.equal(readiness.admitted, true);
+  secondRefill.resolve();
+  for (let i = 0; i < 100 && !readiness.ready; i += 1) await delay(5);
+  assert.equal(readiness.ready, true);
+  assert.equal(pool.idleCount, 10);
+  assert.equal(dials, 12);
+});
+
+test('successful dials that close before release retry at a bounded pace', { timeout: 5000 }, async (t) => {
+  let dials = 0;
+  const wire = await listenControllablePgWire({ onStartup: () => { dials += 1; } });
+  t.after(() => wire.close());
+  const pool = createPool(wire.url, { min: 10 });
+  const readiness = createPoolReadiness(pool, { retryCooldownMs: 30000 });
+  t.after(async () => { await readiness.stop(); await pool.end(); });
+  await readiness.startWarm();
+
+  const closeOnConnect = (client) => { void client.end(); };
+  pool.on('connect', closeOnConnect);
+  (await pool.connect()).release(true);
+  await delay(350);
+  assert.ok(dials >= 12 && dials <= 15, `expected paced retry, saw ${dials - 10} dials`);
+  assert.equal(readiness.ready, false);
+  assert.equal(readiness.admitted, true);
+
+  pool.off('connect', closeOnConnect);
+  for (let i = 0; i < 100 && !readiness.ready; i += 1) await delay(5);
+  assert.equal(readiness.ready, true);
+  assert.equal(pool.idleCount, 10);
+});
+
+test('stop cancels a pending admitted refill', { timeout: 5000 }, async (t) => {
+  let seen = 0;
+  const wire = await listenControllablePgWire({ onStartup: () => { seen += 1; } });
+  t.after(() => wire.close());
+  const pool = createPool(wire.url, { min: 10 });
+  const readiness = createPoolReadiness(pool);
+  await readiness.startWarm();
+  (await pool.connect()).release(true);
+  await readiness.stop();
+  await delay(20);
+  assert.equal(seen, 10);
+  assert.equal(readiness.warming, false);
+  assert.equal(readiness.ready, false);
+  await pool.end();
+  assert.equal(pool.waitingCount, 0);
+});
+
+test('stop drains a stalled admitted refill within the driver timeout', { timeout: 6500 }, async (t) => {
+  const stalled = Promise.withResolvers();
+  let seen = 0;
+  const wire = await listenControllablePgWire({ onStartup: () => {
+    if (++seen <= 10) return;
+    stalled.resolve();
+    return new Promise(() => {});
+  } });
+  t.after(() => wire.close());
+  const pool = createPool(wire.url, { min: 10 });
+  const readiness = createPoolReadiness(pool);
+  await readiness.startWarm();
+  (await pool.connect()).release(true);
+  await stalled.promise;
+  assert.equal(readiness.warming, true);
+  assert.equal(readiness.isReady(), false);
+  const start = Date.now();
+  await readiness.stop();
+  assert.ok(Date.now() - start < pool.options.connectionTimeoutMillis + 500);
+  await pool.end();
+  await delay(20);
+  assert.equal(seen, 11);
+  assert.equal(pool.totalCount, 0);
+  assert.equal(pool.waitingCount, 0);
+  assert.equal(wire.openSocketCount(), 0);
+});
+
+test('admitted refill retries after cooldown without a probe', { timeout: 5000 }, async (t) => {
+  const cooldownMs = 160;
+  const dialTimes = [];
+  const wire = await listenControllablePgWire({
+    onStartup: () => {
+      dialTimes.push(Date.now());
+      return dialTimes.length !== 11;
+    },
+  });
+  t.after(() => wire.close());
+  const pool = createPool(wire.url, { min: 10 });
+  const readiness = createPoolReadiness(pool, { retryCooldownMs: cooldownMs });
+  t.after(async () => { await readiness.stop(); await pool.end(); });
+  await readiness.startWarm();
+  (await pool.connect()).release(true);
+  for (let i = 0; i < 100 && dialTimes.length < 11; i += 1) await delay(5);
+  assert.equal(dialTimes.length, 11);
+  assert.equal(readiness.ready, false);
+  for (let i = 0; i < 160 && !readiness.ready; i += 1) await delay(5);
+  assert.ok(dialTimes.length >= 12, 'missing automatic retry after failed refill');
+  assert.ok(dialTimes[11] - dialTimes[10] >= cooldownMs);
+  assert.equal(readiness.ready, true);
+  assert.equal(pool.idleCount, 10);
+});
+
 test('mounted SSE last-unsubscribe keeps booking API 200 once startup admission latches while /ready recovers to 10 and stop closes admission', { timeout: 15000 }, async (t) => {
   let listenSeen = 0;
+  let dials = 0;
+  let releaseReplacement;
+  let signalReplacement;
+  const replacementGate = new Promise((resolve) => { releaseReplacement = resolve; });
+  const replacementStarted = new Promise((resolve) => { signalReplacement = resolve; });
   const wire = await listenControllablePgWire({
+    onStartup: () => {
+      if (++dials <= 10) return;
+      signalReplacement();
+      return replacementGate;
+    },
     onSimpleQuery: (sql) => {
       if (sql.includes('LISTEN dispatch_user_notifications')) listenSeen += 1;
     },
@@ -856,21 +1086,28 @@ test('mounted SSE last-unsubscribe keeps booking API 200 once startup admission 
   while (listenSeen < 1) await delay(5);
 
   // Close the last SSE stream -> shared listener calls client.release(true)
+  const discarded = new Promise((resolve) => {
+    const onRelease = (err) => {
+      if (err !== true) return;
+      pool.off('release', onRelease);
+      globalThis.queueMicrotask(() => resolve(pool.totalCount));
+    };
+    pool.on('release', onRelease);
+  });
   await reader.cancel().catch(() => {});
   ac.abort();
-  while (pool.totalCount > 9 || readiness.ready) await delay(5);
-  assert.equal(pool.totalCount, 9);
+  assert.equal(await discarded, 9);
   assert.equal(readiness.ready, false);
   assert.equal(readiness.admitted, true);
   assert.equal(readiness.isAdmitted(), true);
 
-  // Booking API MUST remain 200 with 9 healthy connections (no global blackout)
-  const servicesAfterClose = await fetch(`${url}/api/services`);
+  // Replacement must start without /ready; while blocked, foreground API still uses healthy clients.
+  assert.equal(await Promise.race([replacementStarted.then(() => true), delay(1000, false)]), true);
+  const servicesAfterClose = await fetch(`${url}/api/services`, { signal: globalThis.AbortSignal.timeout(1000) });
   assert.equal(servicesAfterClose.status, 200);
   assert.deepEqual(await servicesAfterClose.json(), { items: [], limit: 20, offset: 0 });
-
-  // /ready still reports 503 until pool recovers back to 10 connections
   assert.equal((await fetch(`${url}/ready`)).status, 503);
+  releaseReplacement();
   let recovered = 0;
   for (let i = 0; i < 60; i += 1) {
     recovered = (await fetch(`${url}/ready`)).status;
