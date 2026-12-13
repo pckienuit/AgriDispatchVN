@@ -254,7 +254,20 @@ async function runAt(width) {
     assert.equal(api1.items[0].locality, locality);
   });
 
+  async function revealFieldActions() {
+    const toggle = `.farmer-fields__toggle[aria-controls="field-actions-${field.id}"]`;
+    const details = `#field-actions-${field.id}`;
+    if (width === 390) {
+      assert.ok(await browser.ev(`document.querySelector('${toggle}').checkVisibility()`));
+      assert.equal(await browser.ev(`document.querySelector('${details}').checkVisibility()`), false);
+      await browser.click(toggle);
+      assert.equal(await browser.ev(`document.querySelector('${toggle}').getAttribute('aria-expanded')`), 'true');
+    }
+    assert.ok(await browser.ev(`document.querySelector('${details}').checkVisibility()`), 'field actions not visible');
+  }
+
   await check(`${w} F-02 card: name, locality, m2 and ha/cong from stored area, F-04 and F-05 links`, async () => {
+    await revealFieldActions();
     const text = await mainText();
     assert.ok(text.includes(fieldName) && text.includes(locality), 'name or locality missing');
     assert.ok(text.includes(`${fmtNum(AREA_M2)} m²`), 'm² text missing');
@@ -333,6 +346,7 @@ async function runAt(width) {
   await check(`${w} F-02 active: order link to latest booking F-07`, async () => {
     await browser.hash('#/nong-dan/F-02');
     await waitLink(`#/nong-dan/F-07?id=${latest}`, 'Xem đơn');
+    await revealFieldActions();
     assert.ok(!(await mainText()).includes('Chưa có đơn'), 'no-order badge still shown');
   });
   await browser.shot(join(SHOTS, `${width}-f02-active.png`));

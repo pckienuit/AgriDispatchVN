@@ -2,7 +2,7 @@
 // only allows scripts from this origin; it loads on first use so screens without a map never fetch tiles.
 import { AREA_UNITS, measurePolygon } from '../../gis-geometry.js';
 import { ui } from '../kit/ui.js';
-import { formatPoint, nudgePoint, parseVertices } from './field-boundary.js';
+import { boundaryPreview, formatPoint, nudgePoint, parseVertices } from './field-boundary.js';
 
 const { h } = ui;
 const MAX_VERTICES = 100;
@@ -75,6 +75,7 @@ export function loadLeaflet() {
 
 // o: { points: [[lng, lat]], satelliteVerified?: boolean, onChange(points, measure) }. Points stay in GeoJSON order [lng, lat], 7 decimals.
 export function fieldMap(o = {}) {
+  if (o.readOnly) return { el: boundaryPreview(o.points) };
   const satAllowed = o.satelliteVerified === true;
   const state = {
     points: (o.points || []).map(([lng, lat]) => [lng, lat]),
@@ -291,14 +292,14 @@ export function fieldMap(o = {}) {
   changed();
 
   const el = h('div', { class: 'field-map farmer-map stack-sm' },
-    layerBox,
     loadBox,
-    tileWarn,
     canvas,
-    help,
     status,
     live,
-    h('div', { class: 'btn-row' }, removeSelected, removeLast, clearAll),
+    h('div', { class: 'btn-row field-map__tools' }, removeSelected, removeLast, clearAll),
+    tileWarn,
+    layerBox,
+    help,
     h('details', { class: 'field-map__text' },
       h('summary', null, 'Xem hoặc nhập tọa độ bằng chữ'),
       ui.field({ label: 'Tọa độ các đỉnh', input: text,

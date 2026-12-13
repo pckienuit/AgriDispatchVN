@@ -301,6 +301,59 @@ try {
     assert.ok(tabs.labels.every((l) => l.w >= 44 && l.h >= 44), `operator tap targets too small at ${width}px`);
   }
 
+  // Compact role header keeps one H1, real destinations, and keyboard access on resize.
+  await browser.viewport(390, 844, true);
+  await browser.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await browser.ev(`(async()=>{
+    const ui=window.__ui;
+    ui.dispose();
+    const {navFor}=await import('/v2/app/routes.js');
+    const tabs=navFor('nong-dan','F-02',new Set(['F-01','F-02','F-07','C-02']));
+    const account=ui.button({href:'#/nong-dan/C-02',icon:'user',ariaLabel:'Tài khoản'});
+    account.classList.add('shell-account');
+    document.querySelector('#app').replaceChildren(ui.deskFrame({
+      size:'mobile',title:'Thửa ruộng',compactHeader:true,nav:tabs,isRoot:true,who:account,
+      notif:ui.unreadBell({count:2,href:'#/nong-dan/C-03'}),body:ui.h('p',null,'2 thửa, tổng 4,2 ha.'),
+    }));
+    await document.fonts.ready;
+    document.querySelector('h1').focus();
+  })()`);
+  assert.equal(await browser.ev("document.querySelectorAll('h1').length"), 1);
+  assert.equal(await browser.ev("document.activeElement.closest('header')?.classList.contains('topbar')"), true,
+    '390px F-02 heading belongs to title bar');
+  const key = async (name, vk, modifiers = 0) => {
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await browser.send('Input.dispatchKeyEvent', { type: name === 'Enter' && type === 'rawKeyDown' ? 'keyDown' : type,
+        key: name, code: name, windowsVirtualKeyCode: vk, modifiers,
+        text: name === 'Enter' && type === 'rawKeyDown' ? '\r' : undefined });
+    }
+  };
+  await key('Tab', 9);
+  assert.equal(await browser.ev("document.activeElement.getAttribute('popovertarget')"), 'compact-header-links');
+  assert.equal(await browser.ev("getComputedStyle(document.activeElement).outlineWidth"), '3px');
+  await key('Enter', 13);
+  assert.ok(await browser.ev("document.querySelector('#compact-header-links').matches(':popover-open')"));
+  await key('Tab', 9);
+  assert.equal(await browser.ev("document.activeElement.getAttribute('href')"), '/landing/');
+  await key('Tab', 9);
+  assert.equal(await browser.ev("document.activeElement.getAttribute('href')"), '#/nong-dan/C-02');
+  await key('Tab', 9, 8);
+  assert.equal(await browser.ev("document.activeElement.getAttribute('href')"), '/landing/');
+  await key('Escape', 27);
+  assert.equal(await browser.ev("document.activeElement.getAttribute('popovertarget')"), 'compact-header-links');
+  await key('Tab', 9);
+  assert.equal(await browser.ev("document.activeElement.getAttribute('aria-label')"), 'Thông báo, 2 chưa đọc');
+  assert.equal(await browser.ev("document.activeElement.getAttribute('href')"), '#/nong-dan/C-03');
+  assert.equal(await browser.ev("getComputedStyle(document.activeElement).transitionDuration"), '0s');
+  await browser.viewport(1440, 900, false);
+  await browser.waitFor("document.querySelector('.topbar .brand').checkVisibility()");
+  assert.ok(await browser.ev("document.activeElement.matches('.shell-notif') && !document.querySelector('h1').closest('header')"));
+  assert.equal(await browser.ev("document.querySelector('.topbar').getBoundingClientRect().height"), 70);
+  await browser.viewport(390, 844, true);
+  await browser.waitFor("document.querySelector('h1').closest('header')");
+  assert.ok(await browser.ev("document.activeElement.matches('.shell-notif') && document.querySelector('.tabbar [aria-current=page]').textContent === 'Thửa ruộng'"));
+  await browser.shot(join(shotsDir, 'compact-header-390-keyboard.png'));
+
   // htx-member button min-height must be 32px
   const memberBtnMinH = await browser.ev(`(()=>{
     const el = document.createElement('div');

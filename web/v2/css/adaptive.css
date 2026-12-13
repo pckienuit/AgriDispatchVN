@@ -46,6 +46,33 @@
   .tabbar__in { padding-bottom: env(safe-area-inset-bottom); }
 }
 
+/* F/O: tiêu đề thay logo ở thanh trên; thứ tự DOM giữ nguyên khi dùng Tab. */
+@media (max-width: 760px) {
+  .app--desk .topbar__in:has(> .mbar) { width: calc(100% - 2 * var(--sp-4)); gap: var(--sp-1); }
+  .topbar__in > .mbar { flex: 1; width: auto; padding: 0; margin: 0; gap: var(--sp-1); }
+  .topbar__in > .mbar h1 { font-size: var(--t-18); font-weight: 700; }
+  .topbar__in > .mbar .btn,
+  .mbar + .topbar__notif .btn { padding-inline: var(--sp-2); }
+  .topbar__in > .mbar > .btn .ph { font-size: var(--t-24); }
+  .topbar:has(.topbar__in > .mbar) ~ main { padding-top: var(--sp-4); }
+  #compact-header-links {
+    inset: 60px var(--sp-4) auto auto;
+    width: max-content;
+    max-width: calc(100% - 2 * var(--sp-4));
+    margin: 0;
+    padding: var(--sp-2);
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line-ctl);
+    border-radius: var(--r-ctl);
+  }
+  @supports (position-area: bottom span-left) {
+    #compact-header-links { inset: auto; position-area: bottom span-left; }
+  }
+  #compact-header-links .brand,
+  #compact-header-links .shell-account { width: 100%; justify-content: flex-start; padding-inline: var(--sp-2); }
+}
+
 /* 2. Nút Thêm và Bảng trượt đáy */
 .tabbar__more {
   background: transparent;

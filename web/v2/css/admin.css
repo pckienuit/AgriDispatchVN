@@ -10,18 +10,107 @@
 .admin-split--params { grid-template-columns: minmax(260px, 3fr) minmax(0, 9fr); }
 @media (max-width: 1100px) { .admin-split, .admin-split--wide, .admin-split--params, .admin-split--case { grid-template-columns: minmax(0, 1fr); } .admin-sticky { position: static; } .admin-span2 { grid-column: auto; } }
 
-/* A-01: dùng lề của topbar và ưu tiên chiều rộng cho hàng chờ. */
+/* A-02: only the existing territory fields; scope via active route, not shared form classes. */
+.app--desk:has(.nav a[href="#/quan-tri/A-02"][aria-current="page"]) #main .field {
+  min-width: 0;
+}
+
+.admin-role-list__labels { display: none; }
+.admin-queue-meta { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.admin-queue-link {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  width: fit-content;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+.admin-moderation tr:has(.admin-queue-link[aria-current="true"]) { background: var(--accent-weak); }
+@media (max-width: 760px) {
+  /* ponytail: keep the detail near the queue on phones even with a full result page. */
+  .admin-moderation .table-wrap { max-height: max(15rem, 38dvh); overflow-y: auto; }
+}
+.admin-report-actions { border-top: 1px solid var(--line); padding-top: var(--sp-3); }
+.admin-compliance .table-wrap { border-inline: 0; border-bottom: 0; border-radius: 0; }
+.admin-settings-panels > .card + .card { margin-top: var(--gap); }
+.admin-case-panels > .stack { margin-top: var(--gap); }
+
 @media (min-width: 1101px) {
-  #main.wrap:has(.admin-role-queue) {
+  #main.wrap:has(.admin-screen),
+  .app--desk:has(.nav a[href="#/quan-tri/A-02"][aria-current="page"]) #main.wrap {
     width: min(100% - 2 * clamp(20px, 4.583vw, 66px), 1308px);
     max-width: none;
     padding-inline: 0;
   }
-  .admin-role-queue .admin-split {
+  .admin-screen > :first-child:has(h1),
+  .app--desk:has(.nav a[href="#/quan-tri/A-02"][aria-current="page"]) #main .row--top:has(h1) {
+    --fs-h1: 30px;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: var(--sp-3);
+  }
+  .admin-role-queue .admin-split,
+  .admin-moderation .admin-split {
     grid-template-columns: minmax(0, 203fr) minmax(0, 115fr);
     gap: clamp(16px, 2.5vw, 36px);
   }
-  .admin-role-queue .admin-sticky { position: static; }
+  .admin-role-queue .admin-sticky,
+  .admin-settings .service-mgmt .admin-sticky { position: static; }
+  .admin-settings .service-mgmt__active { grid-template-columns: minmax(0, 1fr); }
+
+  .admin-role-list__labels,
+  .admin-role-list > .pick,
+  .admin-role-list .pick__content,
+  .admin-role-list .admin-queue-meta { display: grid; gap: 4px 12px; align-items: center; }
+  .admin-role-list > .pick { grid-template-columns: 20px minmax(0, 1fr) minmax(96px, auto); }
+  .admin-role-list__labels,
+  .admin-role-list .pick__content { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
+  .admin-role-list__labels {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(96px, auto);
+    padding: 8px 12px 8px 43px;
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+    background: var(--surface-2);
+    border-radius: var(--r-tag);
+  }
+  .admin-role-list .pick__meta { min-width: 0; grid-column: span 2; }
+  .admin-role-list .admin-queue-meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-role-list > .pick { margin-top: 4px; }
+
+  .admin-disputes .admin-split { grid-template-columns: minmax(270px, 1fr) minmax(0, 3fr); }
+  .admin-disputes .admin-split .kv { grid-template-columns: minmax(0, 38%) minmax(0, 1fr); }
+  .admin-settings-panels,
+  .admin-case-panels {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--gap);
+    align-items: start;
+  }
+  .admin-settings-panels > .card + .card,
+  .admin-case-panels > .stack { margin-top: 0; }
+  .admin-settings .param-read { grid-template-columns: minmax(0, 1fr) minmax(0, auto); }
+  .admin-settings .param-read dt { overflow-wrap: anywhere; }
+  .admin-settings .param-read dd { max-width: 26ch; }
+  .admin-compliance .table :is(th, td) { padding-block: var(--sp-3); }
+
+  .app--desk:has(.nav a[href="#/quan-tri/A-02"][aria-current="page"]) #main .stack:has(> .card form select[name="coop"]) {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    align-items: start;
+  }
+  .app--desk:has(.nav a[href="#/quan-tri/A-02"][aria-current="page"]) #main .stack:has(> .card form select[name="coop"]) > :not(.card) {
+    grid-column: 1 / -1;
+  }
+  .app--desk:has(.nav a[href="#/quan-tri/A-02"][aria-current="page"]) #main form:has(select[name="coop"]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .app--desk:has(.nav a[href="#/quan-tri/A-02"][aria-current="page"]) #main form:has(select[name="coop"]) > :is(:not(.field), .field:has(select[name="coop"])) {
+    grid-column: 1 / -1;
+  }
 }
 
 /* Danh sách kiểm tra tự động */

@@ -8,6 +8,12 @@ import { bankAccountCard, bankAccountReminder, providerDepositList } from './dep
 import { renderServiceManagement } from './service-management.js';
 
 const h = ui.h;
+const providerPage = (name, ...children) => h('div', { class: `provider-page provider-page--${name} stack` }, ...children);
+function providerMetrics(rows) {
+  const summary = ui.summaryLine(rows);
+  summary.classList.add('provider-metrics');
+  return summary;
+}
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOCAL_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/;
 const VND_NONNEG_RE = /^(0|[1-9][0-9]{0,14})$/;
@@ -734,7 +740,7 @@ async function feed(ctx) {
 
   paintOpen();
   const hasSamplePrice = [...servicesById.values()].some((s) => s.dataLabel === 'synthetic' && packages.some((p) => p.serviceId === s.id));
-  return h('section', { class: 'provider-feed stack', 'aria-labelledby': 'provider-feed-title' },
+  return h('section', { class: 'provider-page provider-feed stack', 'aria-labelledby': 'provider-feed-title' },
     h('header', { class: 'provider-feed__head' },
       h('div', { class: 'stack-sm' }, h('h1', { id: 'provider-feed-title' }, 'Bảng tin gói việc'),
         h('p', { class: 'muted' }, 'Xem gói HTX đang mở và theo dõi gói việc của bạn.')),
@@ -742,7 +748,7 @@ async function feed(ctx) {
     h('div', { class: 'provider-feed__controls' },
       h('div', { class: 'btn-row provider-feed__scopes', role: 'group', 'aria-label': 'Trạng thái gói việc' }, scopes), filters),
     hasSamplePrice ? ui.note({ tone: 'warn', text: 'Giá có nhãn mô phỏng chỉ để tham khảo, không phải báo giá chính thức.' }) : null,
-    bankReminder,
+    bankReminder ? h('div', { class: 'provider-feed__bank' }, bankReminder) : null,
     resultCount,
     listWrap);
 }
@@ -811,9 +817,10 @@ async function packageDetail(ctx) {
   }
 
   const actions = [];
-  if (pkg.status === 'OPEN') {
-    actions.push(ui.button({ label: 'Nhận gói việc', icon: 'check', kind: 'primary', href: ctx.url('chu-may', 'P-03', { id: pkg.id }) }));
-  } else if (pkg.status === 'CLAIMED') {
+  const claimLink = pkg.status === 'OPEN' ? ui.button({
+    label: 'Nhận gói việc', icon: 'check', kind: 'primary', href: ctx.url('chu-may', 'P-03', { id: pkg.id }),
+  }) : null;
+  if (pkg.status === 'CLAIMED') {
     if (shiftForPkg) {
       actions.push(ui.button({ label: 'Xem ca máy', icon: 'tractor', kind: 'secondary', href: ctx.url('chu-may', 'P-06', { id: shiftForPkg.id }) }));
     }
@@ -961,59 +968,76 @@ async function packageDetail(ctx) {
     });
   }
 
-  return h('div', { class: 'stack' },
+  const page = providerPage('package',
     ui.screenHead({
       title: `Gói việc ${shortId(pkg.id)}`,
       sub: pkg.locality,
       actions: [ui.badge(...(PACKAGE_STATUS_BADGE[pkg.status] || [pkg.status, 'outline']))],
     }),
-    ui.summaryLine([
-      ['Số đơn', `${bookingIds.length} đơn`],
-      ['Dịch vụ', svc ? svc.name : shortId(pkg.serviceId)],
-      ['Giá mô phỏng', svc ? `${formatVnd(svc.pricePerHaVnd)}/ha` : 'Chưa rõ'],
+    bookingIds.length && (pkg.accessSummary?.narrowRoad || pkg.accessSummary?.lowBridgeLoad)
+      ? ui.note({ tone: 'warn', text: h('span', null, h('strong', null, 'Hạn chế xe fooc.'), ' Hỏi HTX về tuyến khác hoặc phương án trung chuyển trước khi nhận gói.') }) : null,
+    providerMetrics([
+      ['Số đơn', bookingIds.length],
+      ['Dịch vụ', svc?.name ?? shortId(pkg.serviceId)],
+      ['Khung thời gian', formatWindow(pkg.window?.startAt, pkg.window?.endAt)],
     ]),
-    ui.card({
-      title: 'Thông tin gói việc',
-      body: ui.kv([
-        ['Mã gói', h('span', { class: 'mono small' }, pkg.id)],
-        ['Trạng thái', ui.badge(...(PACKAGE_STATUS_BADGE[pkg.status] || [pkg.status, 'outline']))],
-        ['Địa phương', pkg.locality],
-        ['Dịch vụ', servicePriceNode(svc)],
-        ['Khung thời gian', formatWindow(pkg.window?.startAt, pkg.window?.endAt)],
-        ['Tạo lúc', formatDateTime(pkg.createdAt)],
-        shiftForPkg ? ['Ca máy', ui.link(`Ca ${shortId(shiftForPkg.id)} (${shiftForPkg.status})`, ctx.url('chu-may', 'P-06', { id: shiftForPkg.id }), 'caret-right')] : null,
-      ]),
-    }),
-    bookingIds.length && pkg.accessSummary ? ui.card({
-      title: 'Đường vào và đất ruộng',
-      subtitle: 'Tổng hợp theo đơn từ khai báo của nông dân. Kiểm tra thực địa trước khi chọn máy và đường vận chuyển.',
-      body: h('div', { class: 'stack-sm' },
-        pkg.accessSummary.narrowRoad || pkg.accessSummary.lowBridgeLoad
-          ? ui.note({ tone: 'warn', text: 'Hạn chế xe fooc. Hỏi HTX về tuyến khác hoặc phương án trung chuyển trước khi nhận gói.' }) : null,
-        ui.kv([
-          ['Đường dưới 3 m', `${pkg.accessSummary.narrowRoad} đơn`],
-          ['Cầu dưới 5 tấn', `${pkg.accessSummary.lowBridgeLoad} đơn`],
-          ['Đất sình lầy', `${pkg.accessSummary.boggySoil} đơn`],
-          ['Có bến ghe', `${pkg.accessSummary.boatDock} đơn`],
-          ['Chưa đủ thông tin', `${pkg.accessSummary.incomplete} đơn`],
-        ])),
-    }) : null,
-    ui.card({
-      title: `Các đơn trong gói (${bookingIds.length})`,
-      subtitle: 'Thông tin liên hệ chủ ruộng được giữ riêng tư ở bước bảng tin; khi nhận gói bạn xem nghiệm thu và thanh toán theo từng mã đơn.',
-      body: bookingIds.length
-        ? ui.list(bookingIds.map((bid, idx) => h('div', { class: 'row row--between' },
-          h('div', { class: 'stack-sm' },
-            h('strong', null, `Đơn #${idx + 1}`),
-            h('span', { class: 'small muted mono' }, bid)),
-          pkg.status === 'CLAIMED'
-            ? ui.button({ label: 'Nghiệm thu & Tiền', size: 'sm', kind: 'secondary', href: ctx.url('chu-may', 'P-07', { id: bid }) })
-            : null)))
-        : h('p', { class: 'muted' }, 'Gói chưa có đơn.'),
-    }),
+    h('div', { class: 'split provider-split' },
+      h('div', { class: 'stack' },
+        bookingIds.length && pkg.accessSummary ? ui.card({
+          title: 'Đường vào và đất ruộng',
+          subtitle: 'Tổng hợp theo đơn từ khai báo của nông dân. Kiểm tra thực địa trước khi chọn máy và đường vận chuyển.',
+          body: ui.kv([
+              ['Đường dưới 3 m', `${pkg.accessSummary.narrowRoad} đơn`],
+              ['Cầu dưới 5 tấn', `${pkg.accessSummary.lowBridgeLoad} đơn`],
+              ['Đất sình lầy', `${pkg.accessSummary.boggySoil} đơn`],
+              ['Có bến ghe', `${pkg.accessSummary.boatDock} đơn`],
+              ['Chưa đủ thông tin', `${pkg.accessSummary.incomplete} đơn`],
+          ]),
+        }) : null,
+        ui.card({
+          title: `Các đơn trong gói (${bookingIds.length})`,
+          subtitle: 'Thông tin liên hệ chủ ruộng được giữ riêng tư ở bước bảng tin; khi nhận gói bạn xem nghiệm thu và thanh toán theo từng mã đơn.',
+          body: bookingIds.length
+            ? ui.list(bookingIds.map((bid, idx) => h('div', { class: 'row row--between' },
+              h('div', { class: 'stack-sm' },
+                h('strong', null, `Đơn #${idx + 1}`),
+                h('span', { class: 'small muted mono' }, bid)),
+              pkg.status === 'CLAIMED'
+                ? ui.button({ label: 'Nghiệm thu & Tiền', size: 'sm', kind: 'secondary', href: ctx.url('chu-may', 'P-07', { id: bid }) })
+                : null)))
+            : h('p', { class: 'muted' }, 'Gói chưa có đơn.'),
+        })),
+        ui.card({
+          title: 'Thông tin gói việc',
+          body: h('div', { class: 'stack' }, ui.kv([
+            ['Mã gói', h('span', { class: 'mono small' }, pkg.id)],
+            ['Trạng thái', ui.badge(...(PACKAGE_STATUS_BADGE[pkg.status] || [pkg.status, 'outline']))],
+            ['Địa phương', pkg.locality],
+            ['Dịch vụ', servicePriceNode(svc)],
+            ['Khung thời gian', formatWindow(pkg.window?.startAt, pkg.window?.endAt)],
+            ['Tạo lúc', formatDateTime(pkg.createdAt)],
+            shiftForPkg ? ['Ca máy', ui.link(`Ca ${shortId(shiftForPkg.id)} (${shiftForPkg.status})`, ctx.url('chu-may', 'P-06', { id: shiftForPkg.id }), 'caret-right')] : null,
+          ]), claimLink),
+        })),
     pkg.status === 'CLAIMED' && bookingIds.length ? await providerDepositList(ctx, bookingIds) : null,
     buildPostponementSection(),
     buildCancelCard());
+  if (claimLink && !ctx.stale()) {
+    const card = claimLink.parentElement;
+    const bar = ctx.getAction().querySelector('.actionbar__actions');
+    const mobile = globalThis.matchMedia('(max-width: 760px)');
+    const placeClaim = () => {
+      const destination = mobile.matches ? bar : card;
+      if (claimLink.parentElement === destination) return;
+      const focused = claimLink.matches(':focus');
+      destination.append(claimLink);
+      if (focused) claimLink.focus();
+    };
+    placeClaim();
+    mobile.addEventListener('change', placeClaim);
+    ui._cleanups.push(() => mobile.removeEventListener('change', placeClaim));
+  }
+  return page;
 }
 
 /* ---------- P-03: Nhận việc (chọn máy và thợ lái) ---------- */
@@ -1188,7 +1212,6 @@ async function claim(ctx) {
     icon: 'check',
     kind: 'primary',
     size: 'lg',
-    block: true,
     confirm: {
       title: 'Xác nhận nhận gói việc này?',
       text: 'Máy và thợ lái được chọn sẽ giữ lịch cho khung giờ của gói việc.',
@@ -1215,30 +1238,28 @@ async function claim(ctx) {
     ],
   }));
 
-  return h('div', { class: 'stack' },
-    ui.screenHead({
-      title: 'Nhận gói việc',
-      sub: `${pkg.locality} · ${formatWindow(pkg.window?.startAt, pkg.window?.endAt)}`,
-    }),
-    h('div', { class: 'split provider-split' },
-      h('div', { class: 'stack' },
-        ui.card({
-          title: '1. Chọn máy thực hiện',
-          subtitle: svc ? `Dịch vụ yêu cầu ${MACHINE_TYPE_LABEL[SERVICE_MACHINE_TYPE[svc.code]] || 'máy phù hợp'}.` : null,
-          body: machineNodes,
-        }),
-        ui.card({
-          title: '2. Chọn thợ lái',
-          subtitle: 'Thợ phải đồng ý đề nghị tuyển dụng có khung giờ bao trọn gói việc.',
-          body: operatorNodes,
-        })),
-      h('aside', { class: 'provider-aside stack' },
-        ui.card({
-          title: 'Tóm tắt nhận gói',
-          body: h('div', { class: 'stack' },
-            summaryNode,
-            claimBtn),
-        }))));
+  return providerPage('claim',
+    ui.screenHead({ title: 'Nhận gói việc', sub: pkg.locality }),
+    providerMetrics([
+      ['Số đơn', pkg.bookingCount],
+      ['Dịch vụ', svc?.name ?? shortId(pkg.serviceId)],
+      ['Khung thời gian', formatWindow(pkg.window?.startAt, pkg.window?.endAt)],
+    ]),
+    h('div', { class: 'cols-2' },
+      ui.card({
+        title: '1. Chọn máy thực hiện',
+        subtitle: svc ? `Dịch vụ yêu cầu ${MACHINE_TYPE_LABEL[SERVICE_MACHINE_TYPE[svc.code]] || 'máy phù hợp'}.` : null,
+        body: machineNodes,
+      }),
+      ui.card({
+        title: '2. Chọn thợ lái',
+        subtitle: 'Thợ phải đồng ý đề nghị tuyển dụng có khung giờ bao trọn gói việc.',
+        body: operatorNodes,
+      })),
+    ui.card({
+      title: 'Tóm tắt nhận gói',
+      body: h('div', { class: 'stack' }, summaryNode, h('div', { class: 'btn-row' }, claimBtn)),
+    }));
 }
 
 /* ---------- P-04: Đội máy & Dịch vụ ---------- */
@@ -1257,7 +1278,7 @@ async function fleet(ctx) {
   });
 
   if (section === 'services') {
-    return h('div', { class: 'stack' },
+    return providerPage('services',
       ui.screenHead({
         title: 'Dịch vụ và đơn giá của chủ máy',
         sub: 'Khai báo dịch vụ giá thật (real-labelled). Chủ máy chỉ chỉnh sửa hoặc ngừng mở dịch vụ do mình tạo; dữ liệu mô phỏng giữ nguyên nhãn riêng.',
@@ -1309,53 +1330,54 @@ async function fleet(ctx) {
     },
   });
 
-  return h('div', { class: 'stack' },
+  const register = h('section', { class: 'provider-jump', tabindex: '-1', 'aria-labelledby': 'provider-machine-register' },
+    ui.card({
+      title: h('span', { id: 'provider-machine-register' }, 'Khai báo máy mới'),
+      subtitle: 'Máy thêm mới mặc định ở trạng thái sẵn sàng.',
+      body: addForm,
+    }));
+  return providerPage('fleet',
     ui.screenHead({
       title: 'Đội máy',
       sub: `${machines.length} máy đã khai báo`,
+      actions: [ui.button({ label: 'Khai báo máy mới', icon: 'plus', kind: 'primary', onClick: () => register.focus() })],
     }),
     switcher,
-    ui.summaryLine([
+    providerMetrics([
       ['Tổng số máy', machines.length],
       ['Đang sẵn sàng', machines.filter((m) => m.status === 'available').length],
       ['Máy gặt', machines.filter((m) => m.type === 'harvester').length],
     ]),
-    h('div', { class: 'split provider-split' },
-      ui.card({
-        title: 'Danh sách máy',
-        body: ui.table({
-          caption: 'Đội máy của chủ máy',
-          rows: machines,
-          emptyTitle: 'Chưa có máy nào',
-          emptyText: 'Khai báo máy đầu tiên ở khung bên cạnh để sẵn sàng nhận gói việc.',
-          cols: [
-            {
-              label: 'Tên máy',
-              render: (m) => h('div', { class: 'stack-sm' },
-                h('span', { class: 'provider-strong' }, m.name),
-                h('span', { class: 'small muted mono' }, shortId(m.id))),
-            },
-            {
-              label: 'Loại máy',
-              render: (m) => MACHINE_TYPE_LABEL[m.type] || m.type,
-            },
-            {
-              label: 'Trạng thái',
-              render: (m) => ui.badge(...(MACHINE_STATUS_BADGE[m.status] || [m.status, 'outline'])),
-            },
-            {
-              label: 'Khai báo lúc',
-              render: (m) => h('span', { class: 'small muted' }, formatDateTime(m.createdAt)),
-            },
-          ],
-        }),
+    ui.card({
+      title: 'Danh sách máy',
+      body: ui.table({
+        caption: 'Đội máy của chủ máy',
+        rows: machines,
+        emptyTitle: 'Chưa có máy nào',
+        emptyText: 'Khai báo máy đầu tiên ở khung bên dưới để sẵn sàng nhận gói việc.',
+        cols: [
+          {
+            label: 'Tên máy',
+            render: (m) => h('div', { class: 'stack-sm' },
+              h('span', { class: 'provider-strong' }, m.name),
+              h('span', { class: 'small muted mono' }, shortId(m.id))),
+          },
+          {
+            label: 'Loại máy',
+            render: (m) => MACHINE_TYPE_LABEL[m.type] || m.type,
+          },
+          {
+            label: 'Trạng thái',
+            render: (m) => ui.badge(...(MACHINE_STATUS_BADGE[m.status] || [m.status, 'outline'])),
+          },
+          {
+            label: 'Khai báo lúc',
+            render: (m) => h('span', { class: 'small muted' }, formatDateTime(m.createdAt)),
+          },
+        ],
       }),
-      h('aside', { class: 'provider-aside' },
-        ui.card({
-          title: 'Khai báo máy mới',
-          subtitle: 'Máy thêm mới mặc định ở trạng thái sẵn sàng.',
-          body: addForm,
-        }))));
+    }),
+    register);
 }
 
 /* ---------- P-05: Thợ của tôi ---------- */
@@ -1395,8 +1417,7 @@ async function operatorsScreen(ctx) {
   });
   const wageItems = wageRes.data.items.map((w) => h('div', { class:'stack-sm' }, h('strong',null,`Ca ${shortId(w.shiftId)} · ${formatVnd(w.amountVnd)}`), h('span',{class:'small muted'},w.note || 'Không có ghi chú'), w.acknowledged ? ui.badge('Thợ đã xác nhận', 'ok') : ui.badge('Chờ thợ xác nhận', 'warn')));
 
-  return h('div', { class: 'stack' },
-    ui.card({ title: 'Tiền công ngoài ứng dụng', body: h('div',{class:'stack'}, ...wageForms, wageItems.length ? ui.list(wageItems) : h('p',{class:'muted'},'Chưa có bản ghi tiền công.')) }),
+  return providerPage('operators',
     ui.screenHead({
       title: 'Thợ của tôi',
       sub: `${uniqueOps.length} thợ đã nhận đề nghị`,
@@ -1419,11 +1440,14 @@ async function operatorsScreen(ctx) {
               label: 'Thợ lái',
               render: (op) => h('div', { class: 'stack-sm' },
                 h('span', { class: 'provider-strong' }, op.name),
-                h('span', { class: 'small muted mono' }, shortId(op.id)),
-                profileById.get(op.id) ? h('div', { class: 'small stack-sm' },
+                h('span', { class: 'small muted mono' }, shortId(op.id))),
+            },
+            {
+              label: 'Hồ sơ và chứng chỉ',
+              render: (op) => profileById.get(op.id) ? h('div', { class: 'small stack-sm' },
                   h('div', null, `Kỹ năng tự khai: ${profileById.get(op.id).skills.join(', ') || 'Chưa khai'}`),
                   ...profileById.get(op.id).certifications.map((cert) => h('div', { class: 'muted' }, `${cert.name}, hạn ${cert.expiresAt}, ${cert.verificationStatus === 'VERIFIED' ? 'đã được quản trị viên xác minh' : cert.verificationStatus === 'REJECTED' ? 'không được xác minh' : 'chưa xác minh'}`)))
-                  : h('span', { class: 'small muted' }, 'Chưa có hồ sơ tự khai.')),
+                  : h('span', { class: 'small muted' }, 'Chưa có hồ sơ tự khai.'),
             },
             {
               label: 'Số đợt nhận việc',
@@ -1444,7 +1468,8 @@ async function operatorsScreen(ctx) {
         title: 'Chưa có thợ nào nhận đề nghị',
         text: 'Đăng tin tuyển thợ, xem ứng viên và gửi đề nghị để thợ đồng ý nhận việc.',
         action: ui.button({ label: 'Tới Tuyển thợ', icon: 'megaphone', kind: 'primary', href: ctx.url('chu-may', 'P-08') }),
-      }));
+      }),
+    ui.card({ title: 'Tiền công ngoài ứng dụng', body: h('div',{class:'stack'}, ...wageForms, wageItems.length ? ui.list(wageItems) : h('p',{class:'muted'},'Chưa có bản ghi tiền công.')) }));
 }
 
 /* ---------- P-06: Ca máy ---------- */
@@ -1467,7 +1492,7 @@ async function shiftsScreen(ctx) {
   const pkgById = new Map(packages.map((p) => [p.id, p]));
 
   if (!shifts.length) {
-    return h('div', { class: 'stack' },
+    return providerPage('shifts',
       ui.screenHead({ title: 'Ca máy', sub: 'Chưa có ca nào' }),
       ui.empty({
         icon: 'tractor',
@@ -1502,12 +1527,12 @@ async function shiftsScreen(ctx) {
   const svcForDetail = pkgForDetail ? servicesById.get(pkgForDetail.serviceId) : null;
   const events = Array.isArray(detail?.events) ? detail.events : [];
 
-  return h('div', { class: 'stack' },
+  return providerPage('shifts',
     ui.screenHead({
       title: 'Ca máy',
       sub: `${shifts.length} ca đã ghi nhận`,
     }),
-    ui.summaryLine([
+    providerMetrics([
       ['Đang chạy', shifts.filter((s) => s.status === 'RUNNING').length],
       ['Tạm dừng', shifts.filter((s) => s.status === 'PAUSED').length],
       ['Đã xong', shifts.filter((s) => s.status === 'COMPLETED').length],
@@ -1516,8 +1541,7 @@ async function shiftsScreen(ctx) {
       tone: 'info',
       text: 'Chủ máy theo dõi tiến độ và nhật ký ca tại đây. Thợ lái là người thực hiện bắt đầu, tạm dừng và kết thúc ca.',
     }),
-    h('div', { class: 'split provider-split' },
-      ui.card({
+    ui.card({
         title: 'Danh sách ca máy',
         body: ui.table({
           caption: 'Danh sách ca máy của chủ máy',
@@ -1558,7 +1582,7 @@ async function shiftsScreen(ctx) {
         }),
       }),
       detail
-        ? h('aside', { class: 'provider-aside stack' },
+        ? h('div', { class: 'provider-related' },
           ui.card({
             title: `Chi tiết ca ${shortId(detail.id)}`,
             actions: ui.shiftBadge(detail.status),
@@ -1599,7 +1623,7 @@ async function shiftsScreen(ctx) {
               : h('p', { class: 'muted' }, 'Chưa có sự kiện nào.'),
           }),
           shiftEvCard)
-        : null));
+        : null);
 }
 
 /* ---------- P-07: Nghiệm thu và Tiền ngoài hệ thống ---------- */
@@ -1655,7 +1679,7 @@ async function money(ctx) {
   }
 
   if (!settlements.length) {
-    return h('div', { class: 'stack' },
+    return providerPage('money',
       ui.screenHead({ title: 'Nghiệm thu và tiền', sub: 'Chưa có đơn được giao' }),
       ui.note({
         tone: 'info',
@@ -1777,7 +1801,7 @@ async function money(ctx) {
     })
     : null;
 
-  return h('div', { class: 'stack' },
+  return providerPage('money',
     ui.screenHead({
       title: 'Nghiệm thu và tiền',
       sub: `${settlements.length} đơn trong các gói đã nhận`,
@@ -1790,15 +1814,13 @@ async function money(ctx) {
       title: 'Chỉ ghi nhận chuyển tiền ngoài hệ thống',
       text: 'Nền tảng không giữ tiền, không thu hộ và không chuyển khoản. Chỉ bấm xác nhận khi bạn đã thực sự nhận đủ tiền ngoài hệ thống.',
     }),
-    bankCard,
-    ui.summaryLine([
+    providerMetrics([
       ['Tổng đơn', settlements.length],
       ['Chờ nghiệm thu', waitingAcceptanceCount],
       ['Thanh toán thêm chờ xác nhận', totalReportedCount],
       ['Thanh toán thêm đã xác nhận', formatVnd(totalConfirmed.toString())],
     ]),
-    h('div', { class: 'split provider-split' },
-      ui.card({
+    ui.card({
         title: 'Danh sách đơn',
         body: ui.table({
           caption: 'Các đơn trong gói đã nhận',
@@ -1841,15 +1863,14 @@ async function money(ctx) {
           ],
         }),
       }),
-      h('aside', { class: 'provider-aside stack' },
-        perms.blockedByDispute
-          ? ui.banner({
-            tone: 'warn',
-            title: 'Đơn đang bị khóa bởi tranh chấp',
-            text: 'Không thể gửi hoặc đồng ý nghiệm thu hay xác nhận chuyển tiền khi tranh chấp đang mở hoặc đóng chưa giải quyết.',
-            action: ui.button({ label: 'Xem khiếu nại', kind: 'secondary', href: ctx.url('chu-may', 'P-10') }),
-          })
-          : null,
+    perms.blockedByDispute
+      ? ui.banner({
+        tone: 'warn',
+        title: 'Đơn đang bị khóa bởi tranh chấp',
+        text: 'Không thể gửi hoặc đồng ý nghiệm thu hay xác nhận chuyển tiền khi tranh chấp đang mở hoặc đóng chưa giải quyết.',
+        action: ui.button({ label: 'Xem khiếu nại', kind: 'secondary', href: ctx.url('chu-may', 'P-10') }),
+      }) : null,
+    h('div', { class: 'provider-related' },
         ui.card({
           title: `Nghiệm thu đơn ${shortId(selected.bookingId)}`,
           subtitle: pkgInfo ? `${pkgInfo.locality} · Gói ${shortId(pkgInfo.id)}` : null,
@@ -1887,7 +1908,6 @@ async function money(ctx) {
               : null,
             proposeForm),
         }),
-        acceptanceEvCard,
         ui.card({
           title: 'Ghi nhận chuyển tiền ngoài hệ thống',
           subtitle: 'Chủ máy chỉ xác nhận sau khi đối chiếu khoản chuyển ngoài ứng dụng.',
@@ -1926,7 +1946,9 @@ async function money(ctx) {
                   })
                   : null)))
               : h('p', { class: 'muted' }, 'Chưa có khoản chuyển tiền nào được khai báo.')),
-        }))));
+        })),
+    acceptanceEvCard,
+    bankCard);
 }
 
 /* ---------- P-08: Tuyển thợ ---------- */
@@ -2041,7 +2063,7 @@ async function recruit(ctx) {
   const field = (o) => hiringField(figma, o);
 
   const createForm = apiForm({
-    className: figma ? 'stack hiring-create' : 'stack',
+    className: figma ? 'stack hiring-create' : 'provider-recruit-form stack',
     fields: [
       ui.note({ tone: 'info', text: 'Ứng tuyển chưa giữ chỗ. Chỉ khi bạn gửi đề nghị và thợ bấm nhận, một chỗ mới được tính.' }),
       field({ label: 'Tiêu đề tin tuyển', input: titleIn, required: true }),
@@ -2140,6 +2162,28 @@ async function recruit(ctx) {
           onDone: () => ctx.rerender(),
         })
         : null)));
+  const recordCard = ui.card({
+    title: 'Tin tuyển của bạn',
+    body: records.length
+      ? (figma ? h('ul', { class: 'list hiring-jobs' }, records.map((record) => h('li', null, record))) : ui.list(records))
+      : ui.empty({
+        icon: 'megaphone',
+        title: 'Chưa có tin tuyển thợ nào',
+        text: figma ? 'Đăng tin đầu tiên ở khung bên cạnh để tìm thợ lái phù hợp khung giờ gói việc.' : 'Đăng tin đầu tiên để tìm thợ lái phù hợp khung giờ gói việc.',
+      }),
+  });
+  if (ctx.code === 'P-08') {
+    const list = h('section', { class: 'provider-jump', tabindex: '-1', 'aria-label': 'Tin tuyển của bạn' }, recordCard);
+    return providerPage('recruit',
+      ui.screenHead({ title: 'Đăng tin tuyển thợ', sub: `${jobs.length} tin đã đăng`, actions: [
+        ui.button({ label: 'Xem tin đã đăng', kind: 'secondary', onClick: () => list.focus() }),
+        ui.button({ label: 'Thợ của tôi', icon: 'users', kind: 'secondary', href: ctx.url('chu-may', 'P-05') }),
+      ] }),
+      h('div', { class: 'split provider-split' },
+        ui.card({ title: 'Đăng tin tuyển mới', body: createForm }),
+        h('aside', { class: 'stack' }, policy, providerMetrics(metrics))),
+      list);
+  }
   const content = [
     ui.screenHead({
       title: 'Tuyển thợ',
@@ -2150,16 +2194,7 @@ async function recruit(ctx) {
     }),
     figma ? [policy, hiringMetrics(metrics)] : [ui.summaryLine(metrics), policy],
     h('div', { class: figma ? 'hiring-rails' : 'split provider-split' },
-      ui.card({
-        title: 'Tin tuyển của bạn',
-        body: records.length
-          ? (figma ? h('ul', { class: 'list hiring-jobs' }, records.map((record) => h('li', null, record))) : ui.list(records))
-          : ui.empty({
-            icon: 'megaphone',
-            title: 'Chưa có tin tuyển thợ nào',
-            text: 'Đăng tin đầu tiên ở khung bên cạnh để tìm thợ lái phù hợp khung giờ gói việc.',
-          }),
-      }),
+      recordCard,
       h('aside', { class: 'provider-aside' },
         ui.card({
           title: 'Đăng tin tuyển mới',
@@ -2424,6 +2459,7 @@ async function applicantsScreen(ctx) {
     })
     : null;
 
+  const provider = ctx.code === 'P-09';
   const records = applications.map((app) => {
     const statusKey = applicationStatusKey(app);
     const badgeSpec = APP_STATUS_BADGE[statusKey] || [statusKey, 'outline'];
@@ -2431,7 +2467,7 @@ async function applicantsScreen(ctx) {
     const opName = opNameById.get(app.operatorId);
     const canOffer = applicationCanOffer(selectedJob, app);
 
-    return h('div', { class: 'stack-sm' },
+    const recordHead = [
       h('div', { class: figma ? 'row hiring-record-head' : 'row row--between' },
         h('div', { class: 'stack-sm' },
           h('strong', null, opName || `Ứng viên ${shortId(app.operatorId)}`),
@@ -2446,8 +2482,8 @@ async function applicantsScreen(ctx) {
         ? ui.note({ tone: 'warn', text: 'Tin đã quá ngày kết thúc nên không nhận đơn ứng tuyển mới. Đơn đã có vẫn gửi đề nghị và xử lý tiếp được.' })
         : null,
       figma && app.activeOffer?.status === 'OFFERED'
-        ? ui.note({ tone: 'info', text: 'Lịch chỉ khóa khi thợ chấp nhận đề nghị và tin tuyển còn chỗ.' }) : null,
-      canOffer
+        ? ui.note({ tone: 'info', text: 'Lịch chỉ khóa khi thợ chấp nhận đề nghị và tin tuyển còn chỗ.' }) : null];
+    const offerAction = canOffer
         ? pButton({
           label: 'Gửi đề nghị nhận việc',
           icon: 'paper-plane-tilt',
@@ -2461,7 +2497,9 @@ async function applicantsScreen(ctx) {
           okText: 'Đã gửi đề nghị nhận việc',
           onDone: () => ctx.rerender(),
         })
-        : null,
+        : null;
+    return h('div', { class: 'stack-sm' },
+      provider ? h('div', { class: 'provider-applicant' }, h('div', { class: 'stack-sm' }, recordHead), offerAction) : [...recordHead, offerAction],
       providerOfferJourney(ctx, offerById.get(app.activeOffer?.id), reviewsByOffer.get(app.activeOffer?.id) || [], figma),
       statusKey === 'ACCEPTED' && nav.role === 'chu-may'
         ? ui.link('Thợ đã sẵn sàng, xem trong Thợ của tôi', ctx.url('chu-may', 'P-05'), 'caret-right')
@@ -2499,7 +2537,26 @@ async function applicantsScreen(ctx) {
           : null,
       ].filter(Boolean),
     }),
-    jobSwitcher ? ui.field({ label: 'Chọn tin tuyển', input: jobSwitcher }) : null,
+  ];
+  const switchField = jobSwitcher ? ui.field({ label: 'Chọn tin tuyển', input: jobSwitcher }) : null;
+  if (provider) {
+    return providerPage('applicants',
+      content,
+      ui.note({ tone: 'info', text: 'Gửi đề nghị không khóa lịch. Lịch chỉ khóa khi thợ chấp nhận và tin tuyển còn chỗ.' }),
+      switchField,
+      providerMetrics(metrics),
+      ui.card({ title: `Ứng viên (${applications.length})`, body: records.length ? ui.list(records) : empty }),
+      ui.card({
+        title: 'Chi tiết tin tuyển',
+        subtitle: `${selectedJob.locality} · ${formatWindow(selectedJob.startAt, selectedJob.endAt)}`,
+        body: h('div', { class: 'stack-sm' },
+          ui.kv(jobTermRows(selectedJob, formatWindow(selectedJob.startAt, selectedJob.endAt))),
+          jobSkillsText(selectedJob) ? h('div', { class: 'small muted' }, jobSkillsText(selectedJob)) : null,
+          ...jobStateNotes(selectedJob, false)),
+      }));
+  }
+  content.push(
+    switchField,
     figma ? hiringMetrics(metrics) : ui.summaryLine(metrics),
     ui.card({
       title: selectedJob.title,
@@ -2514,7 +2571,7 @@ async function applicantsScreen(ctx) {
           records.length ? h('ul', { class: 'list hiring-applications' }, records.map((record) => h('li', null, record))) : empty)
           : records.length ? ui.list(records) : empty),
     }),
-  ];
+  );
   return figma ? hiringPage(content, 'Ứng viên và đề nghị') : h('div', { class: 'stack' }, content);
 }
 
@@ -2536,7 +2593,7 @@ async function disputeScreen(ctx) {
   });
 
   if (!disputes.length) {
-    return h('div', { class: 'stack' },
+    return providerPage('dispute',
       ui.screenHead({ title: 'Phản hồi khiếu nại', sub: 'Chưa có vụ khiếu nại nào' }),
       ui.empty({
         icon: 'scales',
@@ -2615,13 +2672,71 @@ async function disputeScreen(ctx) {
     })
     : null;
 
-  return h('div', { class: 'stack' },
+  return providerPage('dispute',
     ui.screenHead({
       title: 'Phản hồi khiếu nại',
       sub: `${disputes.length} vụ liên quan`,
     }),
     h('div', { class: 'split provider-split' },
-      ui.card({
+      h('div', { class: 'stack' },
+        ui.card({
+          title: `Hồ sơ ${DISPUTE_REASON_LABEL[dispute.reason] || dispute.reason}`,
+          subtitle: `Đơn ${shortId(dispute.bookingId)}`,
+          actions: ui.badge(...(DISPUTE_STATUS_BADGE[dispute.status] || [dispute.status, 'outline'])),
+          body: h('div', { class: 'stack' },
+            ui.kv([
+              ['Mã khiếu nại', h('span', { class: 'small mono' }, dispute.id)],
+              ['Đơn liên quan', ui.link(`Đơn ${shortId(dispute.bookingId)}`, ctx.url('chu-may', 'P-07', { id: dispute.bookingId }), 'caret-right')],
+              ['Vai trò của bạn', ctx.user.id === dispute.respondentId ? 'Bên bị khiếu nại' : (ctx.user.id === dispute.claimantId ? 'Bên gửi khiếu nại' : 'Bên liên quan')],
+              ['Hòa giải viên', dispute.mediatorId ? `Đã chỉ định (${shortId(dispute.mediatorId)})` : 'Chưa chỉ định'],
+              dispute.closureReason ? ['Lý do đóng', dispute.closureReason] : null,
+            ]),
+            dispute.status === 'CLOSED_UNRESOLVED'
+              ? ui.note({ tone: 'warn', text: 'Vụ việc đóng chưa giải quyết; nghiệm thu và ghi nhận chuyển tiền của đơn này vẫn đang khóa.' })
+              : null,
+            respondForm ? ui.section('Phản hồi của chủ máy', respondForm) : null,
+            ui.section('Diễn biến khiếu nại',
+              events.length
+                ? ui.timeline(events.map((ev) => ({
+                  done: ev.type !== 'DISPUTE_OPENED',
+                  now: ev.type === 'DISPUTE_OPENED',
+                  title: DISPUTE_EVENT_LABEL[ev.type] || ev.type,
+                  meta: [ev.data?.details || ev.data?.text || ev.data?.reason, formatDateTime(ev.createdAt)].filter(Boolean).join(' · '),
+                })))
+                : h('p', { class: 'muted' }, 'Chưa có diễn biến nào.'))),
+        })),
+      h('aside', { class: 'stack' },
+        disputeEvCard,
+        ui.card({
+          title: 'Phương án hòa giải',
+          body: h('div', { class: 'stack' },
+            proposals.length
+              ? proposals.map((p) => h('div', { class: 'provider-box stack-sm' },
+                h('div', { class: 'row row--between' },
+                  h('strong', null, `Phương án v${p.version}`),
+                  h('span', { class: 'small muted' }, `${(p.consents || []).length}/2 bên đồng ý`)),
+                h('p', null, p.text),
+                h('div', { class: 'small muted' }, `Đưa ra lúc ${formatDateTime(p.createdAt)}`)))
+              : h('p', { class: 'muted' }, 'Chưa có phương án hòa giải nào từ hòa giải viên.'),
+            canConsentLatest && latestProposal
+              ? pButton({
+                label: `Đồng ý phương án v${latestProposal.version}`,
+                icon: 'check',
+                kind: 'primary',
+                size: 'lg',
+                block: true,
+                confirm: {
+                  title: `Đồng ý phương án hòa giải v${latestProposal.version}?`,
+                  text: 'Khi cả hai bên đồng ý, vụ khiếu nại chuyển sang Đã hòa giải.',
+                  confirmLabel: 'Đồng ý phương án',
+                },
+                run: () => ctx.api.request('POST', `/api/disputes/${dispute.id}/proposals/${latestProposal.version}/consent`, { auth: true, body: {} }),
+                okText: 'Đã đồng ý phương án hòa giải',
+                onDone: () => ctx.rerender(),
+              })
+              : null),
+        }))),
+    ui.card({
         title: 'Danh sách khiếu nại',
         body: ui.table({
           caption: 'Các vụ khiếu nại liên quan',
@@ -2652,64 +2767,7 @@ async function disputeScreen(ctx) {
             },
           ],
         }),
-      }),
-      h('aside', { class: 'provider-aside stack' },
-        ui.card({
-          title: `Hồ sơ ${DISPUTE_REASON_LABEL[dispute.reason] || dispute.reason}`,
-          subtitle: `Đơn ${shortId(dispute.bookingId)}`,
-          actions: ui.badge(...(DISPUTE_STATUS_BADGE[dispute.status] || [dispute.status, 'outline'])),
-          body: h('div', { class: 'stack' },
-            ui.kv([
-              ['Mã khiếu nại', h('span', { class: 'small mono' }, dispute.id)],
-              ['Đơn liên quan', ui.link(`Đơn ${shortId(dispute.bookingId)}`, ctx.url('chu-may', 'P-07', { id: dispute.bookingId }), 'caret-right')],
-              ['Vai trò của bạn', ctx.user.id === dispute.respondentId ? 'Bên bị khiếu nại' : (ctx.user.id === dispute.claimantId ? 'Bên gửi khiếu nại' : 'Bên liên quan')],
-              ['Hòa giải viên', dispute.mediatorId ? `Đã chỉ định (${shortId(dispute.mediatorId)})` : 'Chưa chỉ định'],
-              dispute.closureReason ? ['Lý do đóng', dispute.closureReason] : null,
-            ]),
-            dispute.status === 'CLOSED_UNRESOLVED'
-              ? ui.note({ tone: 'warn', text: 'Vụ việc đóng chưa giải quyết; nghiệm thu và ghi nhận chuyển tiền của đơn này vẫn đang khóa.' })
-              : null,
-            ui.section('Diễn biến khiếu nại',
-              events.length
-                ? ui.timeline(events.map((ev) => ({
-                  done: ev.type !== 'DISPUTE_OPENED',
-                  now: ev.type === 'DISPUTE_OPENED',
-                  title: DISPUTE_EVENT_LABEL[ev.type] || ev.type,
-                  meta: [ev.data?.details || ev.data?.text || ev.data?.reason, formatDateTime(ev.createdAt)].filter(Boolean).join(' · '),
-                })))
-                : h('p', { class: 'muted' }, 'Chưa có diễn biến nào.')),
-            respondForm ? ui.section('Phản hồi của chủ máy', respondForm) : null),
-        }),
-        ui.card({
-          title: 'Phương án hòa giải',
-          body: h('div', { class: 'stack' },
-            proposals.length
-              ? proposals.map((p) => h('div', { class: 'provider-box stack-sm' },
-                h('div', { class: 'row row--between' },
-                  h('strong', null, `Phương án v${p.version}`),
-                  h('span', { class: 'small muted' }, `${(p.consents || []).length}/2 bên đồng ý`)),
-                h('p', null, p.text),
-                h('div', { class: 'small muted' }, `Đưa ra lúc ${formatDateTime(p.createdAt)}`)))
-              : h('p', { class: 'muted' }, 'Chưa có phương án hòa giải nào từ hòa giải viên.'),
-            canConsentLatest && latestProposal
-              ? pButton({
-                label: `Đồng ý phương án v${latestProposal.version}`,
-                icon: 'check',
-                kind: 'primary',
-                size: 'lg',
-                block: true,
-                confirm: {
-                  title: `Đồng ý phương án hòa giải v${latestProposal.version}?`,
-                  text: 'Khi cả hai bên đồng ý, vụ khiếu nại chuyển sang Đã hòa giải.',
-                  confirmLabel: 'Đồng ý phương án',
-                },
-                run: () => ctx.api.request('POST', `/api/disputes/${dispute.id}/proposals/${latestProposal.version}/consent`, { auth: true, body: {} }),
-                okText: 'Đã đồng ý phương án hòa giải',
-                onDone: () => ctx.rerender(),
-              })
-              : null),
-        }),
-        disputeEvCard)));
+      }));
 }
 
 // Owner decision: both sides must independently record completion before reviews unlock.

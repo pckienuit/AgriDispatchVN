@@ -503,7 +503,31 @@ async function queueScreen(ctx) {
     locality: ctx.params.dp || '',
   };
 
-  const summaryWrap = h('div');
+  const summaryWrap = h('div', { 'aria-live': 'polite' });
+  const selectedIds = new Set();
+  const selection = h('div', { class: 'stack-sm', 'aria-live': 'polite' });
+  const groupLink = ui.button({ label: 'Mở bàn gom cụm', icon: 'map-trifold', kind: 'primary', href: url('htx', 'H-03') });
+  const clearSelection = ui.button({ label: 'Bỏ chọn tất cả', kind: 'secondary', onClick() {
+    selectedIds.clear();
+    for (const box of tableWrap.querySelectorAll('.htx-check')) box.checked = false;
+    groupLink.focus();
+    paintSelection();
+  } });
+
+  function paintSelection() {
+    const picked = items.filter((item) => selectedIds.has(item.id));
+    const area = picked.reduce((sum, item) => sum + (Number(item.areaM2) || 0), 0);
+    ui.clear(selection);
+    selection.append(h('strong', { class: 'htx-lead' }, fmtArea(area)), h('p', { class: 'small muted' },
+      picked.length ? `${ui.fmt.num(picked.length)} đơn đang chọn` : 'Chưa chọn đơn nào. Có thể mở bàn gom cụm để chọn sau.'));
+    // Each router parameter accepts at most 200 characters (five UUIDs).
+    const params = {};
+    const ids = picked.map((item) => validId(item.id)).filter(Boolean);
+    for (let i = 0; i < ids.length; i += 5) params[`chon-${i / 5}`] = ids.slice(i, i + 5).join(',');
+    if (picked.length) params['chon-count'] = picked.length;
+    groupLink.href = url('htx', 'H-03', params);
+    clearSelection.disabled = !picked.length;
+  }
   const tableWrap = h('div');
   const unlocated = items.filter((b) => !b.centroid).length;
   const map = unlocated < items.length ? pinMap({ label: 'Bản đồ tâm thửa của đơn chờ gom' }) : null;
@@ -554,6 +578,14 @@ async function queueScreen(ctx) {
     tableWrap.appendChild(ui.table({
       caption: 'Danh sách đơn ủy quyền chờ gom',
       cols: [
+        { label: 'Chọn', render: (b) => h('label', { class: 'htx-check-wrap' }, h('input', {
+          type: 'checkbox', class: 'htx-check', checked: selectedIds.has(b.id), 'aria-label': `Chọn đơn ${b.fieldName}`,
+          on: { change(e) {
+            if (e.target.checked) selectedIds.add(b.id);
+            else selectedIds.delete(b.id);
+            paintSelection();
+          } },
+        })) },
         {
           label: 'Thửa ruộng',
           render: (b) => h('div', null, h('strong', null, b.fieldName), h('div', { class: 'small muted' }, b.locality)),
@@ -592,6 +624,7 @@ async function queueScreen(ctx) {
   });
 
   paintFiltered();
+  paintSelection();
 
   ctx.setAction(null);
 
@@ -607,15 +640,26 @@ async function queueScreen(ctx) {
       href: url('htx', 'H-04', inspectTarget ? { pkg: inspectTarget.id } : undefined),
     }));
   }
-  headActions.push(ui.button({ label: 'Mở bàn gom cụm', icon: 'map-trifold', kind: 'primary', href: url('htx', 'H-03') }));
-
-  return h('div', { class: 'stack htx' },
+  return h('div', { class: 'htx stack htx-queue' },
     ui.screenHead({
       title: 'Hàng chờ đơn',
       sub: 'Các đơn đang ở trạng thái chờ gom được ủy quyền cho HTX.',
       actions: headActions,
     }),
-    summaryWrap,
+    items.length ? h('div', { class: 'htx-queue-filters' },
+      ui.field({ label: 'Dịch vụ', input: serviceSelect }),
+      ui.field({ label: 'Địa phương', input: localitySelect })) : null,
+    h('div', { class: 'htx-rails' },
+      ui.card({
+        title: 'Đơn chờ gom cụm',
+        subtitle: 'Đơn đã được gom vào gói chuyển sang danh sách gói việc tại Bàn gom cụm.',
+        body: h('div', { class: 'stack-sm' }, tableWrap, summaryWrap),
+      }),
+      ui.card({
+        title: 'Đơn đang chọn',
+        subtitle: 'Giữ các đơn đã chọn khi đổi bộ lọc. Kiểm tra điều kiện gom tại Bàn gom cụm.',
+        body: h('div', { class: 'stack-sm' }, selection, h('div', { class: 'btn-row' }, groupLink, clearSelection)),
+      })),
     unstartedPackages.length ? ui.note({
       tone: 'info',
       text: `Đang có ${unstartedPackages.length} gói chưa bắt đầu ca máy. Sau khi nông dân xác nhận ruộng sẵn sàng, HTX thực hiện thẩm định thực địa (H-04) tại đây.`,
@@ -627,12 +671,6 @@ async function queueScreen(ctx) {
         href: url('htx', 'H-04', { pkg: unstartedPackages[0].id }),
       }),
     }) : null,
-    items.length ? ui.card({
-      title: 'Lọc hàng chờ',
-      body: h('div', { class: 'cols-2' },
-        ui.field({ label: 'Dịch vụ', input: serviceSelect }),
-        ui.field({ label: 'Địa phương', input: localitySelect })),
-    }) : null,
     map ? ui.card({
       title: 'Vị trí thửa trên bản đồ',
       subtitle: 'Mỗi điểm là tâm một thửa đang chờ gom, theo bộ lọc ở trên. Gom cụm theo khoảng cách ở Bàn gom cụm.',
@@ -641,12 +679,7 @@ async function queueScreen(ctx) {
     }) : (items.length && unlocated ? ui.note({
       tone: 'info',
       text: `${unlocated} đơn chưa hiện trên bản đồ vì thửa chưa có ranh, thiếu mã tỉnh/xã thuộc địa bàn HTX được giao, hoặc chủ ruộng chưa đồng ý lưu tọa độ.`,
-    }) : null),
-    ui.card({
-      title: 'Đơn chờ gom cụm',
-      subtitle: 'Đơn đã được gom vào gói chuyển sang danh sách gói việc tại Bàn gom cụm.',
-      body: tableWrap,
-    }));
+    }) : null));
 }
 
 /* ---------- H-03: Bàn gom cụm (danh sách, bản đồ tâm thửa và gợi ý theo khoảng cách) ---------- */
@@ -664,7 +697,16 @@ async function groupScreen(ctx) {
   const shifts = Array.isArray(shiftsRes.data?.shifts) ? shiftsRes.data.shifts : [];
   const shiftByPackage = new Map(shifts.map((s) => [s.packageId, s]));
 
-  const selectedIds = new Set();
+  const fromQueue = new Set(Object.entries(ctx.params)
+    .filter(([key]) => /^chon-\d{1,2}$/.test(key))
+    .flatMap(([, value]) => value.split(',').map(validId).filter(Boolean)));
+  const selectedIds = new Set(bookings.filter((b) => fromQueue.has(b.id)).map((b) => b.id));
+  const expected = Number(ctx.params['chon-count'] ?? fromQueue.size);
+  const handoffWarning = selectedIds.size !== fromQueue.size || fromQueue.size !== expected
+    ? ui.note({ tone: 'error', text: Number.isInteger(expected) && expected > selectedIds.size && expected <= 100
+      ? `Chỉ còn ${selectedIds.size} trong ${expected} đơn đã chọn trong hàng chờ. Hãy chọn lại trước khi tạo gói việc.`
+      : 'Danh sách đơn chuyển từ hàng chờ không hợp lệ. Hãy chọn lại trước khi tạo gói việc.' }) : null;
+  if (handoffWarning) selectedIds.clear();
   const previewWrap = h('div', { class: 'stack-sm', tabindex: '-1' });
   const createFeedback = h('p', { class: 'msg msg--error', role: 'alert', hidden: true });
   const checkboxes = new Map();
@@ -813,8 +855,8 @@ async function groupScreen(ctx) {
         activeCluster = null;
         for (const box of checkboxes.values()) box.checked = false;
         createFeedback.hidden = true;
-        paintPins();
         paintPreview();
+        checkboxes.values().next().value?.focus();
       },
     });
 
@@ -825,6 +867,7 @@ async function groupScreen(ctx) {
   }
 
   function paintPreview() {
+    if (selectedIds.size) handoffWarning?.remove();
     const rows = selectedRows();
     const preview = groupPreview(rows);
     ui.clear(previewWrap);
@@ -833,7 +876,7 @@ async function groupScreen(ctx) {
       previewWrap.appendChild(ui.empty({
         icon: 'list-checks',
         title: 'Chưa chọn đơn nào',
-        text: 'Đánh dấu một hoặc nhiều đơn ở danh sách bên trái để kiểm tra tổng diện tích và khoảng thời gian chung trước khi tạo gói.',
+        text: 'Đánh dấu một hoặc nhiều đơn trong danh sách để kiểm tra tổng diện tích và khoảng thời gian chung trước khi tạo gói.',
       }));
       paintAdvice(preview);
     } else {
@@ -986,22 +1029,23 @@ async function groupScreen(ctx) {
     unlocated ? h('p', { class: 'small muted' },
       `${unlocated} đơn chưa hiện trên bản đồ vì thửa chưa có ranh, thiếu mã tỉnh/xã thuộc địa bàn HTX được giao, hoặc chủ ruộng chưa đồng ý lưu tọa độ.`) : null);
 
-  return h('div', { class: 'stack htx' },
+  return h('div', { class: 'stack htx htx-group' },
     ui.screenHead({
       title: 'Bàn gom cụm',
       sub: 'Chọn đơn cùng dịch vụ, cùng địa phương và có khoảng thời gian chung để tạo gói việc.',
       actions: [ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() })],
     }),
+    handoffWarning,
     ui.summaryLine([
       ['Đơn chờ gom', bookings.length],
       ['Gói đã tạo', packages.length],
       ['Đang mở nhận', packages.filter((p) => p.status === 'OPEN').length],
       ['Đã nhận', packages.filter((p) => p.status === 'CLAIMED').length],
     ]),
-    h('div', { class: 'htx-grid' },
+    h('div', { class: 'htx-rails' },
       h('div', { class: 'stack' },
         ui.card({
-          title: 'Gợi ý gom cụm theo khoảng cách',
+          title: map ? 'Bản đồ và gợi ý gom cụm' : 'Gợi ý gom cụm theo khoảng cách',
           subtitle: 'Máy chủ gợi ý, HTX xem rồi tự chọn. Chọn cụm chỉ đánh dấu đơn; gói chỉ được tạo khi bấm Tạo gói việc.',
           body: h('div', { class: 'stack' }, mapBlock, clusterBox),
         }),
@@ -1009,18 +1053,18 @@ async function groupScreen(ctx) {
           title: 'Đơn chờ gom theo danh sách',
           subtitle: 'Đánh dấu từng đơn hoặc chọn một cụm gợi ý ở trên.',
           body: bookingTable,
-        }),
-        ui.card({
-          title: 'Gói việc đã tạo',
-          subtitle: 'Gói đang mở hoặc đã có đơn vị nhận (khi chưa bắt đầu ca máy) có thể hủy kèm lý do.',
-          body: packagesTable,
         })),
       h('div', { class: 'stack' },
         ui.card({
           title: 'Gói đang soạn',
           subtitle: 'Tổng diện tích và khung giờ giao nhau được tính trước khi gửi lên máy chủ.',
           body: h('div', { class: 'stack-sm' }, previewWrap, createFeedback),
-        }))));
+        }))),
+    ui.card({
+      title: 'Gói việc đã tạo',
+      subtitle: 'Gói đang mở hoặc đã có đơn vị nhận (khi chưa bắt đầu ca máy) có thể hủy kèm lý do.',
+      body: packagesTable,
+    }));
 }
 
 /* ---------- H-05: Chào việc / Chi tiết gói ---------- */
@@ -1067,7 +1111,11 @@ async function packageDetailScreen(ctx) {
   }
 
   const [pkgRes, shiftsRes, servicesMap] = await Promise.all([
-    ctx.api.request('GET', `/api/packages/${requestedId}`, { auth: true }),
+    ctx.api.request('GET', `/api/packages/${requestedId}`, { auth: true }).catch((error) => {
+      if (error?.status !== 403 && error?.status !== 404) throw error;
+      if (!ctx.stale()) ui.clearToasts();
+      return { data: null };
+    }),
     ctx.api.request('GET', '/api/shifts?limit=100', { auth: true }),
     fetchServicesMap(ctx),
   ]);
@@ -1149,7 +1197,7 @@ async function packageDetailScreen(ctx) {
     },
   }) : null;
 
-  return h('div', { class: 'stack htx' },
+  return h('div', { class: 'stack htx htx-dispatch' },
     ui.screenHead({
       title: 'Chào việc',
       sub: `${serviceName} · ${pkg.locality}`,
@@ -1159,19 +1207,16 @@ async function packageDetailScreen(ctx) {
         ui.button({ label: 'Về bàn gom cụm', icon: 'arrow-left', kind: 'ghost', href: url('htx', 'H-03') }),
       ],
     }),
-    ui.summaryLine([
+    statusNote,
+    shift ? h('p', null, 'Ca máy đã bắt đầu: ', ui.shiftBadge(shift.status)) : null,
+    h('dl', { class: 'htx-metrics htx-metrics--dispatch' }, [
       ['Trạng thái', PACKAGE_STATUS[pkg.status]?.[0] || pkg.status],
-      ['Số đơn', pkg.bookingCount],
-      ['Địa phương', pkg.locality],
-    ]),
-    h('div', { class: 'htx-grid' },
+      ['Số đơn trong gói', ui.fmt.num(pkg.bookingCount)],
+      ['Đạt thẩm định còn hiệu lực', `${bookingIds.filter((id) => inspectionStatusOf(inspectionsById.get(id)).key === 'passed').length}/${bookingIds.length}`],
+      ['Chưa rõ kết quả thẩm định', ui.fmt.num(bookingIds.filter((id) => !inspectionsById.get(id)).length)],
+    ].map(([label, value]) => h('div', null, h('dt', null, label), h('dd', null, value)))),
+    h('div', { class: 'htx-rails' },
       h('div', { class: 'stack' },
-        ui.card({
-          title: 'Trạng thái nhận gói',
-          body: h('div', { class: 'stack-sm' },
-            statusNote,
-            shift ? h('p', null, 'Ca máy đã bắt đầu: ', ui.shiftBadge(shift.status)) : null),
-        }),
         ui.card({
           title: 'Thông tin gói việc',
           body: ui.kv([
@@ -1282,6 +1327,10 @@ async function shiftsScreen(ctx) {
   const detailPkg = detailShift ? pkgById.get(detailShift.packageId) : null;
   const events = Array.isArray(detailShift?.events) ? detailShift.events : [];
 
+  const monitor = detailShift ? await telemetryCard(ctx, 'shift', detailShift.id).catch(() => {
+    if (!ctx.stale()) ui.clearToasts();
+    return ui.errorState({ title: 'Chưa tải được chỉ số mô phỏng', retry: () => ctx.rerender() });
+  }) : null;
   const detailCard = detailShift
     ? h('div', { class: 'stack' },
       ui.card({
@@ -1301,10 +1350,6 @@ async function shiftsScreen(ctx) {
             ['Diện tích ghi nhận', detailShift.areaM2 ? fmtArea(detailShift.areaM2) : 'Chưa ghi nhận'],
             ['Ghi chú kết thúc', detailShift.note || 'Không có'],
           ])),
-      }),
-      await telemetryCard(ctx, 'shift', detailShift.id).catch(() => {
-        if (!ctx.stale()) ui.clearToasts();
-        return ui.errorState({ title: 'Chưa tải được chỉ số mô phỏng', retry: () => ctx.rerender() });
       }),
       await shiftEvidenceCard(ctx, detailShift.id, {
         lockedText: 'HTX chỉ xem ảnh hiện trường ca máy do thợ lái tải lên.',
@@ -1333,7 +1378,7 @@ async function shiftsScreen(ctx) {
       action: ui.button({ label: 'Xem tất cả ca', kind: 'primary', href: url('htx', 'H-06') }),
     });
 
-  return h('div', { class: 'stack htx' },
+  return h('div', { class: 'stack htx htx-monitoring' },
     ui.screenHead({
       title: 'Giám sát hiện trường',
       sub: 'Trạng thái và nhật ký ca máy thuộc các gói của HTX (chỉ xem).',
@@ -1345,9 +1390,10 @@ async function shiftsScreen(ctx) {
       ['Tạm dừng', pausedCount],
       ['Đã xong', completedCount],
     ]),
-    h('div', { class: 'htx-cols' },
-      ui.card({ title: 'Danh sách ca máy', body: shiftPicker }),
-      detailCard));
+    monitor ? h('div', { class: 'htx-rails' }, monitor,
+      ui.card({ title: 'Đội máy ngoài đồng', subtitle: 'Chọn ca để xem chi tiết và nhật ký.', body: shiftPicker }))
+      : ui.card({ title: 'Danh sách ca máy', body: shiftPicker }),
+    detailCard);
 }
 
 /* ---------- H-07: Sự cố / Dời lịch cả gói ---------- */
@@ -1485,9 +1531,9 @@ async function postponementScreen(ctx) {
       body: h('p', { class: 'muted' }, 'Chưa có đề xuất dời lịch nào cho gói này.'),
     });
 
-  return h('div', { class: 'stack htx' },
+  return h('div', { class: 'stack htx htx-incident' },
     ui.screenHead({
-      title: 'Sự cố',
+      title: 'Sự cố và dời lịch',
       sub: 'Đề xuất dời lịch cả gói trước khi ca máy bắt đầu và theo dõi đồng ý độc lập từng bên.',
       actions: [
         ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() }),
@@ -1510,19 +1556,8 @@ async function postponementScreen(ctx) {
         }),
       }),
     }) : null,
-    h('div', { class: 'htx-grid' },
+    h('div', { class: 'htx-rails' },
       h('div', { class: 'stack' },
-        ui.card({
-          title: 'Khung giờ hiện tại của gói',
-          actions: packageStatusBadge(pkg.status),
-          body: ui.kv([
-            listPkg ? ['Địa phương', listPkg.locality] : null,
-            listPkg ? ['Dịch vụ', serviceNameOf(servicesMap, listPkg.serviceId)] : null,
-            ['Bắt đầu', ui.fmt.dateTime(Date.parse(pkg.startAt))],
-            ['Kết thúc', ui.fmt.dateTime(Date.parse(pkg.endAt))],
-          ]),
-        }),
-        latestCard,
         ui.card({
           title: 'Lịch sử dời lịch',
           body: history.length
@@ -1533,7 +1568,18 @@ async function postponementScreen(ctx) {
               now: !item.appliedAt && latest?.version === item.version,
             })))
             : h('p', { class: 'muted' }, 'Chưa có lịch sử dời lịch.'),
-        })),
+        }),
+        ui.card({
+          title: 'Khung giờ hiện tại của gói',
+          actions: packageStatusBadge(pkg.status),
+          body: ui.kv([
+            listPkg ? ['Địa phương', listPkg.locality] : null,
+            listPkg ? ['Dịch vụ', serviceNameOf(servicesMap, listPkg.serviceId)] : null,
+            ['Bắt đầu', ui.fmt.dateTime(Date.parse(pkg.startAt))],
+            ['Kết thúc', ui.fmt.dateTime(Date.parse(pkg.endAt))],
+          ]),
+        }),
+        latestCard),
       h('div', { class: 'stack' },
         proposeForm
           ? ui.card({
@@ -1697,14 +1743,15 @@ async function inspectionScreen(ctx) {
   const activeStatus = inspectionStatusOf(activeInspection);
   const pkgShift = selectedPkg ? shiftByPackage.get(selectedPkg.id) : null;
 
-  const counts = { total: bookingIds.length, pending: 0, stale: 0, passed: 0, failed: 0, waiting: 0 };
+  const counts = { total: bookingIds.length, pending: 0, stale: 0, passed: 0, failed: 0, waiting: 0, unknown: 0 };
   for (const id of bookingIds) {
     const st = inspectionStatusOf(inspectionsById.get(id)).key;
     if (st === 'passed') counts.passed += 1;
     else if (st === 'stale') counts.stale += 1;
     else if (st === 'failed') counts.failed += 1;
     else if (st === 'pending') counts.pending += 1;
-    else counts.waiting += 1;
+    else if (st === 'waiting_readiness') counts.waiting += 1;
+    else counts.unknown += 1;
   }
 
   const pkgOptions = packages.map((p) => {
@@ -1907,7 +1954,7 @@ async function inspectionScreen(ctx) {
   const detailPanelNode = await renderDetailPanel();
   if (ctx.stale()) return h('div');
 
-  return h('div', { class: 'stack htx' },
+  return h('div', { class: 'stack htx htx-inspection' },
     ui.screenHead({
       title: 'Thẩm định thực địa',
       sub: 'Xác nhận điều kiện thực địa từng đơn trong gói trước khi bắt đầu ca máy.',
@@ -1921,9 +1968,11 @@ async function inspectionScreen(ctx) {
       ['Đơn trong gói', counts.total],
       ['Chờ thẩm định', counts.pending],
       ['Hết hiệu lực', counts.stale],
+      ['Chờ điều kiện', counts.waiting],
+      counts.unknown ? ['Chưa rõ', counts.unknown] : null,
       ['Đã đạt', counts.passed],
       ['Không đạt', counts.failed],
-    ]) : null,
+    ].filter(Boolean)) : null,
     packages.length > 1 && selectedPkg ? ui.card({
       title: 'Chọn gói việc để thẩm định',
       body: ui.field({
@@ -1936,29 +1985,28 @@ async function inspectionScreen(ctx) {
         }),
       }),
     }) : null,
-    selectedPkg && bookingIds.length
-      ? h('div', { class: 'htx-cols' },
-        ui.card({
-          title: 'Đơn trong gói',
-          subtitle: `${selectedPkg.locality} · ${serviceNameOf(servicesMap, selectedPkg.serviceId)}`,
-          body: ui.list(bookingIds.map((bid, idx) => {
-            const insp = inspectionsById.get(bid);
-            const st = inspectionStatusOf(insp);
-            const metaText = [`Mã đơn ${shortId(bid)}`];
-            if (insp?.latest?.stale) metaText.push('Cần thẩm định lại');
-            return ui.pick({
-              title: `Đơn ${idx + 1}`,
-              meta: metaText.join(' · '),
-              right: ui.badge(st.label, st.tone),
-              selected: bid === selectedBookingId,
-              control: 'none',
-              icon: 'clipboard-text',
-              onSelect: () => ctx.go(url('htx', 'H-04', { pkg: selectedPkg.id, id: bid })),
-            });
-          })),
-        }),
-        detailPanelNode)
-      : detailPanelNode);
+    selectedPkg && bookingIds.length ? ui.card({
+      title: 'Đơn trong gói',
+      subtitle: `${selectedPkg.locality} · ${serviceNameOf(servicesMap, selectedPkg.serviceId)}`,
+      body: ui.table({
+        caption: 'Kết quả thẩm định từng đơn trong gói',
+        rows: bookingIds.map((id, i) => ({ id, number: i + 1, inspection: inspectionsById.get(id) })),
+        cols: [
+          { label: 'Đơn', render: ({ id, number }) => h('div', null, h('strong', null, `Đơn ${number}`), h('div', { class: 'small muted' }, `Mã đơn ${shortId(id)}`)) },
+          { label: 'Tình trạng', render: ({ inspection }) => {
+            const status = inspectionStatusOf(inspection);
+            return ui.badge(status.label, status.tone);
+          } },
+          { label: 'Ghi nhận gần nhất', render: ({ inspection }) => inspection?.latest?.createdAt
+            ? ui.fmt.dateTime(Date.parse(inspection.latest.createdAt)) : 'Chưa ghi nhận' },
+          { label: 'Lý do không đạt', render: ({ inspection }) => inspection?.latest?.reason || 'Không có' },
+          { label: 'Chi tiết', render: ({ id, number }) => id === selectedBookingId
+            ? ui.badge('Đang xem', 'outline')
+            : ui.button({ label: 'Xem thẩm định', ariaLabel: `Xem thẩm định đơn ${number}`, kind: 'secondary', size: 'sm', href: url('htx', 'H-04', { pkg: selectedPkg.id, id }) }) },
+        ],
+      }),
+    }) : null,
+    detailPanelNode);
 }
 
 /* ---------- H-08: Hòa giải cấp HTX ---------- */
@@ -2254,23 +2302,22 @@ async function mediationScreen(ctx) {
       if (!queueItem.eligible || queueItem.conflictCode) {
         const conflictText = htxConflictLabel(queueItem.conflictCode);
         return h('div', { class: 'stack' },
+          ui.banner({
+            tone: 'error',
+            title: 'Phải từ chối và chuyển lên quản trị viên',
+            text: `${conflictText}. Hệ thống khóa xem chi tiết, bằng chứng và phương án đối với HTX có xung đột lợi ích.`,
+          }),
           ui.card({
             title: `Vụ việc ${shortId(queueItem.id)}`,
             actions: ui.badge('Không đủ điều kiện', 'error'),
-            body: h('div', { class: 'stack-sm' },
-              ui.banner({
-                tone: 'error',
-                title: 'Phải từ chối và chuyển lên quản trị viên',
-                text: `${conflictText}. Hệ thống khóa xem chi tiết, bằng chứng và phương án đối với HTX có xung đột lợi ích.`,
-              }),
-              ui.kv([
-                ['Mã vụ việc', h('span', { class: 'mono' }, queueItem.id)],
-                ['Mã đơn', h('span', { class: 'mono' }, queueItem.bookingId)],
-                ['Lý do khiếu nại', DISPUTE_REASONS[queueItem.reason] || queueItem.reason],
-                ['Cấp hòa giải', 'HTX (cần chuyển quản trị viên)'],
-                ['Xung đột ghi nhận', conflictText],
-                ['Mở lúc', ui.fmt.dateTime(Date.parse(queueItem.createdAt))],
-              ])),
+            body: ui.kv([
+              ['Mã vụ việc', h('span', { class: 'mono' }, queueItem.id)],
+              ['Mã đơn', h('span', { class: 'mono' }, queueItem.bookingId)],
+              ['Lý do khiếu nại', DISPUTE_REASONS[queueItem.reason] || queueItem.reason],
+              ['Cấp hòa giải', 'HTX (cần chuyển quản trị viên)'],
+              ['Xung đột ghi nhận', conflictText],
+              ['Mở lúc', ui.fmt.dateTime(Date.parse(queueItem.createdAt))],
+            ]),
           }),
           ui.card({
             title: 'Từ chối và chuyển cấp quản trị viên',
@@ -2536,6 +2583,30 @@ async function mediationScreen(ctx) {
             dispute.escalationReason ? ['Ghi chú chuyển cấp', dispute.escalationReason] : null,
           ])),
       }),
+      isActiveMediator ? ui.card({
+        title: 'Đề xuất phương án mới',
+        body: h('div', { class: 'stack-sm' },
+          proposalForm,
+          h('details', null,
+            h('summary', { class: 'small muted' }, 'Không thể tiếp tục hòa giải? Chuyển lên quản trị viên nền tảng'),
+            h('div', { class: 'stack-sm' },
+              buildEscalationForm({
+                ctx,
+                disputeId: dispute.id,
+                defaultConflictType: 'RECUSAL_REQUEST',
+                noteText: 'Khi chuyển lên quản trị viên, quyền xem chi tiết và gửi phương án của HTX trên vụ việc này sẽ kết thúc ngay.',
+              })))),
+      }) : ui.card({
+        title: 'Trạng thái thao tác hòa giải',
+        body: ui.note({
+          tone: 'info',
+          text: dispute.status !== 'OPEN'
+            ? 'Vụ việc đã kết thúc nên không thể gửi thêm phương án.'
+            : dispute.mediationLevel === 'ADMIN'
+              ? 'Vụ việc đã được chuyển lên quản trị viên nền tảng xử lý.'
+              : 'Bạn chỉ xem được chi tiết ở chế độ chỉ đọc hoặc vụ việc không còn do bạn trực tiếp hòa giải.',
+        }),
+      }),
       ui.card({
         title: 'Diễn biến vụ việc',
         body: timelineRows.length
@@ -2565,37 +2636,13 @@ async function mediationScreen(ctx) {
                 done: true,
               };
             }))) : null),
-      }),
-      isActiveMediator ? ui.card({
-        title: 'Đề xuất phương án mới',
-        body: h('div', { class: 'stack-sm' },
-          proposalForm,
-          h('details', null,
-            h('summary', { class: 'small muted' }, 'Không thể tiếp tục hòa giải? Chuyển lên quản trị viên nền tảng'),
-            h('div', { class: 'stack-sm' },
-              buildEscalationForm({
-                ctx,
-                disputeId: dispute.id,
-                defaultConflictType: 'RECUSAL_REQUEST',
-                noteText: 'Khi chuyển lên quản trị viên, quyền xem chi tiết và gửi phương án của HTX trên vụ việc này sẽ kết thúc ngay.',
-              })))),
-      }) : ui.card({
-        title: 'Trạng thái thao tác hòa giải',
-        body: ui.note({
-          tone: 'info',
-          text: dispute.status !== 'OPEN'
-            ? 'Vụ việc đã kết thúc nên không thể gửi thêm phương án.'
-            : dispute.mediationLevel === 'ADMIN'
-              ? 'Vụ việc đã được chuyển lên quản trị viên nền tảng xử lý.'
-              : 'Bạn chỉ xem được chi tiết ở chế độ chỉ đọc hoặc vụ việc không còn do bạn trực tiếp hòa giải.',
-        }),
       }));
   }
 
   const detailPanel = await renderDetailColumn();
   if (ctx.stale()) return h('div');
 
-  return h('div', { class: 'stack htx' },
+  return h('div', { class: 'stack htx htx-mediation' },
     ui.screenHead({
       title: 'Hòa giải cấp HTX',
       sub: 'Kiểm tra xung đột lợi ích, tự nhận hòa giải vụ việc đủ điều kiện, xem bằng chứng và đề xuất phương án theo phiên bản.',
@@ -2613,7 +2660,7 @@ async function mediationScreen(ctx) {
       tone: 'info',
       text: 'Nguyên tắc hòa giải cấp HTX: không nhận thay HTX khác, từ chối và chuyển cấp ngay khi có xung đột lợi ích, không đồng ý thay các bên, không tự đóng chưa giải quyết và không giữ hay chuyển tiền.',
     }),
-    h('div', { class: 'htx-cols' }, listCard, detailPanel));
+    h('div', { class: 'htx-cols htx-cols--mediation' }, listCard, detailPanel));
 }
 
 export const screens = [
