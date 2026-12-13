@@ -67,19 +67,29 @@ async function coopOverview(ctx) {
   if (!Array.isArray(data?.communes) || !data.delegated) throw new Error('Máy chủ trả về phạm vi địa bàn không hợp lệ.');
   const { bookingCount, requestedCount, groupedCount, assignedCount } = data.delegated;
   const metrics = [['Đơn giao trực tiếp', bookingCount], ['Đang chờ gom', requestedCount], ['Đã gom', groupedCount], ['Đã có máy', assignedCount]];
-  return h('div', { class: 'stack htx-overview' },
-    ui.screenHead({ title: 'Tổng quan địa bàn',
+  const commune = data.communes.length === 1 ? data.communes[0] : null;
+  const task = (title, text, code, icon) => h('a', { class: 'htx-task htx-task--info', href: ctx.url('htx', code) },
+    ui.icon(icon), h('span', { class: 'htx-task__main' }, h('span', { class: 'htx-task__title' }, title),
+      h('span', { class: 'small muted' }, text)), ui.icon('caret-right'));
+  return h('div', { class: 'stack htx htx-overview' },
+    ui.screenHead({ title: commune ? `Tổng quan địa bàn ${commune.communeName}, ${commune.provinceName}` : 'Tổng quan địa bàn',
       sub: 'Chỉ số tính các đơn giao trực tiếp cho HTX, không phải mọi đơn trong xã.',
       actions: [ui.button({ label: requestedCount > 0 ? `Mở danh sách đơn chờ (${ui.fmt.num(requestedCount)})` : 'Mở danh sách đơn chờ',
         icon: 'list-checks', kind: 'primary', href: ctx.url('htx', 'H-02') })] }),
-    h('dl', { class: 'htx-overview-metrics', 'aria-label': 'Số đơn giao trực tiếp cho HTX' }, metrics.map(([label, value]) =>
-      h('div', null, h('dt', { class: 'small muted' }, label), h('dd', null, ui.fmt.num(value))))),
-    h('div', { class: 'htx-grid--side' },
-      h('section', { class: 'stack-sm', 'aria-label': 'Xã được gán' },
-        h('h2', null, 'Xã được gán'),
-        data.communes.length ? data.communes.map((item) => ui.card({ title: `${item.communeName}, ${item.provinceName}`, subtitle: `Mã xã ${item.communeCode} · Địa bàn được gán` }))
-          : ui.empty({ icon: 'map-pin', title: 'Chưa có xã được giao', text: 'Liên hệ quản trị viên để được phân công địa bàn.' })),
-      ui.card({ title: 'Phạm vi dữ liệu', body: h('p', { class: 'small muted' }, 'Quản trị viên nhập mã và tên địa bàn. Hệ thống chưa đối chiếu với danh bạ hành chính quốc gia hoặc tự khớp tên xã trong hồ sơ ruộng với mã địa bàn.') })));
+    h('dl', { class: 'htx-metrics', 'aria-label': 'Số đơn giao trực tiếp cho HTX' }, metrics.map(([label, value]) =>
+      h('div', null, h('dt', null, label), h('dd', null, ui.fmt.num(value))))),
+    h('div', { class: 'htx-rails' },
+      h('div', { class: 'stack' },
+        ui.card({ title: 'Xã được gán', body: data.communes.length
+          ? ui.table({ caption: 'Phạm vi xã được gán cho HTX', rows: data.communes, cols: [
+            { key: 'communeName', label: 'Xã' }, { key: 'provinceName', label: 'Tỉnh' }, { key: 'communeCode', label: 'Mã xã' },
+          ] })
+          : ui.empty({ icon: 'map-pin', title: 'Chưa có xã được giao', text: 'Liên hệ quản trị viên để được phân công địa bàn.' }) }),
+        ui.note({ tone: 'info', text: 'Quản trị viên nhập mã và tên địa bàn. Hệ thống chưa đối chiếu với danh bạ hành chính quốc gia hoặc tự khớp tên xã trong hồ sơ ruộng với mã địa bàn.' })),
+      ui.card({ title: 'Việc điều phối', body: h('div', { class: 'htx-tasks' },
+        task('Gom cụm đơn chờ', 'Chọn đơn phù hợp để tạo gói việc.', 'H-03', 'map-trifold'),
+        task('Thẩm định thực địa', 'Kiểm tra các đơn trong gói trước khi bắt đầu ca.', 'H-04', 'clipboard-text'),
+        task('Theo dõi đội máy', 'Xem trạng thái và nhật ký các ca máy.', 'H-06', 'tractor')) })));
 }
 
 export const screens = [

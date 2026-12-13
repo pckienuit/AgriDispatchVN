@@ -628,7 +628,12 @@ try {
   // ---------- P-10: chủ máy phản hồi khiếu nại đang mở (d3 is OPEN, provider is respondent) ----------
   const responsesOf = async (disputeId, token) => (await must('GET', `/api/disputes/${disputeId}`, { token }))
     .data.events.filter((ev) => ev.type === 'RESPONSE_ADDED');
-  const asideText = () => browser.ev(`document.querySelector('aside')?.innerText || ''`);
+  const disputeDetail = 'main .provider-page--dispute > .provider-split';
+  const disputeStatus = `(() => {
+    const badge = document.querySelector('${disputeDetail} > .stack > .card > .card__head > .badge');
+    return badge?.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ? badge.innerText.trim() : null;
+  })()`;
+  const detailText = () => browser.ev(`document.querySelector('${disputeDetail}')?.innerText || ''`);
   const loginAs = async (who) => {
     await browser.waitFor(`!!document.querySelector('input[name=email]')`);
     await browser.fill('input[name=email]', who.email);
@@ -692,10 +697,10 @@ try {
   assert.equal(afterSubmit.length, 1, `exactly one response event expected, got ${afterSubmit.length}`);
   assert.equal(afterSubmit[0].actorId, provider.user.id, 'response actor must be the provider');
   assert.equal(afterSubmit[0].data.text, responseText, 'stored response text must match submitted text');
-  const aside1 = await asideText();
-  assert.ok(aside1.includes('Đang mở'), 'open dispute must keep status Đang mở after a response');
+  assert.equal(await browser.ev(disputeStatus), 'Đang mở', 'open dispute must keep status Đang mở after a response');
+  const openDetail = await detailText();
   for (const bad of ['Đã hòa giải', 'Đóng chưa giải quyết', 'Lý do đóng']) {
-    assert.equal(aside1.includes(bad), false, `response must not read as case resolution: found "${bad}"`);
+    assert.equal(openDetail.includes(bad), false, `response must not read as case resolution: found "${bad}"`);
   }
   assert.equal(await browser.ev(`document.querySelector('textarea[name=text]')?.value ?? null`), '', 'form clears after success');
   log('P-10 focus after success (report only)', await browser.ev(`document.activeElement?.tagName || 'none'`));
@@ -718,7 +723,7 @@ try {
 
   // Closed case (d1 RESOLVED, provider is respondent): no response form, no consent control, no new event.
   await browser.hash(`#/chu-may/P-10?id=${d1.id}`);
-  await browser.waitFor(`(document.querySelector('aside')?.innerText || '').includes('Đã hòa giải')`);
+  await browser.waitFor(`${disputeStatus} === 'Đã hòa giải'`);
   assert.equal(await browser.ev(`document.querySelectorAll('textarea[name=text]').length`), 0, 'closed case must not show response input');
   assert.equal(await browser.ev(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Gửi phản hồi')`), false, 'closed case must not show send control');
   assert.equal(await browser.ev(`[...document.querySelectorAll('button')].some((b) => b.textContent.includes('Đồng ý phương án'))`), false, 'closed case must not show consent control');
@@ -733,11 +738,10 @@ try {
   await logoutViaAccount();
   await loginAs(provider);
   await browser.hash(`#/chu-may/P-10?id=${d2.id}`);
-  await browser.waitText('Đóng chưa giải quyết');
+  await browser.waitFor(`${disputeStatus} === 'Đóng chưa giải quyết'`);
   assert.equal(await browser.ev(`document.querySelectorAll('textarea[name=text]').length`), 0, 'closed-unresolved case must not show response input');
   assert.equal(await browser.ev(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Gửi phản hồi')`), false, 'closed-unresolved case must not show send control');
-  const aside2 = await asideText();
-  assert.equal(aside2.includes('Đã hòa giải'), false, 'closed-unresolved must not read as resolved');
+  assert.equal((await detailText()).includes('Đã hòa giải'), false, 'closed-unresolved must not read as resolved');
   const closedApi = await api('POST', `/api/disputes/${d2.id}/responses`, { token: provider.token, body: { text: 'Synthetic late reply' } });
   assert.equal(closedApi.status, 409, `late response on closed case must be 409, got ${closedApi.status}`);
   assert.equal(closedApi.data.error.code, 'DISPUTE_NOT_OPEN');

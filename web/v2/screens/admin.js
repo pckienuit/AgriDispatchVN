@@ -610,7 +610,9 @@ async function roleRequestsScreen(ctx) {
     const isSelfPending = r.status === 'PENDING' && r.userId === ctx.user.id;
     return ui.pick({
       title: r.userName,
-      meta: `${ROLE_LABEL[r.role] || r.role} · ${fmtTime(r.createdAt)}${isSelfPending ? ' · Yêu cầu của bạn' : ''}`,
+      meta: h('span', { class: 'admin-queue-meta' },
+        h('span', null, ROLE_LABEL[r.role] || r.role, isSelfPending ? ' · Yêu cầu của bạn' : ''),
+        h('time', { datetime: r.createdAt }, fmtTime(r.createdAt))),
       icon: ROLE_ICON[r.role] || 'user',
       right: ui.badge(...statusInfo),
       selected: Boolean(selected && selected.id === r.id),
@@ -632,7 +634,10 @@ async function roleRequestsScreen(ctx) {
     subtitle: 'Yêu cầu đang chờ được xếp lên đầu danh sách.',
     body: h('div', { class: 'stack-sm' },
       items.length
-        ? h('div', { class: 'stack-sm', role: 'group', 'aria-label': 'Yêu cầu vai trò' }, listNodes)
+        ? h('div', { class: 'admin-role-list', role: 'group', 'aria-label': 'Yêu cầu vai trò' },
+          h('div', { class: 'admin-role-list__labels', 'aria-hidden': 'true' },
+            h('span', null, 'Người gửi'), h('span', null, 'Vai trò'), h('span', null, 'Gửi lúc'), h('span', null, 'Trạng thái')),
+          listNodes)
         : ui.empty({ icon: 'seal-check', title: offset ? 'Không còn yêu cầu ở trang này' : 'Chưa có yêu cầu vai trò nào', text: 'Khi người dùng gửi yêu cầu vai trò mới, hồ sơ sẽ hiện ở đây.' }),
       pager),
   });
@@ -1215,11 +1220,13 @@ async function disputeDetailNode(ctx, disputeId) {
   return h('div', { class: 'stack' },
     infoCard,
     escalationTraceCard(dispute, escalations),
-    timelineCard,
-    evidenceSection(ctx, dispute),
-    proposalsCard,
-    canAssignMediator(ctx.user, dispute) ? assignMediatorCard(ctx, dispute) : null,
-    mediatorActionsCard(ctx, dispute));
+    h('div', { class: 'admin-case-panels' },
+      evidenceSection(ctx, dispute),
+      h('div', { class: 'stack' },
+        canAssignMediator(ctx.user, dispute) ? assignMediatorCard(ctx, dispute) : null,
+        mediatorActionsCard(ctx, dispute),
+        proposalsCard)),
+    timelineCard);
 }
 
 async function disputeReviewScreen(ctx) {
@@ -1345,7 +1352,7 @@ async function disputeReviewScreen(ctx) {
     ? await disputeDetailNode(ctx, selectedId)
     : ui.empty({ icon: 'gavel', title: 'Chưa chọn vụ việc', text: 'Chọn một vụ việc ở danh sách để xem diễn biến, chuyển cấp, gán người hòa giải hoặc đề xuất phương án.' });
 
-  return h('div', { class: 'stack admin-screen' },
+  return h('div', { class: 'stack admin-screen admin-disputes' },
     ui.screenHead({
       title: 'Trọng tài tranh chấp',
       sub: 'Phân biệt hàng chờ HTX và Quản trị. Vụ việc cấp HTX cần lập biên bản chuyển cấp trước khi gán Quản trị viên độc lập; nền tảng không giữ hay chuyển tiền.',
@@ -1373,26 +1380,38 @@ async function platformParametersScreen(ctx) {
   });
 
   if (section === 'services') {
-    return h('div', { class: 'stack admin-screen' },
+    return h('div', { class: 'stack admin-screen admin-settings' },
       ui.screenHead({ title: 'Danh mục dịch vụ và đơn giá', sub: 'Quản trị viên tạo, chỉnh sửa và ngừng mở dịch vụ giá thật (real-labelled). Dữ liệu mô phỏng giữ nguyên nhãn riêng.' }),
       switcher,
       await renderServiceManagement(ctx));
   }
 
   const { data } = await ctx.api.request('GET', '/api/admin/platform-parameters', { auth: true });
-  const rows = Object.entries(data.effective.values || {}).map(([key, value]) => paramReadRow(key, value));
-  const readback = ui.kv(rows);
-  readback.classList.add('param-read');
+  const entries = Object.entries(data.effective.values || {});
+  const dispatchKeys = new Set(['clusterMinHa', 'clusterTargetHa', 'clusterMaxHa', 'droneMinHa', 'radiusM', 'dtDays', 'tier1Km', 'tier2Km', 'round1Hours', 'depositHours', 'disputeHours']);
+  const groups = [
+    ['Gom cụm, điều phối và thời hạn', entries.filter(([key]) => dispatchKeys.has(key))],
+    ['Đơn giá, phụ phí và tỷ lệ', entries.filter(([key]) => Object.hasOwn(PARAM_READ, key) && !dispatchKeys.has(key))],
+    ['Tham số khác', entries.filter(([key]) => !Object.hasOwn(PARAM_READ, key))],
+  ];
+  const readback = h('div', { class: 'stack' }, groups.filter(([, rows]) => rows.length).map(([label, rows]) => {
+    const list = ui.kv(rows.map(([key, value]) => paramReadRow(key, value)));
+    list.classList.add('param-read');
+    return h('div', { class: 'stack-sm' }, h('h3', null, label), list);
+  }));
   const note = ui.textarea({ name: 'note', rows: 2, maxlength: 500 });
   const valuesArea = ui.textarea({ name: 'values', rows: 8, maxlength: 4000, value: JSON.stringify(data.effective.values || {}, null, 2) });
-  const form = apiForm({ submitLabel: 'Lưu phiên bản giả định', fields: [ui.note({ tone: 'warn', text: 'Tham số gom cụm và báo giá đều là giả định vận hành, chưa xác nhận bằng khảo sát. Không phải mức phí thực thu.' }), ui.field({ label: 'Tham số dạng JSON', required: true, hint: 'Chỉ khóa đã hỗ trợ. Giá trị có giới hạn máy chủ.', input: valuesArea }), ui.field({ label: 'Lý do thay đổi', required: true, input: note })], async run(fd) {
+  const form = apiForm({ submitLabel: 'Lưu phiên bản giả định', fields: [ui.field({ label: 'Tham số dạng JSON', required: true, hint: 'Chỉ khóa đã hỗ trợ. Giá trị có giới hạn máy chủ.', input: valuesArea }), ui.field({ label: 'Lý do thay đổi', required: true, input: note })], async run(fd) {
     let values; try { values = JSON.parse(String(fd.get('values') || '')); } catch { throw new Error('JSON chưa hợp lệ.'); }
     await ctx.api.request('PUT', '/api/admin/platform-parameters', { auth: true, body: { values, note: String(fd.get('note') || '') } });
   }, onDone() { if (!ctx.stale()) { ctx.toast('Đã lưu phiên bản tham số.', 'ok'); ctx.rerender(); } } });
-  return h('div', { class: 'stack admin-screen' },
+  return h('div', { class: 'stack admin-screen admin-settings' },
     ui.screenHead({ title: 'Tham số vận hành', sub: 'Các giá trị là giả định được gắn nhãn. Không cấu hình thu phí thật.' }),
     switcher,
-    ui.card({ title: `Phiên bản ${data.effective.version}`, subtitle: data.effective.createdAt ? fmtTime(data.effective.createdAt) : 'Chưa lưu phiên bản', body: h('div', { class: 'stack' }, readback, form) }),
+    ui.banner({ tone: 'warn', text: 'Tham số gom cụm và báo giá đều là giả định vận hành, chưa xác nhận bằng khảo sát. Không phải mức phí thực thu.' }),
+    h('div', { class: 'admin-settings-panels' },
+      ui.card({ title: `Phiên bản ${data.effective.version}`, subtitle: data.effective.createdAt ? fmtTime(data.effective.createdAt) : 'Chưa lưu phiên bản', body: readback }),
+      ui.card({ title: 'Cập nhật tham số', body: form })),
     ui.card({ title: 'Lịch sử phiên bản', body: ui.table({
       rows: data.history,
       emptyTitle: 'Chưa có phiên bản tham số đã lưu',
@@ -1408,10 +1427,10 @@ async function platformParametersScreen(ctx) {
 async function complianceScreen(ctx) {
   const { data } = await ctx.api.request('GET', '/api/admin/compliance-status', { auth: true });
   const items = Array.isArray(data?.items) ? data.items : [];
-  return h('div', { class: 'stack admin-screen' },
+  return h('div', { class: 'stack admin-screen admin-compliance' },
     ui.screenHead({ title: 'Trạng thái tuân thủ', sub: 'Danh sách sự kiện đã lưu để theo dõi vận hành.' }),
     ui.banner({ tone: 'warn', title: 'Không phải chứng nhận pháp lý', text: 'Trạng thái này chỉ đọc nhật ký dữ liệu hiện có. Không đánh giá hoặc xác nhận tuân thủ pháp luật.' }),
-    ui.table({
+    ui.card({ title: 'Nhật ký sự kiện', body: ui.table({
       rows: items,
       emptyTitle: 'Chưa có sự kiện tuân thủ nào',
       emptyText: 'Nhật ký thay đổi tham số, tuyển dụng và báo cáo tin tuyển sẽ hiện ở đây.',
@@ -1421,11 +1440,18 @@ async function complianceScreen(ctx) {
         { key: 'to_status', label: 'Trạng thái', render: (r) => h('span', { class: 'admin-wrap-text' }, r.to_status || '') },
         { key: 'created_at', label: 'Thời điểm', render: (r) => h('span', { class: 'small muted', title: r.created_at }, isInstant(r.created_at) ? fmtTime(r.created_at) : String(r.created_at || '')) },
       ],
-    }));
+    }) }));
 }
 
 async function jobReportsScreen(ctx) {
   const limit = 20;
+  // Read the raw query: the router drops oversized values and later duplicates.
+  const hash = globalThis.location.hash;
+  const queryStart = hash.indexOf('?');
+  const requestedIds = queryStart < 0 ? [] : new globalThis.URLSearchParams(hash.slice(queryStart + 1)).getAll('id');
+  const explicitId = requestedIds.length > 0;
+  const reportId = requestedIds.length === 1 && requestedIds[0].length === 36 && UUID.test(requestedIds[0])
+    ? requestedIds[0].toLowerCase() : null;
   const rawOffset = Number(ctx.params.offset ?? 0);
   const offset = Number.isInteger(rawOffset) && rawOffset >= 0 && rawOffset <= 10000 ? rawOffset : 0;
   let data;
@@ -1440,12 +1466,15 @@ async function jobReportsScreen(ctx) {
   const items = Array.isArray(data?.items) ? data.items : null;
   if (!items) throw badResponse();
   const statuses = { OPEN: ['Chờ xem xét', 'warn'], REVIEWED: ['Đã xem xét', 'ok'], DISMISSED: ['Đã bác báo cáo', 'outline'] };
-  const cards = items.map((r) => {
+  const selected = explicitId ? (reportId && items.find((r) => r.id === reportId)) : items[0];
+  const reportStatus = (r) => statuses[r.status] ?? ['Chưa rõ', 'outline'];
+  const detail = (r) => {
     const note = ui.textarea({ name: 'reviewNote', rows: 2, maxlength: 1000 });
     const reviewAlert = h('p', { class: 'msg msg--error', role: 'alert', tabindex: '-1', hidden: true });
     const decide = (label, status) => apiButton({
       label, kind: 'secondary',
       async run() {
+        if (ctx.stale()) return null;
         reviewAlert.hidden = true;
         const noteText = note.value.trim();
         if ([...noteText].length > 1000) {
@@ -1468,18 +1497,24 @@ async function jobReportsScreen(ctx) {
       },
       onDone: (res) => { if (res && !ctx.stale()) ctx.rerender(); },
     });
-    const review = r.status === 'OPEN' ? h('div', { class: 'stack-sm' },
+    const review = r.status === 'OPEN' ? h('div', { class: 'stack-sm admin-report-actions' },
+      h('h3', null, 'Xem xét báo cáo'),
       ui.field({ label: 'Ghi chú xét duyệt', input: note }),
       h('div', { class: 'btn-row' }, decide('Ghi nhận đã xem xét', 'REVIEWED'), decide('Bác báo cáo', 'DISMISSED')),
       reviewAlert) : null;
     const reason = ui.textarea({ name: 'closeReason', rows: 2, maxlength: 1000 });
     const closeAlert = h('p', { class: 'msg msg--error', role: 'alert', tabindex: '-1', hidden: true });
-    const close = r.job_status === 'OPEN' ? h('div', { class: 'stack-sm' },
+    const close = r.job_status === 'OPEN' ? h('div', { class: 'stack-sm admin-report-actions' },
+      h('h3', null, 'Đóng tin đang mở'),
       ui.field({ label: 'Lý do đóng tin', hint: 'Bắt buộc, từ 1 đến 1000 ký tự.', input: reason, required: true }),
       apiButton({
         label: 'Đóng tin tuyển', kind: 'danger',
-        confirm: { title: 'Đóng tin tuyển?', text: 'Tin ngừng nhận hồ sơ mới. Các đề nghị đã được nhận vẫn giữ nguyên.' },
+        confirm: {
+          title: 'Đóng tin tuyển?',
+          text: h('span', { class: 'admin-wrap-text' }, `“${r.title}” (mã tin: ${r.job_id}). Tin ngừng nhận hồ sơ mới. Các đề nghị đã được nhận vẫn giữ nguyên.`),
+        },
         async run() {
+          if (ctx.stale()) return null;
           closeAlert.hidden = true;
           const text = reason.value.trim();
           if (!text || [...text].length > 1000) {
@@ -1503,22 +1538,43 @@ async function jobReportsScreen(ctx) {
         onDone: (res) => { if (res && !ctx.stale()) ctx.rerender(); },
       }),
       closeAlert) : null;
-    const [stLabel, stTone] = statuses[r.status] ?? ['Chưa rõ', 'outline'];
+    const [stLabel, stTone] = reportStatus(r);
     return ui.card({ title: h('span', { class: 'admin-wrap-text' }, r.title), body: h('div', { class: 'stack-sm' },
       h('div', { class: 'row' }, ui.badge(stLabel, stTone), ui.badge(r.job_status === 'OPEN' ? 'Tin đang mở' : 'Tin đã đóng', r.job_status === 'OPEN' ? 'info' : 'outline')),
       h('p', { class: 'admin-wrap-text' }, r.reason),
       r.review_note ? h('p', { class: 'muted admin-wrap-text' }, `Ghi chú: ${r.review_note}`) : null,
       review,
       close) });
-  });
-  return h('div', { class: 'stack admin-screen' },
+  };
+  const pageUrl = (pageOffset) => {
+    const href = url('quan-tri', 'A-06', { offset: pageOffset || null, id: reportId });
+    // Keep invalid selection explicit without copying malformed input into links.
+    return explicitId && !reportId ? `${href}${pageOffset ? '&' : '?'}id=` : href;
+  };
+  const pager = h('div', { class: 'btn-row' },
+    offset > 0 ? ui.button({ label: 'Trang trước', icon: 'arrow-left', href: pageUrl(Math.max(0, offset - limit)) }) : null,
+    items.length === limit && offset + limit <= 10000 ? ui.button({ label: 'Trang sau', icon: 'arrow-right', href: pageUrl(offset + limit) }) : null,
+    ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() }));
+  const queue = ui.card({ title: 'Hàng chờ báo cáo', body: h('div', { class: 'stack-sm' },
+    items.length ? ui.table({ caption: 'Báo cáo tin tuyển trên trang này', rows: items, cols: [
+      { label: 'Tin tuyển', render: (r) => h('a', {
+        class: 'admin-queue-link', href: url('quan-tri', 'A-06', { offset: offset || null, id: r.id }),
+        'aria-current': r === selected ? 'true' : null,
+      }, r.title, h('span', { class: 'small muted' }, `Mã báo cáo: ${shortId(r.id)}`)) },
+      { key: 'reason', label: 'Nội dung báo cáo' },
+      { label: 'Gửi lúc', render: (r) => isInstant(r.created_at) ? h('time', { datetime: r.created_at }, fmtTime(r.created_at)) : null },
+      { label: 'Trạng thái báo cáo', render: (r) => ui.badge(...reportStatus(r)) },
+    ] }) : ui.empty({ icon: 'flag', title: 'Không có báo cáo trên trang này', text: 'Báo cáo do thợ gửi sẽ hiện ở đây.' }),
+    pager) });
+  return h('div', { class: 'stack admin-screen admin-moderation' },
     ui.screenHead({ title: 'Báo cáo tin tuyển', sub: 'Xem xét báo cáo không tự đóng tin hoặc thay đổi đề nghị đã được nhận.' }),
     ui.summaryLine([['Trang', Math.floor(offset / limit) + 1], ['Hiển thị', items.length], ['Chờ xem xét', items.filter((r) => r.status === 'OPEN').length]]),
-    cards.length ? cards : ui.empty({ icon: 'flag', title: 'Không có báo cáo trên trang này', text: 'Báo cáo do thợ gửi sẽ hiện ở đây.' }),
-    h('div', { class: 'btn-row' },
-      offset > 0 ? ui.button({ label: 'Trang trước', icon: 'arrow-left', href: ctx.url('quan-tri', 'A-06', { offset: Math.max(0, offset - limit) || null }) }) : null,
-      cards.length === limit && offset + limit <= 10000 ? ui.button({ label: 'Trang sau', icon: 'arrow-right', href: ctx.url('quan-tri', 'A-06', { offset: offset + limit }) }) : null,
-      ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() })));
+    explicitId && !selected ? h('div', { class: 'admin-report-selection-warning', role: 'status' }, ui.banner({
+      tone: 'warn',
+      title: reportId ? 'Báo cáo được yêu cầu không có trên trang này' : 'Mã báo cáo không hợp lệ',
+      text: items.length ? 'Chọn báo cáo trong hàng chờ hoặc chuyển trang để tìm.' : 'Chuyển trang hoặc tải lại hàng chờ để tìm báo cáo.',
+    })) : null,
+    selected ? h('div', { class: 'admin-split' }, queue, detail(selected)) : queue);
 }
 
 export const screens = [

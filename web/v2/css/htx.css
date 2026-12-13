@@ -26,13 +26,47 @@
 .htx-tags { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .htx-chips-line { display: flex; }
 
-/* H-01: số liệu điều phối từ các đơn được giao trực tiếp. */
-.htx-overview-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin: 0; padding-block: 12px; border-block: 1px solid var(--line); }
-.htx-overview-metrics > div { display: flex; flex-direction: column-reverse; align-self: start; gap: 4px; }
-.htx-overview-metrics dd { margin: 0; font-size: var(--t-32); font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.htx-overview .htx-grid--side > * { min-width: 0; }
+/* Dải số liệu đọc nhanh; giữ số và đơn vị cùng hệ chữ giao diện. */
+.htx-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.htx-metrics > div { display: flex; flex-direction: column-reverse; justify-content: end; gap: 4px; }
+.htx-metrics dt { color: var(--ink-2); font-size: var(--t-14); }
+.htx-metrics dd, .htx-lead {
+  margin: 0;
+  font-size: var(--t-24);
+  font-weight: 600;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.htx-rails { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); align-items: start; }
+.htx-queue-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; max-width: 540px; }
+.htx-queue tr:has(.htx-check:checked), .htx-group tr:has(.htx-check:checked) { background: var(--accent-weak); }
+.htx-inspection tr:has(.badge--warn) td:first-child { border-inline-start: 3px solid var(--fb-warn-ink); }
+.htx-inspection tr:has(.badge--error) td:first-child { border-inline-start: 3px solid var(--fb-danger-ink); }
+.htx-task:focus-visible { outline-offset: -4px; }
+.htx .map, .htx .timeline { min-width: 0; }
+.htx .timeline__meta, .htx .pick__content { overflow-wrap: anywhere; }
+.htx-commission td.r { font-variant-numeric: tabular-nums; }
+.htx-commission td.r::before { text-align: left; }
+
 @media (min-width: 761px) {
-  .htx-overview-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .htx-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .htx-metrics dd, .htx-lead { font-size: var(--t-32); }
+  .htx-metrics--dispatch dd { font-size: var(--t-24); }
+}
+@media (min-width: 1101px) {
+  #main:has(.htx) { width: calc(100% - 132px); max-width: 1308px; padding-inline: 0; }
+  .htx { --gap: 20px; }
+  .htx > .row:has(h1) h1 { font-size: var(--t-32); letter-spacing: -.025em; line-height: 1.2; }
+  .htx-rails { grid-template-columns: minmax(0, 1fr) minmax(300px, 29%); gap: 28px; }
+  .htx-cols--mediation { grid-template-columns: minmax(280px, 29%) minmax(0, 1fr); gap: 28px; }
+  .htx-group .map { --map-h: 360px; }
 }
 
 /* Việc cần xử lý, thông báo, phạm vi xã */
@@ -160,3 +194,15 @@
 }
 
 .htx .leaflet-control-attribution { font-size: 12px; max-width: 100%; white-space: normal; }
+
+/* .hiring-figma is emitted only by HTX recruit and applicants renderers. */
+@media (min-width: 901px) {
+  .hiring-figma .hiring-rails .hiring-create > .note:first-child { padding-block: 12px; }
+  .hiring-figma .hiring-content > .row .btn[href="#/htx/H-10"] {
+    background: var(--surface);
+    border-color: var(--line-ctl);
+    border-radius: var(--r-ctl);
+  }
+  .hiring-figma .hiring-content > .row .btn[href="#/htx/H-10"]:hover { background: var(--surface-2); }
+  .hiring-figma .hiring-journey { padding: 16px; }
+}

@@ -39,28 +39,29 @@ async function commissionScreen(ctx) {
     rows: items,
     cols: [
       { label: 'Đơn / địa bàn', render: (item) => h('div', null, h('strong', null, item.locality || 'Chưa có địa bàn'), h('div', { class: 'small muted' }, `Đơn ${item.bookingId.slice(0, 8)}`)) },
-      { label: 'Cơ sở tính', render: (item) => h('div', null, money(item.hypotheticalBaseVnd), h('div', { class: 'small muted' }, item.source)) },
-      { label: 'Ước tính 3%', render: (item) => h('strong', null, money(item.hypotheticalCommissionVnd)) },
-      { label: 'Đã xác nhận thanh toán', render: (item) => money(item.confirmedCustomerTotalVnd) },
+      { label: 'Cơ sở tính', align: 'r', render: (item) => h('div', null, money(item.hypotheticalBaseVnd), h('div', { class: 'small muted' }, item.source)) },
+      { label: 'Ước tính 3%', align: 'r', render: (item) => h('strong', null, money(item.hypotheticalCommissionVnd)) },
+      { label: 'Tiền khách trả đã được bên nhận xác nhận', align: 'r', render: (item) => money(item.confirmedCustomerTotalVnd) },
       { label: 'Tình trạng', render: (item) => h('span', null, item.hasOpenDispute ? `${item.state} · có khiếu nại` : item.state) },
 
     ],
   });
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'stack htx htx-commission' },
     ui.screenHead({ title: 'Ước tính hoa hồng', sub: 'Toàn bộ đơn thuộc phạm vi HTX này.', actions: [ui.button({ label: 'Về hiện trường', kind: 'secondary', href: ctx.url('htx', 'H-06') })] }),
     ui.note({ tone: 'warn', text: summary.notice || 'Tỷ lệ 3% chỉ là giả định, chưa được duyệt. Số liệu không phải khoản phải thu, khoản phải trả hay đã chi.' }),
-    ui.summaryLine([
-      ['Đơn trong phạm vi', summary.scopedBookingCount],
-      ['Đã đồng ý giá', summary.agreedAcceptanceCount],
+    h('dl', { class: 'htx-metrics' }, [
+      ['Đơn trong phạm vi', ui.fmt.num(summary.scopedBookingCount)],
+      ['Đã đồng ý giá', ui.fmt.num(summary.agreedAcceptanceCount)],
       ['Ước tính trên giá đã đồng ý', money(summary.totalHypotheticalCommissionOnAgreedVnd)],
       ['Ước tính mọi đơn chưa hủy', money(summary.totalHypotheticalCommissionAllNonCancelledVnd)],
-    ]),
-    ui.summaryLine([
+    ].map(([label, value]) => h('div', null, h('dt', null, label), h('dd', null, value)))),
+    ui.card({ title: 'Ước tính theo đơn', body: items.length ? rows
+      : ui.empty({ icon: 'hand-coins', title: 'Chưa có đơn trong phạm vi', text: 'Khi có đơn được giao trực tiếp hoặc thuộc gói của HTX, ước tính sẽ hiện tại đây.' }) }),
+    ui.card({ title: 'Khoản đã ghi nhận', body: ui.kv([
+      ['Khách đã báo và bên nhận đã xác nhận', money(summary.totalConfirmedCustomerPaymentsVnd)],
       ['HTX phải thu', money(summary.owedToHtxVnd)],
       ['HTX đã nhận', money(summary.paidToHtxVnd)],
-      ['Đã xác nhận từ khách', money(summary.totalConfirmedCustomerPaymentsVnd)],
-    ]),
-    items.length ? rows : ui.empty({ icon: 'hand-coins', title: 'Chưa có đơn trong phạm vi', text: 'Khi có đơn được giao trực tiếp hoặc thuộc gói của HTX, ước tính sẽ hiện tại đây.' }),
+    ]) }),
     h('div', { class: 'btn-row' },
       data.offset > 0 ? ui.button({ label: 'Đơn mới hơn', kind: 'secondary', href: ctx.url('htx', 'H-09', { offset: Math.max(0, data.offset - PAGE_SIZE) }) }) : null,
       data.offset + data.limit < summary.scopedBookingCount ? ui.button({ label: 'Đơn cũ hơn', kind: 'secondary', href: ctx.url('htx', 'H-09', { offset: data.offset + data.limit }) }) : null));

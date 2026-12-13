@@ -124,7 +124,7 @@ function frame(route, screen, body, action, titleOverride) {
     }) }, 'Đăng nhập')
     : null;
   const who = session.user && code !== 'C-02' ? h('a', {
-    class: 'btn btn--ghost shell-account', href: url(role.slug, 'C-02'), 'aria-label': 'Tài khoản', title: session.user.name,
+    id: 'shell-account-link', class: 'btn btn--ghost shell-account', href: url(role.slug, 'C-02'), 'aria-label': 'Tài khoản', title: session.user.name,
   }, ui.icon('user')) : (authHeaderCta
     ? h('a', { class: 'btn btn--secondary auth-header-cta', href: authHeaderCta.href }, authHeaderCta.label)
     : catalogLogin);
@@ -138,7 +138,10 @@ function frame(route, screen, body, action, titleOverride) {
   activeScreenCode = code || null;
   const catalogFooter = body?.classList?.contains('service-catalog') ? h('footer', { class: 'catalog-footer' },
     h('p', null, 'AgriDispatch VN', body.hasAttribute('data-catalog-sample') ? ' · Dữ liệu mẫu minh họa.' : null)) : null;
-  return ui.deskFrame({ size: role.frame, title, back, nav: desktopNav, tabs: nav, who, body, action, isRoot,
+  // F-14/F-15 and O-07 use different workflows from their frames; O-08 already has a body H1.
+  const compactHeader = /^(F-(0[1-9]|1[0-2])|O-0[1-6])$/.test(code || '')
+    || (code === 'F-13' && Boolean(route.params?.booking));
+  return ui.deskFrame({ size: role.frame, title, back, nav: desktopNav, tabs: nav, who, body, action, isRoot, compactHeader,
     footer: catalogFooter, focused: ['C-01', 'C-04', 'C-06'].includes(code) });
 }
 
@@ -148,7 +151,7 @@ let lastHash = null;
 function makeCtx(route, screen, mySeq) {
   let actionNode = null;
   let titleOverride = null;
-  const hash = loc.hash;
+  let hash = loc.hash;
   const ctx = {
     code: screen.code,
     role: route.role,
@@ -170,6 +173,12 @@ function makeCtx(route, screen, mySeq) {
     rerender: () => { if (mySeq === seq) render(true); },
     retryFrom: (trigger) => { if (!ctx.stale()) render(true, trigger); },
     stale: () => mySeq !== seq || loc.hash !== hash,
+    consumeHandoff() {
+      if (ctx.stale() || !Object.keys(ctx.params).some((key) => key.startsWith('chon-'))) return;
+      globalThis.history.replaceState(globalThis.history.state, '', url('htx', 'H-03'));
+      hash = loc.hash;
+      lastHash = hash;
+    },
     toast: ui.toast,
     mounted: false,
     setTitle(title) {
@@ -200,7 +209,9 @@ function makeCtx(route, screen, mySeq) {
 let currentRouteKey = null;
 
 function captureFocusKey() {
-  const el = doc.activeElement;
+  const active = doc.activeElement;
+  // Redrawing the frame closes its popover; restore focus to its invoker, not a now-hidden link.
+  const el = active?.closest('#compact-header-links') ? doc.getElementById('compact-header-toggle') : active;
   if (!el || el === doc.body || !mount.contains(el)) return null;
   const tag = el.tagName.toLowerCase();
   const id = el.id || '';
@@ -390,6 +401,8 @@ async function render(keepFocus, retryFrom) {
     { focusHeading: focusMain || retryFocused });
   currentRouteKey = routeKey;
   ctx.mounted = true;
+  // Keep the queue selection through a failed load. Only a mounted board consumes it.
+  if (route.code === 'H-03' && body.classList?.contains('htx-group')) ctx.consumeHandoff();
 }
 
 export { render };

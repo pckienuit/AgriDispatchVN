@@ -57,8 +57,10 @@
 .provider-feed__actions { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .provider-feed__actions .btn { min-height: 44px; flex: 1 1 auto; white-space: normal; }
 @media (min-width: 1100px) {
-  #main:has(.provider-feed) { width: calc(100% - 132px); max-width: 1308px; padding-inline: 0; }
-  .provider-feed__item { grid-template-columns: minmax(0, 165fr) minmax(0, 472fr) minmax(0, 420fr) minmax(0, 180fr); column-gap: var(--sp-5); }
+  #main:has(.provider-page) { width: calc(100% - 132px); max-width: 1308px; padding-inline: 0; }
+  .provider-feed__item { grid-template-columns: minmax(0, 165fr) minmax(0, 420fr) minmax(0, 390fr) minmax(12rem, 240fr); column-gap: var(--sp-5); }
+  .provider-feed__bank .note__body { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-3); }
+  .provider-feed__bank .btn { width: auto; }
 }
 @media (max-width: 760px) {
   .provider-filter { width: 100%; }
@@ -78,14 +80,46 @@
 }
 
 /* Vùng chạm cho nút micro trên màn chạm */
-.field__wrap .mic { min-width: 44px; min-height: 44px; }
+.provider-page .field__wrap .mic { min-width: 44px; min-height: 44px; }
 
-.table td .stack-sm { gap: 4px; }
-.table td .btn-row, .table td .action { align-items: flex-start; }
+.provider-page .table td .stack-sm { gap: 4px; }
+.provider-page .table td :is(.btn-row, .action) { align-items: flex-start; }
 .provider-empty .action { align-items: flex-start; }
 .provider-filter > .field { align-self: flex-end; }
 .provider-split .field > .seg, .provider-filter .seg { align-self: flex-start; max-width: 100%; flex-wrap: wrap; }
 .provider-aside .list > li { padding: 0; }
 .provider-aside .list a.item { padding: 8px 12px; }
-.table td .stack-sm > .badge { align-self: flex-start; }
+.provider-page .table td .stack-sm > .badge { align-self: flex-start; }
 .provider-act .action { align-items: flex-start; }
+
+.provider-page { min-width: 0; overflow-wrap: anywhere; }
+.provider-page .provider-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--sp-3) var(--sp-4);
+  margin: 0;
+  padding-block: var(--sp-3);
+  border-block: 1px solid var(--line);
+}
+.provider-metrics .summary-line__item { display: grid; gap: var(--sp-1); align-content: start; }
+.provider-metrics .summary-line__sep { display: none; }
+.provider-metrics .summary-line__item > strong {
+  font-size: var(--t-18);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.provider-related { display: grid; gap: var(--gap); align-items: start; }
+.provider-jump { scroll-margin-block-start: calc(var(--topbar-h, 70px) + var(--sp-3)); }
+.provider-page--fleet .provider-jump { max-width: 38rem; }
+
+@media (min-width: 901px) {
+  .provider-page:not(.provider-feed) > .row--top:first-child { padding-block-end: var(--sp-3); border-bottom: 1px solid var(--line); }
+  .provider-page:not(.provider-feed) > .row--top:first-child h1 { font-size: clamp(var(--t-28), 3vw, var(--t-40)); }
+  .provider-metrics .summary-line__item > strong { font-size: var(--t-24); }
+  .provider-related { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .provider-applicant { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--sp-4); }
+  .provider-recruit-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .provider-recruit-form > :not(.field),
+  .provider-recruit-form > .field:has([name='title'], [name='taskSummary'], [name='requiredSkills']) { grid-column: 1 / -1; }
+  .provider-recruit-form > button[type='submit'] { justify-self: start; width: auto; }
+}

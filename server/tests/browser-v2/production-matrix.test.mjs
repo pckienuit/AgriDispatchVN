@@ -264,6 +264,31 @@ async function openGuardedMatrixBrowser(opts) {
 
 const matrixSummary = [];
 
+// O-03's result is a native card link, not a .btn. Check the real target, not an empty-state exemption.
+async function operatorJobReachable(jobLink, tag) {
+  await browser.ev("document.querySelector('#main').scrollIntoView({ block: 'end' }); window.scrollTo(0, document.documentElement.scrollHeight)");
+  await browser.sleep(150);
+  const reach = await browser.ev(`(() => {
+    const link = document.querySelector(${JSON.stringify(jobLink)});
+    const r = link.getBoundingClientRect();
+    const coveredByBar = [...document.querySelectorAll('.tabbar, .actionbar, .mbar, .topbar')].some((bar) => {
+      if (!['fixed', 'sticky'].includes(getComputedStyle(bar).position)) return false;
+      const b = bar.getBoundingClientRect();
+      return b.width > 0 && b.height > 0 && b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top;
+    });
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return { inViewport: r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth + 1,
+      coveredByBar, hit: link.contains(hit) };
+  })()`);
+  assert.deepEqual(reach, { inViewport: true, coveredByBar: false, hit: true }, `${tag} bottom job link unreachable: ${JSON.stringify(reach)}`);
+}
+
+async function pressMatrixKey(key, windowsVirtualKeyCode, text) {
+  const params = { key, code: key, windowsVirtualKeyCode, nativeVirtualKeyCode: windowsVirtualKeyCode };
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', ...params, ...(text ? { text } : {}) });
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', ...params });
+}
+
 try {
   await migrate(pool);
   await seedCatalog(pool);
@@ -953,6 +978,9 @@ try {
             const [code, heading] = screens[idx];
             await browser.hash(`#/${slug}/${code}`);
             await browser.settled();
+            const jobRoute = code === 'O-03' ? `#/tho-lai/O-04?id=${job.id}` : null;
+            const jobLink = jobRoute ? `#main a.op-job[href="${jobRoute}"]` : null;
+            if (jobLink) await browser.waitFor(`!!document.querySelector(${JSON.stringify(jobLink)})`);
             const g = await browser.measureGeometry();
             const tag = `${slug}/${code} ${sizeTag} ${theme}`;
             // Capture before assertions so a failing cell still leaves its evidence behind.
@@ -986,8 +1014,24 @@ try {
               assert.deepEqual(g.badTouchTargets, [], `${tag} touch targets <44px: ${JSON.stringify(g.badTouchTargets)}`);
             }
             assert.deepEqual(g.coveredTargets, [], `${tag} covered controls: ${JSON.stringify(g.coveredTargets)}`);
-            const bottom = await browser.bottomActionReachable();
-            assert.equal(bottom.ok, true, `${tag} bottom CTA unreachable: ${JSON.stringify(bottom)}`);
+            if (jobLink) {
+              await operatorJobReachable(jobLink, tag);
+              await browser.ev("document.querySelector('#main .op-filter input[type=search]').focus()");
+              await pressMatrixKey('Tab', 9);
+              assert.equal(await browser.ev("document.activeElement.matches('.op-filter summary:focus-visible')"), true, `${tag} Tab must reach filter disclosure with a visible focus state`);
+              await pressMatrixKey('Enter', 13, '\r');
+              assert.equal(await browser.ev("document.querySelector('.op-filter details').open"), true, `${tag} Enter must open filters`);
+              await pressMatrixKey('Enter', 13, '\r');
+              assert.equal(await browser.ev("document.querySelector('.op-filter details').open"), false, `${tag} Enter must close filters`);
+              await pressMatrixKey('Tab', 9);
+              assert.equal(await browser.ev(`document.activeElement.matches(${JSON.stringify(`${jobLink}:focus-visible`)})`), true, `${tag} Tab must reach seeded job link with a visible focus state`);
+              await pressMatrixKey('Enter', 13, '\r');
+              await browser.waitFor(`location.hash === ${JSON.stringify(jobRoute)} && document.querySelector('.op-job-detail h2')?.textContent === ${JSON.stringify(job.title)}`);
+              log(`${tag}: job link reachable at page end; Tab/Enter opened filters and exact seeded job`);
+            } else {
+              const bottom = await browser.bottomActionReachable();
+              assert.equal(bottom.ok, true, `${tag} bottom CTA unreachable: ${JSON.stringify(bottom)}`);
+            }
             if (sizeTag === '1440' && theme === 'light' && idx === 0) {
               const keyboard = await browser.keyboardSmoke(8);
               assert.ok(keyboard.visited > 0, `${tag} Tab visited no control: ${JSON.stringify(keyboard)}`);

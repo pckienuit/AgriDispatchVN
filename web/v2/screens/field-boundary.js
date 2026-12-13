@@ -73,6 +73,14 @@ function svgEl(tag, attrs = {}) {
   return el;
 }
 
+export function boundaryPreview(points) {
+  const transform = fit(points);
+  const outline = svgEl('svg', { viewBox: `0 0 ${frame.w} ${frame.h}`, class: 'farmer-boundary-outline',
+    role: 'img', 'aria-label': 'Sơ đồ ranh đã lưu, không phải bản đồ nền' });
+  outline.append(svgEl('polygon', { points: points.map((point) => toSvg(transform, point).join(',')).join(' ') }));
+  return h('figure', { class: 'farmer-boundary farmer-boundary--preview' }, outline);
+}
+
 function consentCard(ctx) {
   return ui.card({ title: 'Ranh thửa (tùy chọn)', body: h('div', { class: 'stack-sm' },
     h('p', null, 'Đồng ý để lưu tọa độ chính xác của các thửa trong tài khoản này. Bạn vẫn dùng được diện tích nhập tay nếu không đồng ý.'),

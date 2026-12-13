@@ -114,7 +114,30 @@ async function fixture(run) {
 const pins = (tone) => browser.ev(`document.querySelectorAll('.leaflet-marker-icon.map-pin${tone ? `.map-pin--${tone}` : ''}').length`);
 const checked = (key) => browser.ev(`document.querySelector('input[aria-label="Chọn đơn Thửa ${key}"]').checked`);
 const actionInfo = () => browser.ev(`document.querySelector('.actionbar')?.innerText || ''`);
-const packageRows = async (ids) => (await pool.query('SELECT booking_id FROM dispatch.package_bookings WHERE booking_id = ANY($1)', [ids])).rows;
+const packageRows = async (ids) => (await pool.query('SELECT booking_id, package_id FROM dispatch.package_bookings WHERE booking_id = ANY($1) ORDER BY booking_id', [ids])).rows;
+const createEnabled = () => browser.ev(`[...document.querySelectorAll('.actionbar button')].some(b => b.innerText === 'Tạo gói việc' && !b.disabled)`);
+async function keyActivate(selector, label, key = 'Enter') {
+  const target = await browser.ev(`(() => {
+    const el = [...document.querySelectorAll(${JSON.stringify(selector)})].find(e => ${JSON.stringify(label)} === (e.getAttribute('aria-label') || e.innerText));
+    if (!el || el.disabled || !el.checkVisibility()) return false;
+    el.focus();
+    return document.activeElement === el;
+  })()`);
+  assert.ok(target, `no keyboard target: ${label}`);
+  const code = key === ' ' ? 'Space' : 'Enter';
+  const windowsVirtualKeyCode = key === ' ' ? 32 : 13;
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode, text: key === ' ' ? ' ' : '\r' });
+  await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode });
+}
+async function handoffFromQueue(...keys) {
+  await browser.hash('#/htx/H-02');
+  await browser.waitText('Mở bàn gom cụm');
+  for (const key of keys) {
+    const label = `Chọn đơn Thửa ${key}`;
+    await keyActivate('.htx-queue .htx-check', label, ' ');
+    assert.equal(await browser.ev(`document.querySelector('.htx-queue input[aria-label=${JSON.stringify(label)}]').checked`), true);
+  }
+}
 const block = (urls) => browser.send('Network.setBlockedURLs', { urls });
 const assertLayout = async (label) => {
   const layout = await browser.ev(`(() => { const w = innerWidth; const wide = [...document.querySelectorAll('body *')].filter((e) => {
@@ -167,7 +190,7 @@ async function runAt(width) {
     assert.equal(suggestion.length, 1, 'fixture should give exactly one cluster');
     const [c] = suggestion;
     assert.deepEqual(new Set(c.members.map((m) => m.bookingId)), new Set(cluster));
-    const card = await browser.ev(`[...document.querySelectorAll('.card')].find((x) => x.textContent.includes('Gợi ý gom cụm theo khoảng cách')).innerText`);
+    const card = await browser.ev(`document.querySelector('.htx-group .htx-cluster').closest('.card').innerText`);
     assert.match(card, /tối đa 1,5 km và tổng từ 2 ha/);
     assert.match(card, /Thửa A, Thửa B, Thửa C/);
     assert.ok(card.includes(`${fmtNum(c.maxPairwiseDistanceKm, 2)} km`), 'farthest pair km');
@@ -248,6 +271,62 @@ async function runAt(width) {
     await browser.clickText('Tải lại bản đồ', 'button');
     await browser.waitFor(`!!document.querySelector('.leaflet-container')`);
     assert.equal(await pins(), 1, 'only D is still waiting and located');
+  });
+
+  await check(`${w} retry restores queue handoff; clear survives in-app and browser reload`, async () => {
+    await handoffFromQueue('D', 'E');
+    await block(['*/api/dispatch/bookings*']);
+    try {
+      await keyActivate('.htx-queue a', 'Mở bàn gom cụm');
+      await browser.waitText('Chưa tải được màn này');
+      assert.ok(await browser.ev(`location.hash.includes('chon-0=')`), 'failed load must retain the selection');
+    } finally {
+      await block([]);
+    }
+    await browser.clickText('Thử lại', 'button');
+    await browser.waitFor(`document.querySelectorAll('.htx-group .htx-check:checked').length === 2`);
+    assert.equal(await checked('D'), true);
+    assert.equal(await checked('E'), true);
+    assert.equal(await createEnabled(), true);
+    await keyActivate('.actionbar button', 'Bỏ chọn');
+    assert.match(await actionInfo(), /Chưa chọn đơn nào/);
+    const clearFocus = await browser.ev(`document.activeElement?.classList.contains('htx-check')`);
+    assert.equal(clearFocus, true, 'clear must leave focus on a booking checkbox');
+    await browser.ev(`document.querySelector('.htx-group').dataset.beforeReload = 'true'`);
+    await keyActivate('.htx-group > .row button', 'Tải lại');
+    await browser.waitFor(`document.querySelector('.htx-group:not([data-before-reload])')`);
+    assert.equal(await checked('D'), false, 'in-app reload reselected cleared D');
+    assert.equal(await checked('E'), false, 'in-app reload reselected cleared E');
+    assert.equal(await createEnabled(), false);
+    await browser.send('Page.reload');
+    await browser.waitFor(`document.querySelector('.htx-group') && performance.getEntriesByType('navigation')[0]?.type === 'reload'`);
+    assert.equal(await checked('D'), false, 'browser reload reselected cleared D');
+    assert.equal(await checked('E'), false, 'browser reload reselected cleared E');
+    assert.equal(await createEnabled(), false);
+    assert.deepEqual(await packageRows([bookings.D, bookings.E]), []);
+  });
+
+  await check(`${w} a partial handoff starts empty and only deliberate reselection creates`, async () => {
+    await handoffFromQueue('D', 'E');
+    const { package: other } = await api('POST', '/api/packages', { token: coop.token, body: { bookingIds: [bookings.E] } });
+    await keyActivate('.htx-queue a', 'Mở bàn gom cụm');
+    await browser.waitFor(`!!document.querySelector('.htx-group .htx-check')`);
+    assert.equal(await checked('D'), false, 'remaining booking must not be selected on partial handoff');
+    assert.equal(await createEnabled(), false);
+    const warning = await browser.ev(`document.querySelector('.htx-group [role="alert"]:not([hidden])')?.innerText || ''`);
+    assert.match(warning, /1 trong 2 đơn/);
+    assert.match(warning, /chọn lại/i);
+    await assertLayout(`${w} partial handoff`);
+    assert.deepEqual(await packageRows([bookings.D, bookings.E]), [{ booking_id: bookings.E, package_id: other.id }]);
+    await keyActivate('.htx-group .htx-check', 'Chọn đơn Thửa D', ' ');
+    assert.equal(await checked('D'), true);
+    assert.equal(await createEnabled(), true);
+    await keyActivate('.actionbar button', 'Tạo gói việc');
+    await browser.waitFor(`location.hash.startsWith('#/htx/H-05')`);
+    const newPackage = await browser.ev(`new URLSearchParams(location.hash.split('?')[1]).get('id')`);
+    assert.notEqual(newPackage, other.id);
+    assert.deepEqual(await packageRows([bookings.D]), [{ booking_id: bookings.D, package_id: newPackage }]);
+    assert.deepEqual(await packageRows([bookings.E]), [{ booking_id: bookings.E, package_id: other.id }]);
   });
 
   pageErrors.push(...browser.errors);

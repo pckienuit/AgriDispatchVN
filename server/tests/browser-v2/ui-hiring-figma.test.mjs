@@ -237,7 +237,7 @@ try {
   assert.equal(state.work.completedAt, null);
   assert.equal(state.work.payment, null);
   await browser.ev('location.reload()');
-  await wait('document.body.innerText.includes("Bản 2 · hai bên đã đồng ý")');
+  await wait('document.body?.innerText.includes("Bản 2 · hai bên đã đồng ý")');
   await browser.clickText('Gửi đề nghị nhận việc', 'button');
   await browser.click('[role=dialog] .btn--primary');
   await wait('document.body.innerText.includes("Đã gửi đề nghị nhận việc")');
@@ -265,7 +265,7 @@ try {
   assert.equal((await api(coop, `offers/${offer.id}`)).offer.work.payment.confirmedAt, null);
   await api(lead, `offers/${offer.id}/pay/confirm`, {});
   await browser.ev('location.reload()');
-  await wait('document.body.innerText.includes("Thợ đã xác nhận nhận 1.450.000 đ")');
+  await wait('document.body?.innerText.includes("Thợ đã xác nhận nhận 1.450.000 đ")');
   evidence('H11 lifecycle', ['amend consent', 'send offer', 'one completion', 'both complete', 'review before receipt', 'report', 'acknowledge']);
 
   for (const [wageType, label, amount, shiftHours] of [['PER_SHIFT', 'Theo ca', 450000, 8], ['NEGOTIABLE', 'Thỏa thuận', null, null]]) {

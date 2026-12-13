@@ -508,7 +508,7 @@ export async function renderServiceManagement(ctx, { onRefresh } = {}) {
     }));
 
     const activeNode = cards.length
-      ? h('div', { class: 'card-grid' }, cards)
+      ? h('div', { class: 'card-grid service-mgmt__active' }, cards)
       : ui.empty({
         icon: 'tractor',
         title: 'Chưa có dịch vụ nào đang mở',

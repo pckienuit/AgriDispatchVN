@@ -78,6 +78,12 @@ const JOB_STATUS_BADGE = {
 };
 const WAGE_TYPE_LABEL = { PER_HA: 'Theo ha', PER_SHIFT: 'Theo ca', NEGOTIABLE: 'Thỏa thuận' };
 
+function wageLabel({ wageType, wageAmountVnd }) {
+  if (!wageAmountVnd) return WAGE_TYPE_LABEL[wageType] || 'Chưa nêu tiền công';
+  const unit = wageType === 'PER_HA' ? '/ha' : wageType === 'PER_SHIFT' ? '/ca' : '';
+  return `${formatVnd(wageAmountVnd)}${unit}`;
+}
+
 // Enum lạ trả lại đúng giá trị gốc, không bao giờ để trống ô.
 export function machineTypeLabel(type) {
   return type ? (MACHINE_TYPE_LABELS[type] || String(type)) : '';
@@ -452,29 +458,21 @@ async function today(ctx) {
   let activeSection = null;
   if (activeDetail) {
     const buttons = buildShiftControls(activeDetail, ctx);
-    if (buttons.length) {
-      ctx.setAction(ui.actionBar({
-        info: activeDetail.status === 'RUNNING' ? 'Ca đang chạy' : 'Ca đang tạm dừng',
-        actions: buttons,
-      }));
-    }
     const timelineItems = shiftTimeline(activeDetail);
     activeSection = h('div', { class: 'stack' },
       h('section', { class: 'card op-hero' },
-        h('div', { class: 'card__head' },
-          h('div', null,
-            h('h2', null, activeDetail.status === 'RUNNING' ? 'Ca đang làm' : 'Ca đang tạm dừng'),
-            h('p', { class: 'small muted' }, `Bắt đầu ${ui.fmt.dateTime(Date.parse(activeDetail.startedAt))}`)),
-          ui.shiftBadge(activeDetail.status)),
-        ui.kv([
+        h('div', { class: 'row row--between' }, h('h2', null, 'Ca hiện tại'), ui.shiftBadge(activeDetail.status)),
+        h('p', { class: 'small muted' }, `Bắt đầu ${ui.fmt.dateTime(Date.parse(activeDetail.startedAt))}`),
+        ui.summaryLine([
           ['Mã ca', activeDetail.id.slice(0, 8)],
           ['Mã gói', activeDetail.packageId.slice(0, 8)],
-        ]),
-        timelineItems.length ? ui.timeline(timelineItems) : null,
-        h('div', { class: 'op-hero__actions' },
-          ui.button({ label: 'Mở buồng lái', icon: 'tractor', kind: 'primary', size: 'lg',
-            href: ctx.url('tho-lai', 'O-02', { id: activeDetail.id }) }),
-          ui.link('Mở chi tiết ca', ctx.url('tho-lai', 'O-01', { id: activeDetail.id }), 'caret-right'))),
+        ])),
+      ui.button({ label: 'Mở buồng lái', icon: 'tractor', kind: 'primary', size: 'lg', block: true,
+        href: ctx.url('tho-lai', 'O-02', { id: activeDetail.id }) }),
+      h('div', { class: 'op-hero__actions' },
+        ui.link('Mở chi tiết ca', ctx.url('tho-lai', 'O-01', { id: activeDetail.id }), 'caret-right'),
+        ...buttons),
+      timelineItems.length ? ui.card({ title: 'Nhật ký ca', body: ui.timeline(timelineItems) }) : null,
       activeEvidenceCard);
   }
 
@@ -535,7 +533,9 @@ async function today(ctx) {
       icon: 'tractor',
       title: 'Chưa có ca nào được giao',
       text: 'Khi bạn nhận lời mời và chủ máy gán gói việc cho bạn, ca làm việc sẽ hiện ở đây.',
-      action: ui.button({ label: 'Tìm tin tuyển thợ', icon: 'magnifying-glass', kind: 'primary', size: 'lg', href: ctx.url('tho-lai', 'O-03') }),
+      action: h('div', { class: 'btn-row' },
+        ui.button({ label: 'Tìm tin tuyển thợ', icon: 'magnifying-glass', kind: 'primary', size: 'lg', href: ctx.url('tho-lai', 'O-03') }),
+        ui.button({ label: 'Xem báo cáo tiền công', kind: 'secondary', href: ctx.url('tho-lai', 'O-07') })),
     });
   }
 
@@ -546,7 +546,8 @@ async function today(ctx) {
         h('div', { class: 'card-grid' }, pendingCards),
         ui.button({ label: 'Tải lại trạng thái', icon: 'arrows-clockwise', kind: 'secondary', size: 'sm', onClick: () => ctx.rerender() }))
       : null,
-    historyList ? ui.section('Lịch sử ca máy', historyList) : null);
+    historyList ? ui.section('Lịch sử ca máy', historyList) : null,
+    h('div', { class: 'op-links' }, ui.link('Xem báo cáo tiền công', ctx.url('tho-lai', 'O-07'), 'caret-right')));
 }
 
 /* ---------- O-03: Tìm việc ---------- */
@@ -569,7 +570,7 @@ async function jobs(ctx) {
   };
 
   const listBox = h('div', { class: 'stack-sm' });
-  const countLine = h('p', { class: 'small muted' });
+  const countLine = h('p', { class: 'small muted', role: 'status' });
 
   function paintList() {
     const matched = allJobs.filter((j) => jobMatches(j, filters)
@@ -588,16 +589,18 @@ async function jobs(ctx) {
     const items = matched.map((j) => {
       const left = seatsLeft(j);
       return h('a', { class: 'op-job', href: ctx.url('tho-lai', 'O-04', { id: j.id }) },
-        h('div', { class: 'row row--between row--top row--nowrap' },
+        h('div', { class: 'row row--between row--top op-job__head' },
           h('span', { class: 'op-job__title' }, j.title),
           ui.badge(...(JOB_STATUS_BADGE[j.status] || [j.status, 'outline']))),
-        h('div', { class: 'op-job__meta small' }, `${j.locality} · ${formatWindow(j.startAt, j.endAt)}`),
+        h('div', { class: 'op-job__meta small' }, `${j.posterRole === 'coop' ? 'Hợp tác xã' : 'Chủ máy'} · ${j.locality}`),
+        h('strong', { class: 'op-job__pay' }, wageLabel(j)),
+        h('div', { class: 'op-job__meta small' }, formatWindow(j.startAt, j.endAt)),
         ui.summaryLine([
-          ['Chỉ tiêu', `${j.acceptedCount}/${j.capacity} thợ`],
+          ['Đã nhận', `${j.acceptedCount}/${j.capacity} thợ`],
           ['Còn chỗ', left],
           ['Đã ứng tuyển', j.applicationCount],
         ]),
-        h('span', { class:'small muted' }, `${j.wageType ? ({PER_HA:'Theo ha',PER_SHIFT:'Theo ca',NEGOTIABLE:'Thỏa thuận'}[j.wageType] || '') : 'Chưa nêu tiền công'}${j.wageAmountVnd ? ` · ${ui.fmt.vnd(Number(j.wageAmountVnd))}` : ''}${j.machineType ? ` · ${machineTypeLabel(j.machineType)}` : ''}`),
+        j.machineType ? h('span', { class: 'small muted' }, machineTypeLabel(j.machineType)) : null,
         (j.requiredSkills || []).length ? h('span', { class:'small muted' }, `Kỹ năng: ${j.requiredSkills.join(', ')}`) : null);
     });
     listBox.replaceChildren(h('ul', { class: 'list list--grid op-jobs' }, items.map((n) => h('li', null, n))));
@@ -605,6 +608,8 @@ async function jobs(ctx) {
 
   const searchInput = ui.input({
     name: 'q',
+    type: 'search',
+    placeholder: 'Tên việc, địa bàn',
     value: filters.q,
     maxlength: 120,
     on: {
@@ -614,6 +619,7 @@ async function jobs(ctx) {
       },
     },
   });
+  searchInput.setAttribute('aria-label', 'Tìm theo tiêu đề hoặc địa bàn');
   searchInput.spellcheck = false;
   searchInput.autocapitalize = 'none';
 
@@ -648,19 +654,25 @@ async function jobs(ctx) {
   const skillFilter = ui.input({ name: 'skill', value: ctx.params.skill || '', maxlength: 80, placeholder: 'Kỹ năng cần có', on: { input(e) { filters.skill = foldVi(e.target.value); paintList(); } } });
   const fromFilter = ui.input({ name: 'from', type: 'date', value: filters.from, on: { change(e) { filters.from = e.target.value; paintList(); } } });
   const toFilter = ui.input({ name: 'to', type: 'date', value: filters.to, on: { change(e) { filters.to = e.target.value; paintList(); } } });
+  wageFilter.value = filters.wageType;
+  machineFilter.value = filters.machineType;
   paintList();
 
-  return h('div', { class: 'stack' },
-    h('section', { class: 'card op-filter' },
-      ui.field({ label: 'Tìm theo tiêu đề hoặc địa bàn', hint: 'Gõ tên xã, huyện hoặc loại máy.', input: searchInput }),
-      ui.field({ label: 'Hình thức tiền công', input: wageFilter }),
-      ui.field({ label: 'Loại máy', input: machineFilter }),
-      ui.field({ label: 'Kỹ năng cần có', input: skillFilter }),
-      ui.field({ label: 'Nhận việc từ ngày', input: fromFilter }),
-      ui.field({ label: 'Đến ngày', input: toFilter }),
-      h('div', { class: 'btn-row' }, openChip, seatsChip),
-      countLine),
-    listBox);
+  return h('div', { class: 'stack op-search' },
+    h('section', { class: 'op-filter', 'aria-label': 'Tìm và lọc tin tuyển' },
+      h('div', { class: 'op-filter__search' }, ui.icon('magnifying-glass'), searchInput),
+      h('details', { class: 'card op-more', open: filters.wageType !== 'all' || filters.machineType !== 'all' || filters.skill || filters.from || filters.to || !filters.openOnly || filters.seatsOnly ? true : null },
+        h('summary', null, 'Bộ lọc'),
+        h('div', { class: 'stack-sm op-more__body' },
+          h('div', { class: 'btn-row' }, openChip, seatsChip),
+          h('div', { class: 'op-filter__grid' },
+            ui.field({ label: 'Hình thức tiền công', input: wageFilter }),
+            ui.field({ label: 'Loại máy', input: machineFilter })),
+          ui.field({ label: 'Kỹ năng cần có', input: skillFilter }),
+          h('div', { class: 'op-filter__grid' },
+            ui.field({ label: 'Nhận việc từ ngày', input: fromFilter }),
+            ui.field({ label: 'Đến ngày', input: toFilter }))))),
+    ui.section('Tin tuyển dụng', countLine, listBox));
 }
 
 /* ---------- O-04: Chi tiết tin tuyển ---------- */
@@ -720,10 +732,11 @@ async function jobDetail(ctx) {
 
   const canApply = !existingApp && job.status === 'OPEN';
   if (canApply) {
-    ctx.setAction(ui.actionBar({
-      info: `Còn ${left} chỗ`,
+    const bar = ui.actionBar({
       actions: [ui.button({ label: 'Ứng tuyển ngay', icon: 'paper-plane-tilt', kind: 'primary', size: 'lg', block: true, href: ctx.url('tho-lai', 'O-05', { id: job.id }) })],
-    }));
+    });
+    bar.classList.add('op-task-action');
+    ctx.setAction(bar);
   }
 
   const reportPanel = job.status === 'OPEN' && !ctx.user?.roles.includes('admin')
@@ -754,24 +767,28 @@ async function jobDetail(ctx) {
     }));
   }
 
-  return h('div', { class: 'stack' },
-    h('div', { class: 'row' }, ui.button({ label: 'Về danh sách tin tuyển', icon: 'arrow-left', kind: 'ghost', href: ctx.url('tho-lai', 'O-03') })),
+  return h('div', { class: 'stack op-job-detail' },
+    h('section', { class: 'card op-highlight stack-sm' },
+      h('div', { class: 'row row--between' },
+        ui.badge(...(JOB_STATUS_BADGE[job.status] || [job.status, 'outline'])),
+        ui.badge(`Còn ${left} chỗ`, 'outline')),
+      h('h2', null, job.title),
+      h('p', { class: 'small muted' }, `${job.posterRole === 'coop' ? 'Hợp tác xã' : 'Chủ máy'} · ${job.locality}`),
+      h('strong', { class: 'op-amount' }, job.wageType ? wageLabel(job) : 'Thương lượng trực tiếp'),
+      ui.summaryLine([['Đã nhận', `${job.acceptedCount}/${job.capacity} thợ`], ['Đã ứng tuyển', job.applicationCount]])),
     statusNote,
     ui.card({
-      title: job.title,
-      actions: ui.badge(...(JOB_STATUS_BADGE[job.status] || [job.status, 'outline'])),
+      title: 'Điều kiện làm việc',
       body: ui.kv([
-        ['Bên tuyển', job.posterRole === 'coop' ? 'Hợp tác xã' : 'Chủ máy'],
-        ['Địa bàn', job.locality],
-        ['Thời gian dự kiến', formatWindow(job.startAt, job.endAt)],
-        ['Số lượng tuyển', `${job.acceptedCount}/${job.capacity} thợ đã nhận (còn ${left})`],
-        ['Số lượt ứng tuyển', String(job.applicationCount)],
+        ['Lịch làm', formatWindow(job.startAt, job.endAt)],
+        job.shiftHours ? ['Số giờ mỗi ca', `${job.shiftHours} giờ`] : null,
+        ['Máy dự kiến', machineTypeLabel(job.machineType) || 'Bên tuyển chọn khi nhận gói'],
+        job.requiredSkills?.length ? ['Kỹ năng', job.requiredSkills.join(', ')] : null,
+        job.experienceRequirement ? ['Kinh nghiệm', job.experienceRequirement] : null,
         ['Nhiệm vụ', job.taskSummary || 'Bên tuyển chưa mô tả'],
-        ['Tiền công', job.wageType ? `${WAGE_TYPE_LABEL[job.wageType] || job.wageType}${job.wageAmountVnd ? ` · ${formatVnd(job.wageAmountVnd)}${job.wageType === 'PER_HA' ? '/ha' : job.wageType === 'PER_SHIFT' ? '/ca' : ''}` : ''}` : 'Thương lượng trực tiếp'],
-        ['Hạn trả công', job.payDueAt ? ui.fmt.dateTime(Date.parse(job.payDueAt)) : 'Hai bên thỏa thuận'],
         ['Ăn ở', job.lodgingResponsibility || 'Hai bên thỏa thuận'],
         ['Đi lại', job.travelResponsibility || 'Hai bên thỏa thuận'],
-        ['Máy dự kiến', machineTypeLabel(job.machineType) || 'Bên tuyển chọn khi nhận gói'],
+        ['Hạn trả công', job.payDueAt ? ui.fmt.dateTime(Date.parse(job.payDueAt)) : 'Hai bên thỏa thuận'],
         ['Đăng lúc', ui.fmt.dateTime(Date.parse(job.createdAt))],
         job.closedAt ? ['Đóng lúc', ui.fmt.dateTime(Date.parse(job.closedAt))] : null,
       ]),
@@ -837,18 +854,21 @@ async function applyJob(ctx) {
     name: 'note',
     rows: 4,
     maxlength: MAX_TEXT,
-    label: 'Lời nhắn gửi chủ máy (không bắt buộc)',
+    label: `Lời nhắn gửi ${job.posterRole === 'coop' ? 'HTX' : 'chủ máy'} (không bắt buộc)`,
     hint: 'Ghi kinh nghiệm lái máy, vùng quen chạy hoặc khung giờ sẵn sàng. Tối đa 500 ký tự.',
   });
 
   const form = apiForm({
     fields: [
+      ui.note({ tone: 'info', text: 'Gửi đơn chưa giữ chỗ. Chỗ chỉ được giữ sau khi bên tuyển gửi đề nghị và bạn chấp nhận.' }),
       ui.card({
         title: job.title,
         subtitle: `${job.locality} · ${formatWindow(job.startAt, job.endAt)}`,
-        body: ui.summaryLine([['Còn chỗ', seatsLeft(job)], ['Đã ứng tuyển', job.applicationCount]]),
+        body: h('div', { class: 'stack-sm' },
+          ui.summaryLine([['Còn chỗ', seatsLeft(job)], ['Đã ứng tuyển', job.applicationCount]]),
+          ctx.user?.name ? ui.kv([['Tài khoản gửi đơn', ctx.user.name]]) : null),
       }),
-      noteNode,
+      h('section', { class: 'card' }, noteNode),
     ],
     submitLabel: 'Gửi ứng tuyển',
     async run(fd) {
@@ -867,8 +887,15 @@ async function applyJob(ctx) {
     },
   });
 
-  return h('div', { class: 'stack' },
-    h('div', { class: 'row' }, ui.button({ label: 'Quay lại chi tiết tin', icon: 'arrow-left', kind: 'ghost', href: ctx.url('tho-lai', 'O-04', { id: job.id }) })),
+  // Keep the native submit in its form and the error above it, including when pinned on mobile.
+  const actions = h('div', { class: 'action action--block' },
+    form.querySelector('[role=alert]'), form.querySelector('button[type=submit]'));
+  const bar = ui.actionBar({ actions: [actions] });
+  bar.classList.add('actionbar--above-tab');
+  form.append(bar);
+
+  return h('div', { class: 'stack op-application' },
+    h('div', { class: 'op-links' }, ui.link('Quay lại chi tiết tin', ctx.url('tho-lai', 'O-04', { id: job.id }), 'arrow-left')),
     form);
 }
 
@@ -1012,7 +1039,7 @@ async function myWork(ctx) {
       }));
     }
     if (acts.decline) {
-      buttons.push(opButton({
+      buttons.unshift(opButton({
         label: 'Từ chối',
         icon: 'x',
         kind: 'secondary',
@@ -1029,23 +1056,26 @@ async function myWork(ctx) {
       }));
     }
 
-    return ui.card({
-      title: offer.job?.title || 'Tin tuyển',
-      actions: ui.badge(...(OFFER_STATUS_BADGE[offer.status] || [offer.status, 'outline'])),
-      body: h('div', { class: 'op-offer' },
-        h('p', { class: 'small muted' }, `${offer.job?.locality || ''} · ${formatWindow(offer.job?.startAt, offer.job?.endAt)}`),
-        ui.kv([
-          ['Gửi đề nghị lúc', ui.fmt.dateTime(Date.parse(offer.createdAt))],
-          offer.respondedAt ? ['Phản hồi lúc', ui.fmt.dateTime(Date.parse(offer.respondedAt))] : null,
-          ['Trạng thái tin', offer.job?.status === 'OPEN' ? 'Đang mở' : 'Đã đóng'],
-        ]),
-        offer.status === 'OFFERED' && jobClosed
-          ? ui.note({ tone: 'warn', text: 'Tin tuyển đã đóng nên không nhận đề nghị được nữa; bạn vẫn có thể từ chối.' })
-          : null,
-        buttons.length ? h('div', { class: 'op-ctl' }, buttons) : null,
-        ...offerJourney(ctx, offer, reviewsByOffer.get(offer.id) || []),
-        ui.link('Xem chi tiết tin tuyển', ctx.url('tho-lai', 'O-04', { id: offer.jobId }), 'caret-right')),
-    });
+    const pending = offer.status === 'OFFERED';
+    const terms = offer.terms?.values;
+    return h('article', { class: `card op-offer${pending ? ' op-highlight' : ''}` },
+      h('div', { class: 'row row--between' },
+        h('span', { class: 'small muted' }, 'Đề nghị nhận việc'),
+        ui.badge(...(OFFER_STATUS_BADGE[offer.status] || [offer.status, 'outline']))),
+      h('h3', null, offer.job?.title || 'Tin tuyển'),
+      pending && terms ? h('strong', { class: 'op-job__pay' }, wageLabel(terms)) : null,
+      h('p', { class: 'small muted' }, `${offer.job?.locality || ''} · ${formatWindow(offer.job?.startAt, offer.job?.endAt)}`),
+      offer.status === 'OFFERED' && jobClosed
+        ? ui.note({ tone: 'warn', text: 'Tin tuyển đã đóng nên không nhận đề nghị được nữa; bạn vẫn có thể từ chối.' })
+        : null,
+      buttons.length ? h('div', { class: 'op-ctl' }, buttons) : null,
+      ui.kv([
+        ['Gửi đề nghị lúc', ui.fmt.dateTime(Date.parse(offer.createdAt))],
+        offer.respondedAt ? ['Phản hồi lúc', ui.fmt.dateTime(Date.parse(offer.respondedAt))] : null,
+        ['Trạng thái tin', offer.job?.status === 'OPEN' ? 'Đang mở' : 'Đã đóng'],
+      ]),
+      ...offerJourney(ctx, offer, reviewsByOffer.get(offer.id) || []),
+      h('div', { class: 'op-links' }, ui.link('Xem chi tiết tin tuyển', ctx.url('tho-lai', 'O-04', { id: offer.jobId }), 'caret-right')));
   });
 
   const appItems = sortedApps.map((app) => {
@@ -1065,6 +1095,7 @@ async function myWork(ctx) {
           label: 'Rút ứng tuyển',
           icon: 'arrow-u-up-left',
           kind: 'secondary',
+          block: true,
           confirm: {
             title: 'Rút đơn ứng tuyển?',
             text: 'Chủ máy sẽ không gửi đề nghị cho đơn này nữa.',
@@ -1088,12 +1119,12 @@ async function myWork(ctx) {
 
   const offersTitle = offerSectionLabel(offers);
 
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'stack op-my-work' },
     offers.length
       ? ui.section(offersTitle, ...offerCards)
       : ui.card({ title: offersTitle, body: h('p', { class: 'muted' }, 'Chưa có đề nghị nào.') }),
     applications.length
-      ? ui.section('Đơn đã ứng tuyển', h('ul', { class: 'list op-apps' }, appItems.map((n) => h('li', null, n))))
+      ? ui.section('Đơn đã ứng tuyển', h('ul', { class: 'list list--grid op-apps' }, appItems.map((n) => h('li', null, n))))
       : null);
 }
 
@@ -1125,24 +1156,45 @@ async function workforceProfile(ctx) {
       h('strong', null, c.name), h('span', { class: 'small' }, `Hết hạn ${c.expiresAt}`),
       ui.badge(c.verificationStatus === 'VERIFIED' ? 'Đã được quản trị viên xác minh' : c.verificationStatus === 'REJECTED' ? 'Không được xác minh' : 'Chưa xác minh', c.verificationStatus === 'VERIFIED' ? 'ok' : 'warn'))))
     : h('p', { class: 'muted' }, 'Chưa khai chứng chỉ.');
-  return h('div', { class: 'stack' }, ui.screenHead({ title: 'Hồ sơ thợ lái' }), ui.card({ title: 'Thông tin tự khai', body: form }), ui.card({ title: 'Chứng chỉ đã khai', body: certs }));
+  return h('div', { class: 'stack op-profile' },
+    h('dl', { class: 'card op-profile__stats' },
+      h('div', null, h('dt', { class: 'small muted' }, 'Kỹ năng tự khai'), h('dd', { class: 'op-amount' }, profile.skills.length)),
+      h('div', null, h('dt', { class: 'small muted' }, 'Chứng chỉ đã khai'), h('dd', { class: 'op-amount' }, profile.certifications.length))),
+    ui.card({ title: 'Năng lực và giấy tờ', subtitle: ctx.user?.name, body: h('div', { class: 'stack-sm' },
+      ui.kv([['Kỹ năng', profile.skills.join(', ') || 'Chưa khai kỹ năng']]), certs) }),
+    ui.card({ title: 'Cập nhật thông tin tự khai', body: form }));
 }
 
 /* ---------- O-07: assigned operator acknowledges provider's external wage report ---------- */
 async function wageReports(ctx) {
   const { data } = await ctx.api.request('GET', '/api/workforce/wages?limit=100&offset=0', { auth: true });
   const items = data.items || [];
-  const reports = items.map((w) => h('div', { class:'stack-sm' },
-    h('strong', null, `Ca ${w.shiftId.slice(0,8)} · ${formatVnd(w.amountVnd)}`),
-    h('span', { class:'small muted' }, w.note || 'Không có ghi chú'),
-    w.acknowledged ? ui.badge('Đã ghi nhận xác nhận', 'ok') : apiButton({ label:'Xác nhận đã nhận khoản này ngoài ứng dụng', kind:'primary', run:()=>ctx.api.request('POST',`/api/wage-reports/${w.id}/acknowledge`,{auth:true,body:{}}), okText:'Đã xác nhận', onDone:()=>ctx.rerender() })));
-  return h('div',{class:'stack'},ui.screenHead({title:'Tiền công ngoài ứng dụng'}),ui.note({tone:'info',text:'Báo cáo của chủ máy và xác nhận của thợ là hai mốc riêng. Đây không phải xác nhận nghiệm thu, chuyển tiền hoặc trạng thái thanh toán của đơn.'}),ui.card({title:'Báo cáo tiền công',body:reports.length?ui.list(reports):h('p',{class:'muted'},'Chưa có báo cáo tiền công cho ca của bạn.')}));
+  const reports = items.map((w) => h('article', { class: 'card op-wage' },
+    h('div', { class: 'op-wage__amount' },
+      h('h2', null, 'Báo cáo tiền công của chủ máy'),
+      h('strong', { class: 'op-amount' }, formatVnd(w.amountVnd))),
+    h('div', { class: 'op-wage__detail stack-sm' },
+      ui.kv([
+        ['Mã ca', w.shiftId.slice(0, 8)],
+        w.reportedAt ? ['Báo lúc', ui.fmt.dateTime(Date.parse(w.reportedAt))] : null,
+        w.shiftStatus ? ['Trạng thái ca', ui.shiftBadge(w.shiftStatus)] : null,
+        ['Ghi chú', w.note || 'Không có ghi chú'],
+      ]),
+      ui.link('Xem chi tiết ca', ctx.url('tho-lai', 'O-01', { id: w.shiftId }), 'caret-right'),
+      w.acknowledged ? h('div', null, ui.badge('Đã ghi nhận xác nhận', 'ok')) : apiButton({
+        label: 'Xác nhận đã nhận khoản này ngoài ứng dụng', kind: 'primary', size: 'lg', block: true,
+        run: () => ctx.api.request('POST', `/api/wage-reports/${w.id}/acknowledge`, { auth: true, body: {} }),
+        okText: 'Đã xác nhận', onDone: () => ctx.rerender(),
+      }))));
+  return h('div', { class: 'stack op-wages' },
+    reports.length ? reports : ui.empty({ icon: 'hand-coins', title: 'Chưa có báo cáo tiền công', text: 'Khi chủ máy báo tiền công cho ca của bạn, báo cáo sẽ hiện ở đây.' }),
+    ui.note({ tone: 'info', text: 'Báo cáo của chủ máy và xác nhận của thợ là hai mốc riêng. Đây không phải xác nhận nghiệm thu, chuyển tiền hoặc trạng thái thanh toán của đơn.' }));
 }
 
 export const screens = [
   { code: 'O-01', title: 'Ca hôm nay', render: today },
   { code: 'O-07', title: 'Tiền công', render: wageReports },
-  { code: 'O-08', title: 'Hồ sơ', render: workforceProfile },
+  { code: 'O-08', title: 'Hồ sơ thợ lái', render: workforceProfile },
   { code: 'O-03', title: 'Tìm việc', render: jobs },
   { code: 'O-04', title: 'Chi tiết tin tuyển', render: jobDetail },
   { code: 'O-05', title: 'Ứng tuyển', render: applyJob },

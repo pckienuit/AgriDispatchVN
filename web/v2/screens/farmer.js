@@ -572,6 +572,15 @@ function lines(rows) {
       : h('div', { class: 'num' }, r.value))));
 }
 
+function fact(label, value) {
+  return h('div', null, h('dt', { class: 'small muted' }, label), h('dd', { class: 'num' }, value));
+}
+
+function amountHero(label, value, note) {
+  return h('div', { class: 'farmer-amount farmer-amount--hero' },
+    h('span', { class: 'small' }, label), h('strong', { class: 'farmer-amount__v num' }, formatVnd(value)), note);
+}
+
 function priceNode(vndStr, dataLabel) {
   const badge = dataLabel === 'synthetic' ? assumedBadge('Giá mô phỏng') : null;
   return h('span', { class: 'row' }, h('span', { class: 'num' }, formatVnd(vndStr)), badge);
@@ -692,7 +701,7 @@ async function homeScreen(ctx) {
 
   const intro = h('section', { class: 'farmer-home__intro stack-sm', 'aria-labelledby': 'farmer-home-greeting' },
     h('h2', { id: 'farmer-home-greeting' }, `Chào ${ctx.user.name}`),
-    h('p', { class: 'small muted' }, `Tổng diện tích: ${formatAreaM2(totalM2)}.`),
+    totalM2 > 0 ? h('p', { class: 'small muted' }, `Tổng diện tích: ${formatAreaM2(totalM2)}.`) : null,
     h('dl', { class: 'farmer-home__counts' },
       h('div', null, h('dt', null, 'Thửa đã khai báo'), h('dd', { class: 'num' }, fmt.num(fields.length, 0))),
       h('div', null, h('dt', null, 'Đơn đang theo dõi'), h('dd', { class: 'num' }, fmt.num(running.length, 0)))));
@@ -792,28 +801,40 @@ async function fieldsScreen(ctx) {
     },
   });
 
-  ctx.setAction(ui.actionBar({
+  const action = ui.actionBar({
     info: `${fields.length} thửa`,
-    actions: [ui.button({ label: 'Thêm thửa ruộng', kind: 'primary', icon: 'plus', href: fUrl('F-03') })],
-  }));
+    actions: [ui.button({ label: [h('span', { class: 'farmer-fields__wide' }, 'Thêm thửa ruộng'),
+      h('span', { class: 'farmer-fields__compact' }, 'Thêm thửa mới')], kind: 'primary', icon: 'plus', href: fUrl('F-03') })],
+  });
+  action.classList.add('farmer-fields-action');
+  ctx.setAction(action);
 
-  return wrap(
+  return h('div', { class: 'stack farmer farmer-fields' },
     h('p', null, h('strong', null, `${fields.length} thửa`), `, tổng ${formatAreaM2(totalM2, mem.congM2)}.`),
     h('div', { class: 'stack-sm' },
       h('h2', { class: 'small muted' }, 'Đơn vị công'),
       unitSeg),
     h('div', { class: 'card-grid' }, fields.map((f) => {
       const active = bookings.find((b) => b.fieldId === f.id && b.state !== 'CANCELLED');
+      const ha = f.areaM2 / 10000;
+      const locality = f.provinceCode && f.communeCode ? `${f.locality} · Mã địa bàn ${f.provinceCode}/${f.communeCode}` : f.locality;
+      const actionsId = `field-actions-${f.id}`;
+      const toggle = h('button', {
+        type: 'button', class: 'btn btn--ghost farmer-fields__toggle',
+        'aria-label': `Chi tiết thửa ${f.name}`, 'aria-expanded': 'false', 'aria-controls': actionsId,
+        on: { click: () => toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') === 'false')) },
+      }, ui.icon('caret-right'));
       return ui.card({
         title: f.name,
-        subtitle: f.provinceCode && f.communeCode ? `${f.locality} · Mã địa bàn ${f.provinceCode}/${f.communeCode}` : f.locality,
-        body: h('div', { class: 'stack-sm' },
-          h('div', { class: 'farmer-area num' }, fmt.area(f.areaM2 / 10000, mem.congM2)),
-          h('div', { class: 'small muted num' }, `${fmt.num(f.areaM2, 0)} m²`),
-          ui.chips([
-            active ? ui.stateBadge(active.state) : ui.badge('Chưa có đơn', 'outline'),
-          ]),
-          h('div', { class: 'btn-row farmer-split' },
+        subtitle: ui.frag(h('span', { class: 'farmer-fields__compact' }, `${fmt.cong(ha, mem.congM2)} · `), locality),
+        body: h('div', { class: 'stack-sm farmer-fields__body' },
+          h('div', { class: 'farmer-area num farmer-fields__wide' }, fmt.area(ha, mem.congM2)),
+          h('div', { class: 'small muted num farmer-fields__m2' }, `${fmt.num(f.areaM2, 0)} m²`),
+          ui.chips([active ? ui.stateBadge(active.state) : ui.badge('Chưa có đơn', 'outline')]),
+          h('strong', { class: 'farmer-fields__ha farmer-fields__compact' }, fmt.ha(ha)),
+          toggle,
+          h('div', { class: 'btn-row farmer-split farmer-fields__details', id: actionsId,
+            on: { focusin: () => toggle.setAttribute('aria-expanded', 'true') } },
             active ? ui.button({ label: 'Xem đơn', kind: 'secondary', href: fUrl('F-07', { id: active.id }) }) : null,
             ui.button({ label: f.boundaryGeojson ? 'Sửa thửa và ranh bản đồ' : 'Sửa thửa, vẽ ranh bản đồ', kind: 'secondary', href: fUrl('F-03', { id: f.id }), icon: 'map-trifold' }),
             ui.button({ label: 'Đường vào, đất và ranh', kind: 'secondary', href: fUrl('F-04', { id: f.id }) }),
@@ -849,7 +870,7 @@ async function addFieldScreen(ctx) {
   const provinceInput = ui.input({ name: 'provinceCode', maxlength: 32, mono: true, value: saved?.provinceCode ?? '' });
   const communeInput = ui.input({ name: 'communeCode', maxlength: 32, mono: true, value: saved?.communeCode ?? '' });
   const areaInput = ui.input({ name: 'areaM2', inputmode: 'numeric', mono: true, value: saved ? String(saved.areaM2) : undefined });
-  const preview = h('p', { class: 'small muted' }, 'Nhập diện tích bằng m² để xem quy đổi sang ha và công.');
+  const preview = h('p', { class: 'small muted', 'aria-live': 'polite' }, 'Nhập diện tích bằng m² để xem quy đổi sang ha và công.');
   const areaField = ui.field({ label: 'Diện tích (m²)', hint: 'Số nguyên dương, ví dụ 12960 cho 10 công tầm cắt', input: areaInput, required: true });
 
   function updatePreview() {
@@ -874,6 +895,11 @@ async function addFieldScreen(ctx) {
       h('span', { class: 'choice__desc' }, 'Tọa độ chỉ dùng cho thửa của tài khoản này và gợi ý gom đơn của HTX bạn ủy quyền. Có thể rút lại ở màn Đường vào và đất ruộng; rút lại sẽ xóa mọi ranh đã lưu.')));
   consentRow.hidden = true;
   const mapBody = h('div', { class: 'stack-sm' });
+  const mapTitle = h('h2', { tabindex: '-1' }, 'Ranh thửa trên bản đồ');
+  function switchEntry(on) {
+    useMap(on);
+    mapTitle.focus();
+  }
 
   function useMap(on) {
     areaField.hidden = on;
@@ -884,7 +910,7 @@ async function addFieldScreen(ctx) {
       consentRow.hidden = true;
       mapBody.append(
         h('p', { class: 'small muted' }, 'Vẽ ranh để máy chủ tự tính diện tích từ tọa độ. Không bắt buộc; có thể chỉ nhập diện tích.'),
-        ui.button({ label: 'Vẽ ranh trên bản đồ', kind: 'secondary', icon: 'map-trifold', onClick: () => useMap(true) }));
+        ui.button({ label: 'Vẽ ranh trên bản đồ', kind: 'secondary', icon: 'map-trifold', onClick: () => switchEntry(true) }));
       return;
     }
     mapCtl = fieldMap({ points: savedRing ?? [] });
@@ -895,22 +921,23 @@ async function addFieldScreen(ctx) {
         .catch(() => { /* Checkbox stays visible; saving asks for consent again. */ });
     }
     mapBody.append(mapCtl.el, consentRow,
-      ui.button({ label: 'Bỏ ranh, chỉ nhập diện tích', kind: 'ghost', icon: 'x', onClick: () => useMap(false) }));
+      ui.button({ label: 'Bỏ ranh, chỉ nhập diện tích', kind: 'ghost', icon: 'x', onClick: () => switchEntry(false) }));
   }
   useMap(Boolean(savedRing));
 
   const form = apiForm({
+    className: 'stack farmer-field-form',
     fields: [
       saved
         ? ui.note({ tone: 'info', text: `Diện tích đã lưu: ${areaText(saved.areaM2)}${saved.calculatedAreaM2 ? ', máy chủ tính từ ranh' : ', nhập tay'}.` })
         : ui.note({ tone: 'info', text: 'Có thể lưu tên, địa phương và diện tích trước. Ranh trên bản đồ là tùy chọn, chỉ lưu sau khi đồng ý lưu vị trí.' }),
+      h('section', { class: 'farmer-field-draw stack-sm' }, mapTitle, mapBody),
       ui.field({ label: 'Tên thửa ruộng', hint: 'Ví dụ: Thửa Bờ Bắc Kênh 5 (tối đa 120 ký tự)', input: nameInput, required: true }),
       ui.field({ label: 'Địa phương', hint: 'Xã, huyện, tỉnh (tối đa 200 ký tự)', input: localityInput, required: true }),
       ui.field({ label: 'Mã tỉnh (tùy chọn)', hint: 'Không bắt buộc; nhập cùng Mã xã theo địa bàn HTX/quản trị cấp (ví dụ CT).', input: provinceInput }),
       ui.field({ label: 'Mã xã (tùy chọn)', hint: 'Không bắt buộc; cần có đủ cặp mã để đơn từ thửa này vào gợi ý gom cụm của HTX.', input: communeInput }),
       areaField,
       preview,
-      ui.card({ title: 'Ranh thửa trên bản đồ', body: mapBody }),
     ],
     submitLabel: saved ? 'Lưu thay đổi' : 'Lưu thửa ruộng',
     async run(data) {
@@ -962,7 +989,8 @@ async function addFieldScreen(ctx) {
     },
   });
 
-  return wrap(saved ? h('h2', null, `Sửa thửa ${saved.name}`) : null, form);
+  if (saved) ctx.setTitle(`Sửa thửa ${saved.name}`);
+  return wrap(form);
 }
 
 async function fieldAccessScreen(ctx) {
@@ -987,7 +1015,10 @@ async function fieldAccessScreen(ctx) {
   if (ctx.stale()) return h('div');
   const access = data.details.access;
   const field = fieldRes.field;
-  const ringPts = field?.boundaryGeojson?.coordinates?.[0]?.slice(0, -1) ?? data.details.coordinates ?? null;
+  const ring = field?.boundaryGeojson?.coordinates?.[0] ?? data.details.coordinates ?? [];
+  const ringPts = ring.slice(0, -1);
+  const areaM2 = field?.areaM2 ?? data.details.areaM2;
+  const accessTitle = h('h2', { tabindex: '-1' }, 'Điều kiện tiếp cận');
   const fields = [
     ['roadWidthM', 'Bề rộng đường vào', [['2.5', '2,5 m'], ['3.5', '3,5 m'], ['4.5', '4,5 m']], access.roadWidthM],
     ['bridgeLoadT', 'Tải trọng cầu', [['none', 'Không có cầu'], ['4', '4 tấn'], ['8', '8 tấn'], ['12', '12 tấn']], access.bridgeLoadT ?? (access.roadWidthM === null ? '' : 'none')],
@@ -1023,32 +1054,48 @@ async function fieldAccessScreen(ctx) {
       kind: 'secondary',
       icon: 'map-trifold',
       href: fUrl('F-03', { id }),
-    }),
-    data.details.locationConsent ? ui.button({
-      label: 'Rút đồng ý lưu tọa độ',
-      kind: 'ghost',
-      onClick() {
-        ui.confirm({
-          title: 'Xóa tọa độ của mọi thửa?',
-          text: 'Ranh đã vẽ của tất cả thửa sẽ bị xóa; diện tích đã lưu vẫn giữ nguyên.',
-          confirmLabel: 'Rút đồng ý lưu tọa độ',
-          tone: 'danger',
-          async onConfirm() {
-            await ctx.api.request('DELETE', '/api/location-consent', { auth: true });
-            if (ctx.stale()) return;
-            ctx.toast('Đã rút đồng ý và xóa tọa độ đã lưu', 'info');
-            ctx.rerender();
-          },
-        });
-      },
-    }) : null);
+    }));
+  const withdrawConsent = data.details.locationConsent ? ui.button({
+    label: 'Rút đồng ý lưu tọa độ',
+    kind: 'ghost',
+    onClick() {
+      ui.confirm({
+        title: 'Xóa tọa độ của mọi thửa?',
+        text: 'Ranh đã vẽ của tất cả thửa sẽ bị xóa; diện tích đã lưu vẫn giữ nguyên.',
+        confirmLabel: 'Rút đồng ý lưu tọa độ',
+        tone: 'danger',
+        async onConfirm() {
+          await ctx.api.request('DELETE', '/api/location-consent', { auth: true });
+          if (ctx.stale()) return;
+          ctx.toast('Đã rút đồng ý và xóa tọa độ đã lưu', 'info');
+          ctx.rerender();
+        },
+      });
+    },
+  }) : null;
 
-  return wrap(ui.card({ title: 'Điều kiện tiếp cận', subtitle: 'Thông tin do chủ ruộng khai báo. Không thay đổi diện tích hoặc ranh thửa.', body: form }),
+  return wrap(h('div', { class: 'farmer-field-overview stack-sm' },
+    h('h2', null, field?.name || 'Thửa ruộng'),
+    field?.locality ? h('p', { class: 'small muted' }, field.locality) : null,
+    Number.isSafeInteger(areaM2) && areaM2 > 0 ? h('dl', { class: 'farmer-facts' },
+      fact('Diện tích', `${fmt.num(areaM2 / 10000, 2)} ha`),
+      fact('Công tầm cắt', fmt.cong(areaM2 / 10000, 1296))) : null),
     ui.card({
       title: 'Ranh thửa trên bản đồ',
-      subtitle: 'Việc vẽ và chỉnh ranh thửa được gộp về màn Sửa thửa để tránh nhập hai nơi.',
-      body: h('div', { class: 'stack-sm' }, h('p', { class: 'muted' }, boundarySummary), boundaryActions),
-    }), back);
+      body: h('div', { class: 'stack-sm' },
+        ringPts.length >= 3 ? fieldMap({ points: ringPts, readOnly: true }).el : null,
+        h('p', { class: 'small muted' }, boundarySummary), boundaryActions),
+    }),
+    access.soil === 'boggy' ? ui.note({ tone: 'warn', text: 'Đã khai báo đất lún. Kiểm tra lại điều kiện ruộng trước khi đặt gặt.' }) : null,
+    h('div', { class: 'stack-sm' },
+      ui.button({ label: 'Đặt gặt thửa này', kind: 'primary', size: 'lg', block: true, icon: 'tractor', href: fUrl('F-05', { field: id }) }),
+      ui.button({ label: 'Cập nhật đường vào và đất ruộng', kind: 'secondary', block: true, onClick: () => accessTitle.focus() })),
+    h('section', { class: 'card stack-sm' }, accessTitle,
+      h('p', { class: 'small muted' }, 'Thông tin do chủ ruộng khai báo. Không thay đổi diện tích hoặc ranh thửa.'), form),
+    withdrawConsent ? ui.card({ title: 'Quyền lưu tọa độ', body: h('div', { class: 'stack-sm' },
+      h('p', { class: 'small muted' }, 'Rút đồng ý sẽ xóa tọa độ của tất cả thửa ruộng, không chỉ thửa này. Diện tích đã lưu vẫn giữ nguyên.'),
+      withdrawConsent) }) : null,
+    back);
 }
 
 /* ---------- F-05 Dat dich vu & F-06 Bang gia truoc khi xac nhan ---------- */
@@ -1107,7 +1154,7 @@ async function bookServiceScreen(ctx) {
   const varietyInput = ui.input({ name: 'cropVariety', value: crop?.cropVariety ?? mem.bookingDraft.cropVariety ?? '', maxlength: 80 });
   const sowDateInput = ui.input({ name: 'sowDate', value: crop?.sowDate ?? mem.bookingDraft.sowDate ?? '', type: 'date' });
   const harvestDateInput = ui.input({ name: 'harvestDate', value: crop?.harvestDate ?? mem.bookingDraft.harvestDate ?? '', type: 'date' });
-  const harvestFields = h('div', { class: 'stack-sm' },
+  const harvestFields = h('div', { class: 'farmer-crop-fields stack-sm' },
     ui.field({ label: 'Giống lúa (không bắt buộc)', input: varietyInput }),
     ui.field({ label: 'Ngày sạ (không bắt buộc)', input: sowDateInput }),
     ui.field({ label: 'Ngày gặt dự kiến (không bắt buộc)', input: harvestDateInput }));
@@ -1135,8 +1182,8 @@ async function bookServiceScreen(ctx) {
     value: selectedServiceId,
     options: services.map((s) => ({
       value: s.id,
-      label: `${s.name} (${formatVnd(s.pricePerHaVnd)}/ha${s.dataLabel === 'synthetic' ? ', Giá mô phỏng' : ''})`,
-      desc: s.dataLabel === 'synthetic' ? 'Đơn giá giả lập dùng cho bản thử nghiệm.' : null,
+      label: s.name,
+      desc: `${formatVnd(s.pricePerHaVnd)}/ha${s.dataLabel === 'synthetic' ? ' · Giá mô phỏng' : ''}`,
     })),
     onChange(val) {
       selectedServiceId = val;
@@ -1174,7 +1221,8 @@ async function bookServiceScreen(ctx) {
   });
 
   const form = h('form', {
-    class: 'stack',
+    id: 'farmer-booking-form',
+    class: 'stack farmer-booking-form card',
     novalidate: true,
     on: {
       submit(event) {
@@ -1254,19 +1302,21 @@ async function bookServiceScreen(ctx) {
       },
     },
   },
+  h('p', { class: 'farmer-kicker small muted' }, 'Bước 1/2 · Thông tin đặt gặt'),
   ui.field({ label: 'Thửa ruộng', input: fieldSelect, required: true }),
   fieldSelectionDetails,
+  harvestFields,
+  harvestNotice,
   h('div', { class: 'field' },
     h('div', { class: 'field__label' }, 'Dịch vụ (bắt buộc)'),
     serviceChoices),
   ui.field({ label: 'Bắt đầu dự kiến', hint: 'Theo giờ địa phương của bạn.', input: startInput, required: true }),
   ui.field({ label: 'Kết thúc dự kiến', hint: 'Sau thời điểm bắt đầu, tối đa 30 ngày.', input: endInput, required: true }),
-  harvestNotice,
-  harvestFields,
   estimateBox,
-  errBox,
-  submitBtn);
+  errBox);
 
+  submitBtn.setAttribute('form', form.id);
+  ctx.setAction(ui.actionBar({ actions: [submitBtn] }));
   return wrap(form);
 }
 
@@ -1312,7 +1362,12 @@ async function quoteConfirmScreen(ctx) {
   };
   const totalVnd = quoteTotalVnd(service.pricePerHaVnd, field.areaM2);
 
-  const feedbackBox = h('div', { class: 'stack-sm', 'aria-live': 'polite' });
+  const feedbackBox = h('div', { class: 'stack-sm', tabindex: '-1', 'aria-live': 'polite' });
+  function revealFeedback() {
+    if (ctx.stale() || !feedbackBox.isConnected) return;
+    feedbackBox.focus({ preventScroll: true });
+    feedbackBox.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }
   const submitBtn = ui.button({
     label: 'Xác nhận gửi yêu cầu',
     kind: 'primary',
@@ -1335,6 +1390,7 @@ async function quoteConfirmScreen(ctx) {
           ui.button({ label: 'Xem đơn của tôi', kind: 'secondary', href: fUrl('F-07') }),
           ui.button({ label: 'Gửi như yêu cầu mới', kind: 'primary', onClick: () => doSubmit(true) })),
       }));
+      revealFeedback();
       return;
     }
 
@@ -1365,6 +1421,7 @@ async function quoteConfirmScreen(ctx) {
           text: 'Lần gửi trước với nội dung này chưa rõ kết quả. Bấm lại sẽ gửi kèm đúng khóa chống trùng cũ.',
         }));
       }
+      revealFeedback();
     } finally {
       busy = false;
       if (submitBtn.isConnected) {
@@ -1379,10 +1436,12 @@ async function quoteConfirmScreen(ctx) {
   const pendingAttempt = bookingTracker.current();
   const samePending = pendingAttempt && pendingAttempt.payload === JSON.stringify(payload) && pendingAttempt.uncertain;
 
+  ctx.setAction(ui.actionBar({ actions: [submitBtn] }));
   return wrap(
-    h('div', { class: 'row row--between' },
-      h('h2', null, 'Bảng giá tạm tính'),
-      service.dataLabel === 'synthetic' ? assumedBadge('Giá mô phỏng') : null),
+    h('p', { class: 'farmer-kicker small muted' }, 'Bước 2/2 · Kiểm tra bảng giá trước khi gửi'),
+    amountHero('Tổng tạm tính', totalVnd, h('div', { class: 'row' },
+      h('span', { class: 'small' }, 'Chưa gồm phụ phí hoặc đặt cọc'),
+      service.dataLabel === 'synthetic' ? assumedBadge('Giá mô phỏng') : null)),
     lines([
       { label: 'Thửa ruộng', sub: field.locality, value: field.name, text: true },
       { label: 'Diện tích', sub: `${fmt.num(field.areaM2, 0)} m²`, value: fmt.area(field.areaM2 / 10000, mem.congM2) },
@@ -1392,7 +1451,6 @@ async function quoteConfirmScreen(ctx) {
       crop.cropVariety ? { label: 'Giống lúa', sub: 'Thông tin tham khảo', value: crop.cropVariety, text: true } : null,
       crop.sowDate ? { label: 'Ngày sạ', value: formatDateOnly(crop.sowDate), text: true } : null,
       crop.harvestDate ? { label: 'Ngày gặt dự kiến', sub: 'Tham khảo, không đổi khung giờ dịch vụ', value: formatDateOnly(crop.harvestDate), text: true } : null,
-      { label: 'Tổng tạm tính', sub: 'Chưa gồm phụ phí hoặc đặt cọc', value: formatVnd(totalVnd), strong: true },
     ]),
     ui.note({
       tone: 'info',
@@ -1404,7 +1462,6 @@ async function quoteConfirmScreen(ctx) {
     }) : null,
     feedbackBox,
     h('div', { class: 'stack-sm' },
-      submitBtn,
       ui.button({ label: 'Sửa thông tin đặt dịch vụ', kind: 'secondary', block: true, href: fUrl('F-05', {
         field: field.id, service: service.id, start: payload.startAt, end: payload.endAt,
         crop: crop.cropVariety, sow: crop.sowDate, harvest: crop.harvestDate,
@@ -1635,9 +1692,11 @@ async function bookingDetailScreen(ctx) {
     })
     : null;
 
+  const progress = ui.stepper(stepKey(booking, details));
+  progress.classList.add('farmer-order-progress');
   return wrap(
     orderHead(booking),
-    ui.stepper(stepKey(booking, details)),
+    progress,
     step ? nextBlock(ctx, step) : null,
     ui.card({
       title: 'Thông tin đơn',
@@ -1686,12 +1745,38 @@ async function readinessScreen(ctx) {
   const booking = bookingRes.data.booking;
   const readyData = readyRes.data;
   const summary = inspectionSummary(readyData, inspData);
-  const current = readyData.readiness || { drained: false, mature: false, intakeReady: false };
-  const state = {
-    drained: Boolean(current.drained),
-    mature: Boolean(current.mature),
-    intakeReady: Boolean(current.intakeReady),
-  };
+  const savedFlags = summary.declaration.flags;
+  const state = { ...savedFlags };
+  // A failed inspection may be followed by on-site fixes that do not change the checklist.
+  const needsChange = summary.declaration.confirmed && summary.inspection.status !== 'FAILED';
+  const saveWarning = readyData.canConfirm && summary.declaration.confirmed ? ui.note({
+    tone: 'warn',
+    text: summary.inspection.passed
+      ? 'Lưu lại khai báo sẽ làm kết quả kiểm tra đạt hiện tại hết hiệu lực. HTX phải kiểm tra lại trước khi thợ lái bắt đầu ca.'
+      : summary.inspection.status === 'FAILED'
+        ? 'Sau khi khắc phục vấn đề HTX ghi nhận, bạn có thể lưu lại dù các mục không đổi. Lưu lại làm kết quả hiện tại hết hiệu lực và HTX cần kiểm tra lại.'
+        : 'Nếu HTX đã có kết quả kiểm tra còn hiệu lực, lưu lại khai báo sẽ làm kết quả đó hết hiệu lực và HTX phải kiểm tra lại.',
+  }) : null;
+  if (saveWarning) saveWarning.id = 'readiness-save-warning';
+  let submitted = false;
+  const save = readyData.canConfirm ? apiButton({
+    label: 'Lưu khai báo ruộng sẵn sàng',
+    size: 'lg',
+    block: true,
+    icon: 'check-circle',
+    run: () => ctx.api.request('POST', `/api/bookings/${id}/readiness`, { auth: true, body: state }),
+    okText: 'Đã lưu khai báo ruộng sẵn sàng',
+    onDone: () => {
+      if (ctx.stale()) return;
+      // The saved state disables this button; let the shell restore focus to the last checkbox.
+      if (saveButton === saveButton.ownerDocument.activeElement) rows.at(-1).querySelector('input').focus({ preventScroll: true });
+      submitted = true;
+      saveButton.disabled = true;
+      ctx.rerender();
+    },
+  }) : null;
+  const saveButton = save?.querySelector('button');
+  if (saveWarning) saveButton.setAttribute('aria-describedby', saveWarning.id);
 
   const questions = [
     ['drained', 'Đã xử lý nước phù hợp để máy vào', 'Mặt ruộng không ngập sâu hoặc lầy làm sa lầy máy.'],
@@ -1699,13 +1784,24 @@ async function readinessScreen(ctx) {
     ['intakeReady', 'Đã bố trí nơi nhận hoặc vận chuyển sau công việc', 'Có bao, ghe hoặc xe chờ chở lúa ở bờ.'],
   ];
 
+  const checklistCount = h('span', { role: 'status', class: 'farmer-kicker' });
+  const unchangedHint = h('p', { class: 'small muted', role: 'status', hidden: true });
+  function updateChecklist() {
+    checklistCount.textContent = `${Object.values(state).filter(Boolean).length}/${questions.length} mục đã chọn`;
+    if (!saveButton) return;
+    const unchanged = needsChange && questions.every(([key]) => state[key] === savedFlags[key]);
+    saveButton.disabled = submitted || unchanged;
+    unchangedHint.hidden = !unchanged;
+    unchangedHint.textContent = unchanged ? 'Khai báo đã lưu. Chưa có thay đổi cần lưu.' : '';
+  }
+  updateChecklist();
   const rows = questions.map(([key, title, desc]) => {
     const cb = h('input', {
       type: 'checkbox',
       name: key,
       checked: state[key],
       disabled: !readyData.canConfirm,
-      on: { change: (e) => { state[key] = Boolean(e.target.checked); } },
+      on: { change: (e) => { state[key] = Boolean(e.target.checked); updateChecklist(); } },
     });
     return h('label', { class: 'choice' },
       cb,
@@ -1744,7 +1840,7 @@ async function readinessScreen(ctx) {
       summary.inspection.status === 'FAILED'
         ? ui.note({
           tone: 'warn',
-          text: 'Sau khi khắc phục vấn đề trên ruộng, hãy cập nhật lại khai báo bên dưới để HTX kiểm tra lại.',
+          text: 'Sau khi khắc phục vấn đề trên ruộng, hãy cập nhật lại khai báo ở trên để HTX kiểm tra lại.',
         })
         : null,
       historyList),
@@ -1757,40 +1853,27 @@ async function readinessScreen(ctx) {
 
   return wrap(
     orderHead(booking),
-    htxCard,
     ui.card({
       title: 'Khai báo sẵn sàng của chủ ruộng',
-      subtitle: 'Thông tin chủ ruộng tự kiểm tra và khai báo, không thay cho kiểm tra thực địa của HTX.',
-      actions: ui.badge(...summary.declaration.badge),
       body: h('div', { class: 'stack-sm' },
+        h('div', { class: 'row row--between' }, checklistCount, ui.badge(...summary.declaration.badge)),
+        h('div', { class: 'stack-sm farmer-ready-list' }, rows),
+        h('p', { class: 'small muted' }, 'Thông tin chủ ruộng tự kiểm tra và khai báo, không thay cho kiểm tra thực địa của HTX.'),
         readyData.readiness
-          ? ui.note({ tone: 'success', text: `Khai báo gần nhất lúc ${formatIso(readyData.readiness.confirmedAt)}.` })
-          : ui.note({ tone: 'info', text: 'Chưa có bản khai báo nào cho đơn này.' }),
-        readyData.canConfirm && summary.inspection.passed
-          ? ui.note({
-            tone: 'warn',
-            text: 'Lưu ý: Nếu bạn lưu lại khai báo mới, kết quả kiểm tra đạt hiện tại của HTX sẽ thành bản cũ và HTX cần kiểm tra lại.',
-          })
-          : null,
+          ? h('p', { class: 'small muted' }, `Khai báo gần nhất lúc ${formatIso(readyData.readiness.confirmedAt)}.`)
+          : h('p', { class: 'small muted' }, 'Chưa có bản khai báo nào cho đơn này.'),
+        saveWarning,
+        save,
+        save ? unchangedHint : null,
         !readyData.canConfirm
           ? ui.banner({
             tone: 'warn',
             title: 'Chưa thể cập nhật khai báo',
             text: 'Đơn phải nằm trong gói đang mở hoặc đã nhận và chưa bắt đầu ca máy thì mới cập nhật được.',
           })
-          : null,
-        h('div', { class: 'stack-sm' }, rows),
-        readyData.canConfirm ? apiButton({
-          label: 'Lưu khai báo ruộng sẵn sàng',
-          kind: 'primary',
-          size: 'lg',
-          block: true,
-          icon: 'check-circle',
-          run: () => ctx.api.request('POST', `/api/bookings/${id}/readiness`, { auth: true, body: state }),
-          okText: 'Đã lưu khai báo ruộng sẵn sàng',
-          onDone: () => ctx.rerender(),
-        }) : null),
+          : null),
     }),
+    htxCard,
     inspectionEvCard,
     ui.button({ label: 'Quay lại chi tiết đơn', kind: 'secondary', block: true, href: fUrl('F-07', { id }), icon: 'arrow-left' }),
   );
@@ -1828,9 +1911,11 @@ async function acceptanceScreen(ctx) {
     }) : null,
     acceptance
       ? [
+        h('dl', { class: 'farmer-facts' },
+          fact('Diện tích đặt', formatAreaM2(booking.field?.areaM2)),
+          fact('Diện tích đề nghị nghiệm thu', formatAreaM2(acceptance.areaM2))),
         lines([
           { label: 'Phiên bản đề nghị', value: `v${acceptance.version}` },
-          { label: 'Diện tích nghiệm thu', sub: `${fmt.num(acceptance.areaM2, 0)} m²`, value: fmt.area(acceptance.areaM2 / 10000, mem.congM2) },
           {
             label: 'Tổng tiền đề nghị',
             sub: booking.service?.dataLabel === 'synthetic' ? 'Giá mô phỏng' : null,
@@ -1968,6 +2053,8 @@ async function settlementScreen(ctx) {
 
   return wrap(
     orderHead(booking),
+    summary ? amountHero('Còn lại chưa xác nhận', summary.outstandingVnd,
+      booking.service?.dataLabel === 'synthetic' ? assumedBadge('Giá mô phỏng') : null) : null,
     ui.note({
       tone: 'info',
       text: 'Ghi nhận chuyển tiền ngoài hệ thống, nền tảng không giữ tiền và không kiểm tra ngân hàng.',
@@ -1987,7 +2074,6 @@ async function settlementScreen(ctx) {
         { label: 'Cọc chờ xác nhận', value: formatVnd(summary.reportedDepositVnd ?? '0') },
         { label: 'Thanh toán thêm đã xác nhận', value: formatVnd(summary.confirmedVnd) },
         { label: 'Thanh toán thêm chờ xác nhận', value: formatVnd(summary.reportedVnd) },
-        { label: 'Còn lại chưa xác nhận', value: formatVnd(summary.outstandingVnd), strong: true },
         { label: 'Có thể ghi báo thêm', value: formatVnd(summary.availableToReportVnd) },
       ])
       : ui.empty({
@@ -2204,7 +2290,8 @@ async function disputesScreen(ctx) {
         tone: 'warn',
         text: 'Khi khiếu nại đang mở, các thao tác nghiệm thu và ghi báo thanh toán của đơn sẽ tạm dừng cho đến khi giải quyết.',
       }),
-      form,
+      h('section', { class: 'card stack-sm farmer-complaint' }, h('h2', null, 'Nội dung khiếu nại'), form),
+      ui.note({ tone: 'info', text: 'Bạn có thể bổ sung ảnh trong hồ sơ sau khi mở khiếu nại.' }),
       ui.button({ label: 'Quay lại chi tiết đơn', kind: 'secondary', block: true, href: fUrl('F-07', { id: bookingId }), icon: 'arrow-left' }),
     );
   }
@@ -2417,7 +2504,6 @@ async function mediationResultScreen(ctx) {
         ? 'Vụ việc đang ở cấp Quản trị viên độc lập. Quản trị viên không liên quan đơn đề xuất phương án; vụ việc chỉ giải quyết khi cả hai bên tự đồng ý trên cùng một phiên bản mới nhất.'
         : 'Vụ việc đang hòa giải ở cấp HTX. HTX đủ điều kiện độc lập đề xuất phương án; vụ việc chỉ giải quyết khi cả hai bên tự đồng ý trên cùng một phiên bản mới nhất.',
     }),
-    escalationRequestCard(ctx, dispute),
     ui.section('Phương án hòa giải và đồng ý từng bên', proposals.length
       ? proposals.map((p) => {
         const isLatest = latest && p.version === latest.version;
@@ -2453,6 +2539,7 @@ async function mediationResultScreen(ctx) {
         });
       })
       : h('p', { class: 'muted' }, 'Chưa có phương án hòa giải nào.')),
+    escalationRequestCard(ctx, dispute),
     remedyEvents.length ? ui.section('Nhật ký hòa giải', ui.timeline(remedyEvents.map((ev, idx) => ({
       title: `${PROPOSAL_EVENT_LABELS[ev.event_type] || ev.event_type}${ev.version ? ` (phiên bản ${ev.version})` : ''}`,
       meta: `${whoLabel(ev.actor_id)} · ${formatIso(ev.created_at)}${ev.details ? ` · ${ev.details}` : ''}`,
@@ -2561,9 +2648,10 @@ async function postponementScreen(ctx) {
         title: `Đề xuất phiên bản ${latest.version}`,
         subtitle: latest.appliedAt ? `Đã áp dụng lúc ${formatIso(latest.appliedAt)}` : `Đã đồng ý: ${latest.consentedCount}/${latest.requiredCount} bên`,
         body: h('div', { class: 'stack-sm' },
+          h('dl', { class: 'farmer-facts' },
+            fact('Khung giờ cũ', formatWindow(latest.oldStartAt, latest.oldEndAt)),
+            fact('Khung giờ đề xuất', formatWindow(latest.startAt, latest.endAt))),
           ui.kv([
-            ['Khung giờ cũ', formatWindow(latest.oldStartAt, latest.oldEndAt)],
-            ['Khung giờ đề xuất', formatWindow(latest.startAt, latest.endAt)],
             ['Lý do', latest.reason],
             ['Trạng thái của bạn', latest.ownConsented ? 'Đã đồng ý' : 'Chưa đồng ý'],
           ]),

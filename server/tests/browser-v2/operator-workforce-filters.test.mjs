@@ -259,6 +259,8 @@ try {
     await session(filterOp, '#/tho-lai/', { width, height, mobile });
     await browser.hash('#/tho-lai/O-03');
     await browser.waitText('Hiện 5 / 6 tin tuyển.');
+    assert.equal(await browser.ev(`document.querySelector('.op-filter details').open`), false);
+    await browser.click('.op-filter summary');
     const initial = await browser.ev(`(${readOpJobs})()`);
     assert.deepEqual([...initial.titles].sort(), expectedTitles(jobRows, ALL), `${tag} default visible cards match DB`);
     // O-03 has no one-click reset button (provider P-06 has one); reset is verified by restoring each control.
@@ -316,20 +318,19 @@ try {
 
     await browser.ev(`document.querySelector('.op-filter input[name=q]').focus()`);
     const tabOrder = [];
-    for (let i = 0; i < 14; i += 1) {
+    for (let i = 0; i < 24; i += 1) {
       await pressKey('Tab', 'Tab', 9);
       tabOrder.push(await browser.ev(`(${activeDescr})()`));
     }
     const logical = tabOrder.filter((name, i) => name !== tabOrder[i - 1]);
-    assert.deepEqual(logical.slice(0, 8), ['wageType', 'machineType', 'skill', 'from', 'to', 'chip:Chỉ tin đang tuyển', 'chip:Còn chỗ', 'card-link'], `${tag} tab order`);
-    // No focus trap: each date control repeats only while it still owns focus, both dates come
-    // before the chips, and the run continues past the chips to the job cards and out of the filter.
-    assert.ok(tabOrder.indexOf('from') < tabOrder.indexOf('to') && tabOrder.indexOf('to') < tabOrder.indexOf('chip:Chỉ tin đang tuyển'), `${tag} from > to > chips in tab order`);
-    assert.ok(!['q', 'wageType', 'machineType', 'skill', 'from', 'to'].includes(logical.at(-1)), `${tag} tab leaves the filter controls (no focus trap)`);
+    assert.deepEqual(logical.slice(0, 8), ['summary:Bộ lọc', 'chip:Chỉ tin đang tuyển', 'chip:Còn chỗ', 'wageType', 'machineType', 'skill', 'from', 'to'], `${tag} tab order`);
+    // Date subcontrols can repeat. Tab must pass both dates and reach the first job.
+    assert.ok(tabOrder.indexOf('chip:Chỉ tin đang tuyển') < tabOrder.indexOf('from') && tabOrder.indexOf('from') < tabOrder.indexOf('to'), `${tag} chips > from > to in tab order`);
+    assert.ok(logical.includes('card-link'), `${tag} tab leaves the filter controls (no focus trap)`);
     await browser.ev(`document.querySelector('a.op-job').focus()`);
     await pressKey('Tab', 'Tab', 9, null, 8);
     const back = await browser.ev(`(${activeDescr})()`);
-    assert.ok(['chip:Còn chỗ', 'to'].includes(back), `${tag} Shift+Tab returns to the chip/date group, got ${back}`);
+    assert.ok(back === 'to', `${tag} Shift+Tab returns to the chip/date group, got ${back}`);
     await browser.ev(`document.querySelectorAll('.op-radar-chip')[1].focus()`);
     await pressKey('Enter', 'Enter', 13, '\r');
     const seatsOn = await browser.ev(`(${readOpJobs})()`);

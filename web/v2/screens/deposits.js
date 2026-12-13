@@ -133,9 +133,11 @@ export async function farmerDepositScreen(ctx) {
     expiredBox.hidden = false;
   }
   const running = view.expiresAt && deposit?.status !== 'CONFIRMED' && permissions.blockReason !== 'DEPOSIT_EXPIRED';
-  return h('div', { class: 'stack' },
-    h('div', { class: 'row row--between' }, h('span', { class: 'small muted' }, 'Theo dõi hạn và báo chuyển cọc'), back),
-    ui.note({ tone: 'info', text: 'Ứng dụng chỉ ghi nhận xác nhận của hai bên. Không giữ tiền, không kiểm tra giao dịch ngân hàng.' }),
+  const transferBlocked = permissions.blockReason && !deposit;
+  if (transferBlocked) ctx.setAction(ui.actionBar({ actions: [back] }));
+  return h('div', { class: 'farmer farmer-deposit stack' },
+    transferBlocked ? ui.banner({ tone: 'warn', title: 'Chưa chuyển cọc lúc này',
+      text: `${blocked[permissions.blockReason] || 'Hiện chưa thể ghi nhận cọc.'} Chưa hiện mã VietQR và chưa nhận báo chuyển cọc.` }) : null,
     ui.card({ title: 'Tình trạng cọc', body: h('div', { class: 'stack-sm' },
       status(view),
       ui.kv([
@@ -145,13 +147,15 @@ export async function farmerDepositScreen(ctx) {
         htxCallConfirmation?.confirmed ? ['Cuộc gọi', 'HTX đã xác nhận'] : null,
       ]),
       deposit?.status === 'CONFIRMED' ? h('p', { class: 'muted' }, 'Khoản cọc đã xác nhận được trừ khi quyết toán.') : null,
-      permissions.blockReason && !deposit?.confirmedAt
-        ? ui.note({ tone: 'warn', text: `${blocked[permissions.blockReason] || 'Hiện chưa thể ghi nhận cọc.'}${deposit ? '' : ' Chưa hiện mã VietQR và chưa nhận báo chuyển cọc.'}` }) : null,
+      permissions.blockReason && deposit && !deposit.confirmedAt
+        ? ui.note({ tone: 'warn', text: blocked[permissions.blockReason] || 'Hiện chưa thể ghi nhận cọc.' }) : null,
       !form && !deposit && !permissions.blockReason ? h('p', { class: 'muted' }, 'Tài khoản này không thể báo chuyển cọc cho đơn.') : null,
       expiredBox,
     ) }),
+    ui.note({ tone: 'info', text: 'Ứng dụng chỉ ghi nhận xác nhận của hai bên. Không giữ tiền, không kiểm tra giao dịch ngân hàng.' }),
     qrCard,
-    reportCard);
+    reportCard,
+    transferBlocked ? null : back);
 }
 
 const BANK_PATH = '/api/provider/bank-account';

@@ -825,8 +825,27 @@ const doc = root.document;
       doc.fonts.ready.then(scheduleMeasure);
     }
 
+    // Native Tab scrolling considers the viewport, not the fixed mobile bars.
+    function revealFocus(event) {
+      if (event.key !== 'Tab' || event.defaultPrevented || !narrow?.matches || lastReserve <= 0) return;
+      var previous = doc.activeElement;
+      root.requestAnimationFrame(function () {
+        var target = doc.activeElement;
+        if (disposed || !narrow.matches || lastReserve <= 0 || target === previous || !appNode.contains(target) ||
+            !target.matches(':focus-visible') || !target.closest('main') || target.closest('.actionbar, [role="dialog"]')) return;
+        var rect = target.getBoundingClientRect();
+        var top = Math.max(0, lastTopH) + 5;
+        var bottom = root.innerHeight - lastReserve;
+        // Move only as far as needed; keep the start of oversized controls visible.
+        var delta = rect.top < top ? rect.top - top : Math.min(rect.bottom - bottom, rect.top - top);
+        if (rect.top < top || delta > 0) root.scrollBy({ top: delta, behavior: 'instant' });
+      });
+    }
+    doc.addEventListener('keydown', revealFocus);
+
     ui._cleanups.push(function () {
       disposed = true;
+      doc.removeEventListener('keydown', revealFocus);
       if (ro) { try { ro.disconnect(); } catch { /* bỏ qua: trình duyệt không hỗ trợ hoặc đã gỡ */ } }
       if (mo) { try { mo.disconnect(); } catch { /* bỏ qua: trình duyệt không hỗ trợ hoặc đã gỡ */ } }
       if (root.removeEventListener) { root.removeEventListener('resize', onResize); }
@@ -979,22 +998,59 @@ const doc = root.document;
     var notifNode = o.notif !== undefined ? o.notif : (ui._notifSlot ? ui._notifSlot(o) : null);
     var appCls = 'frame app app--desk role-' + (o.size || 'desk') + (o.action ? ' app--has-action' : '') + (showNarrowTab ? ' app--has-tab' : '');
     var wrapClass = 'wrap' + (o.focused ? ' wrap--focused' : '');
+    var brand = h('a', { class: 'brand', href: '/landing/', 'aria-label': 'AgriDispatch VN, về trang giới thiệu' },
+      ui.icon('plant'), h('span', null, 'AgriDispatch', h('sup', null, 'VN')));
+    var bell = notifNode ? h('div', { class: 'topbar__notif' }, notifNode) : null;
+    var who = o.who ? h('div', { class: 'topbar__who' }, o.who) : null;
+    var titlebar = o.title ? h('div', { class: wrapClass + ' mbar' }, backNode, h('h1', { tabindex: '-1' }, o.title)) : null;
+    var header = h('div', { class: 'topbar__in' }, brand,
+      backNode && !titlebar ? h('div', { class: 'topbar__back' }, backNode) : null,
+      navList.length ? h('nav', { class: 'nav', 'aria-label': 'Điều hướng chính' }, navList.map(function (n) {
+        return h('a', { href: n.href, 'aria-current': n.current ? 'page' : null }, n.label);
+      })) : null,
+      bell, who);
+    var main = h('main', { class: wrapClass, id: 'main', tabindex: '-1' }, h('div', { class: 'stack' }, o.body, actionNode));
     var appNode = h('div', { class: appCls },
-      h('header', { class: 'topbar' }, h('div', { class: 'topbar__in' },
-        h('a', { class: 'brand', href: '/landing/', 'aria-label': 'AgriDispatch VN, về trang giới thiệu' },
-          ui.icon('plant'), h('span', null, 'AgriDispatch', h('sup', null, 'VN'))),
-        backNode && !o.title ? h('div', { class: 'topbar__back' }, backNode) : null,
-        navList.length ? h('nav', { class: 'nav', 'aria-label': 'Điều hướng chính' }, navList.map(function (n) {
-          return h('a', { href: n.href, 'aria-current': n.current ? 'page' : null }, n.label);
-        })) : null,
-        notifNode ? h('div', { class: 'topbar__notif' }, notifNode) : null,
-        o.who ? h('div', { class: 'topbar__who' }, o.who) : null)),
+      h('header', { class: 'topbar' }, header),
       o.offline ? ui.offlineBar(o.offline) : null,
-      o.title ? h('div', { class: wrapClass + ' mbar' }, backNode, h('h1', { tabindex: '-1' }, o.title)) : null,
-      h('main', { class: wrapClass, id: 'main', tabindex: '-1' }, h('div', { class: 'stack' }, o.body, actionNode)),
-      o.footer,
-      tabBuilt.nav,
-      tabBuilt.scrim);
+      titlebar, main, o.footer, tabBuilt.nav, tabBuilt.scrim);
+    // ponytail: use the existing shell on browsers without native popovers.
+    if (o.compactHeader && titlebar && typeof header.showPopover === 'function') {
+      var menu = h('nav', { id: 'compact-header-links', popover: 'auto', 'aria-label': 'Điều hướng phụ' });
+      var toggle = h('button', {
+        id: 'compact-header-toggle', class: 'btn btn--ghost', type: 'button',
+        popovertarget: menu.id, 'aria-label': 'Tài khoản và trang giới thiệu'
+      }, ui.icon('dots-three'));
+      var accountLabel = o.who ? h('span', { hidden: true }, o.who.getAttribute('aria-label')) : null;
+      if (accountLabel) o.who.append(accountLabel);
+      titlebar.append(toggle, menu);
+      var narrow = root.matchMedia('(max-width: 760px)');
+      function placeTitlebar() {
+        var active = doc.activeElement;
+        var titleFocused = titlebar.contains(active);
+        var linkFocused = brand === active || who?.contains(active);
+        if (narrow.matches) {
+          toggle.hidden = false;
+          header.insertBefore(titlebar, bell);
+          menu.append(brand);
+          if (who) menu.append(who);
+          if (linkFocused) toggle.focus({ preventScroll: true });
+          else if (titleFocused) active.focus({ preventScroll: true });
+        } else {
+          if (menu.matches(':popover-open')) menu.hidePopover();
+          toggle.hidden = true;
+          header.prepend(brand);
+          if (who) header.append(who);
+          appNode.insertBefore(titlebar, main);
+          if (active === toggle) brand.focus({ preventScroll: true });
+          else if (titleFocused) active.focus({ preventScroll: true });
+        }
+        if (accountLabel) accountLabel.hidden = !narrow.matches;
+      }
+      placeTitlebar();
+      narrow.addEventListener('change', placeTitlebar);
+      ui._cleanups.push(function () { narrow.removeEventListener('change', placeTitlebar); });
+    }
     ui.bindReserve(appNode);
     return appNode;
   };
