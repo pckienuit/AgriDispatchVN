@@ -145,8 +145,15 @@ async function signInUi(email) {
 }
 
 const mainText = () => browser.ev(`document.querySelector('#main')?.innerText || ''`);
-const homeCounts = () => browser.ev(`[...document.querySelectorAll('#main .farmer-home__counts > div')]
-  .map(row => [row.querySelector('dt').textContent.trim(), row.querySelector('dd').textContent.trim()])`);
+const homeCounts = () => browser.ev(`(() => {
+  const summary = document.querySelector('#main .farmer-home__summary');
+  if (summary?.checkVisibility()) {
+    const match = summary.innerText.match(/^([0-9]+) thửa đã khai báo · ([0-9]+) đơn đang theo dõi(?=$| · Tổng diện tích: )/);
+    return match ? [['Thửa đã khai báo', match[1]], ['Đơn đang theo dõi', match[2]]] : [];
+  }
+  return [...document.querySelectorAll('#main .farmer-home__counts > div')].filter(row => row.checkVisibility())
+    .map(row => [row.querySelector('dt').innerText.trim(), row.querySelector('dd').innerText.trim()]);
+})()`);
 const currentOrders = () => browser.ev(`[...document.querySelectorAll('#main .card__head h2')]
   .filter(h => h.textContent.trim() === 'Đơn đang theo dõi').length`);
 const mainLinks = () => browser.ev(`[...document.querySelectorAll('#main a')].map((a) => ({ text: a.textContent.trim(), href: a.getAttribute('href') }))`);
@@ -314,10 +321,10 @@ async function runAt(width) {
 
   await check(`${w} F-01 active: field and order summary, dispute count, activity summary, action links`, async () => {
     await browser.hash('#/nong-dan/F-01');
-    await browser.waitText('Thửa đã khai báo');
+    await browser.waitText('Tổng diện tích:');
     assert.deepEqual(await homeCounts(), [['Thửa đã khai báo', '1'], ['Đơn đang theo dõi', String(EXTRA_BOOKINGS + 1)]]);
     const area = `${fmtNum(AREA_M2 / 10000, 2)} ha · ${fmtNum(AREA_M2 / 1296, 1)} công`;
-    assert.equal(await browser.ev(`document.querySelector('#main .farmer-home__intro p').textContent.trim()`),
+    assert.equal(await browser.ev(`[...document.querySelectorAll('#main .farmer-home__area')].find(el => el.checkVisibility()).innerText.trim()`),
       `Tổng diện tích: ${fmtNum(AREA_M2)} m² (${area}).`);
     assert.equal(await currentOrders(), 1, 'expected separate current-order card');
     assert.ok(await hasLink(`#/nong-dan/F-07?id=${latest}`, fieldName), 'field link missing');

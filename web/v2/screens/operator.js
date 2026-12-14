@@ -351,7 +351,7 @@ function buildShiftControls(shift, ctx) {
       onDone: () => ctx.rerender(),
     }));
   }
-  if (canComplete) buttons.push(ui.button({ label: 'Kết thúc ca', icon: 'flag-checkered', kind: 'primary', size: 'lg', block: true, onClick: openCompleteModal }));
+  if (canComplete) buttons.push(ui.button({ label: 'Kết thúc ca', icon: 'flag-checkered', kind: 'secondary', size: 'lg', block: true, onClick: openCompleteModal }));
   return buttons;
 }
 
@@ -367,6 +367,12 @@ function shiftTimeline(shift) {
     done: i < arr.length - 1 || shift.status === 'COMPLETED',
     now: i === arr.length - 1 && shift.status !== 'COMPLETED',
   }));
+}
+
+function shiftProgress(shift) {
+  return h('p', { class: 'small muted' }, Number.isFinite(shift.areaM2)
+    ? `Diện tích đã báo: ${formatAreaM2(shift.areaM2)}.`
+    : 'Diện tích đã làm được ghi khi kết thúc ca.');
 }
 
 async function renderShiftDetail(ctx, shiftId) {
@@ -395,8 +401,8 @@ async function renderShiftDetail(ctx, shiftId) {
   });
   if (ctx.stale()) return h('div');
 
-  return h('div', { class: 'stack' },
-    h('div', { class: 'btn-row' },
+  return h('div', { class: 'stack op-shift-detail' },
+    h('div', { class: 'btn-row op-shift-detail__links' },
       ui.button({ label: 'Về danh sách ca hôm nay', icon: 'arrow-left', kind: 'ghost', href: ctx.url('tho-lai', 'O-01') }),
       ui.button({ label: 'Mở buồng lái', icon: 'tractor', kind: 'secondary', href: ctx.url('tho-lai', 'O-02', { id: shift.id }) })),
     ui.card({
@@ -413,6 +419,7 @@ async function renderShiftDetail(ctx, shiftId) {
         ]),
         !shift.canOperate ? ui.note({ tone: 'info', text: 'Bạn chỉ có quyền xem ca này.' }) : null),
     }),
+    ['RUNNING', 'PAUSED'].includes(shift.status) ? shiftProgress(shift) : null,
     evidenceCard,
     timelineItems.length ? ui.card({ title: 'Nhật ký ca', body: ui.timeline(timelineItems) }) : null);
 }
@@ -459,20 +466,21 @@ async function today(ctx) {
   if (activeDetail) {
     const buttons = buildShiftControls(activeDetail, ctx);
     const timelineItems = shiftTimeline(activeDetail);
-    activeSection = h('div', { class: 'stack' },
+    activeSection = h('div', { class: 'stack op-active-shift' },
       h('section', { class: 'card op-hero' },
         h('div', { class: 'row row--between' }, h('h2', null, 'Ca hiện tại'), ui.shiftBadge(activeDetail.status)),
         h('p', { class: 'small muted' }, `Bắt đầu ${ui.fmt.dateTime(Date.parse(activeDetail.startedAt))}`),
         ui.summaryLine([
           ['Mã ca', activeDetail.id.slice(0, 8)],
           ['Mã gói', activeDetail.packageId.slice(0, 8)],
-        ])),
-      ui.button({ label: 'Mở buồng lái', icon: 'tractor', kind: 'primary', size: 'lg', block: true,
-        href: ctx.url('tho-lai', 'O-02', { id: activeDetail.id }) }),
-      h('div', { class: 'op-hero__actions' },
-        ui.link('Mở chi tiết ca', ctx.url('tho-lai', 'O-01', { id: activeDetail.id }), 'caret-right'),
-        ...buttons),
-      timelineItems.length ? ui.card({ title: 'Nhật ký ca', body: ui.timeline(timelineItems) }) : null,
+        ]),
+        h('div', { class: 'btn-row op-hero__links' },
+          ui.button({ label: 'Mở buồng lái', icon: 'tractor', kind: 'primary', size: 'lg', href: ctx.url('tho-lai', 'O-02', { id: activeDetail.id }) }),
+          ui.button({ label: 'Mở chi tiết ca', kind: 'secondary', size: 'lg', href: ctx.url('tho-lai', 'O-01', { id: activeDetail.id }) })),
+        h('div', { class: 'op-hero__actions' }, buttons),
+        shiftProgress(activeDetail)),
+      h('div', { class: 'op-active-shift__timeline' }, ui.card({ title: 'Nhật ký ca',
+        body: timelineItems.length ? ui.timeline(timelineItems) : h('p', { class: 'muted' }, 'Chưa có sự kiện nào được ghi nhận.') })),
       activeEvidenceCard);
   }
 
@@ -592,16 +600,19 @@ async function jobs(ctx) {
         h('div', { class: 'row row--between row--top op-job__head' },
           h('span', { class: 'op-job__title' }, j.title),
           ui.badge(...(JOB_STATUS_BADGE[j.status] || [j.status, 'outline']))),
-        h('div', { class: 'op-job__meta small' }, `${j.posterRole === 'coop' ? 'Hợp tác xã' : 'Chủ máy'} · ${j.locality}`),
+        h('span', { class: 'op-job__chevron' }, ui.icon('caret-right')),
+        h('div', { class: 'op-job__meta op-job__place small' }, `${j.posterRole === 'coop' ? 'Hợp tác xã' : 'Chủ máy'} · ${j.locality}`),
         h('strong', { class: 'op-job__pay' }, wageLabel(j)),
-        h('div', { class: 'op-job__meta small' }, formatWindow(j.startAt, j.endAt)),
+        h('div', { class: 'op-job__meta op-job__date small' }, formatWindow(j.startAt, j.endAt)),
         ui.summaryLine([
           ['Đã nhận', `${j.acceptedCount}/${j.capacity} thợ`],
           ['Còn chỗ', left],
           ['Đã ứng tuyển', j.applicationCount],
         ]),
-        j.machineType ? h('span', { class: 'small muted' }, machineTypeLabel(j.machineType)) : null,
-        (j.requiredSkills || []).length ? h('span', { class:'small muted' }, `Kỹ năng: ${j.requiredSkills.join(', ')}`) : null);
+        j.machineType || j.requiredSkills?.length
+          ? h('div', { class: 'op-job__requirements small muted' },
+            [machineTypeLabel(j.machineType), j.requiredSkills?.length ? `Kỹ năng: ${j.requiredSkills.join(', ')}` : null].filter(Boolean).join(' · '))
+          : null);
     });
     listBox.replaceChildren(h('ul', { class: 'list list--grid op-jobs' }, items.map((n) => h('li', null, n))));
   }
@@ -731,13 +742,10 @@ async function jobDetail(ctx) {
   }
 
   const canApply = !existingApp && job.status === 'OPEN';
-  if (canApply) {
-    const bar = ui.actionBar({
-      actions: [ui.button({ label: 'Ứng tuyển ngay', icon: 'paper-plane-tilt', kind: 'primary', size: 'lg', block: true, href: ctx.url('tho-lai', 'O-05', { id: job.id }) })],
-    });
-    bar.classList.add('op-task-action');
-    ctx.setAction(bar);
-  }
+  const applyBar = canApply ? ui.actionBar({
+    actions: [ui.button({ label: 'Ứng tuyển ngay', icon: 'paper-plane-tilt', kind: 'primary', size: 'lg', block: true, href: ctx.url('tho-lai', 'O-05', { id: job.id }) })],
+  }) : null;
+  applyBar?.classList.add('op-task-action', 'actionbar--above-tab');
 
   const reportPanel = job.status === 'OPEN' && !ctx.user?.roles.includes('admin')
     ? h('details', { class: 'card', 'data-job-report': '' },
@@ -775,11 +783,12 @@ async function jobDetail(ctx) {
       h('h2', null, job.title),
       h('p', { class: 'small muted' }, `${job.posterRole === 'coop' ? 'Hợp tác xã' : 'Chủ máy'} · ${job.locality}`),
       h('strong', { class: 'op-amount' }, job.wageType ? wageLabel(job) : 'Thương lượng trực tiếp'),
-      ui.summaryLine([['Đã nhận', `${job.acceptedCount}/${job.capacity} thợ`], ['Đã ứng tuyển', job.applicationCount]])),
-    statusNote,
-    ui.card({
-      title: 'Điều kiện làm việc',
-      body: ui.kv([
+      ui.summaryLine([['Đã nhận', `${job.acceptedCount}/${job.capacity} thợ`], ['Đã ứng tuyển', job.applicationCount]]),
+      statusNote,
+      applyBar),
+    h('section', { class: 'card stack-sm op-job-detail__conditions' },
+      h('h2', null, 'Điều kiện làm việc'),
+      ui.kv([
         ['Lịch làm', formatWindow(job.startAt, job.endAt)],
         job.shiftHours ? ['Số giờ mỗi ca', `${job.shiftHours} giờ`] : null,
         ['Máy dự kiến', machineTypeLabel(job.machineType) || 'Bên tuyển chọn khi nhận gói'],
@@ -791,8 +800,7 @@ async function jobDetail(ctx) {
         ['Hạn trả công', job.payDueAt ? ui.fmt.dateTime(Date.parse(job.payDueAt)) : 'Hai bên thỏa thuận'],
         ['Đăng lúc', ui.fmt.dateTime(Date.parse(job.createdAt))],
         job.closedAt ? ['Đóng lúc', ui.fmt.dateTime(Date.parse(job.closedAt))] : null,
-      ]),
-    }),
+      ])),
     ui.note({ tone: 'info', text: 'Điều khoản của tin được chốt thành một phiên bản khi chủ máy gửi đề nghị. Sửa điều khoản sau khi nhận việc phải có xác nhận lại của cả hai bên; tiền công vẫn trả trực tiếp ngoài ứng dụng.' }),
     reportPanel);
 }
@@ -858,19 +866,20 @@ async function applyJob(ctx) {
     hint: 'Ghi kinh nghiệm lái máy, vùng quen chạy hoặc khung giờ sẵn sàng. Tối đa 500 ký tự.',
   });
 
+  const notice = h('div', { class: 'op-application__notice' }, ui.note({ tone: 'info',
+    text: 'Gửi đơn chưa giữ chỗ. Chỗ chỉ được giữ sau khi bên tuyển gửi đề nghị và bạn chấp nhận.' }));
+  const jobCard = h('section', { class: 'card stack-sm op-application__job' },
+    h('h2', null, job.title),
+    h('p', { class: 'small muted' }, `${job.locality} · ${formatWindow(job.startAt, job.endAt)}`),
+    ui.kv([
+      job.wageType ? ['Tiền công', wageLabel(job)] : null,
+      ['Bên tuyển', job.posterRole === 'coop' ? 'Hợp tác xã' : 'Chủ máy'],
+      ['Còn chỗ', seatsLeft(job)], ['Đã ứng tuyển', job.applicationCount],
+      ctx.user?.name ? ['Tài khoản gửi đơn', ctx.user.name] : null,
+    ]));
   const form = apiForm({
-    fields: [
-      ui.note({ tone: 'info', text: 'Gửi đơn chưa giữ chỗ. Chỗ chỉ được giữ sau khi bên tuyển gửi đề nghị và bạn chấp nhận.' }),
-      ui.card({
-        title: job.title,
-        subtitle: `${job.locality} · ${formatWindow(job.startAt, job.endAt)}`,
-        body: h('div', { class: 'stack-sm' },
-          ui.summaryLine([['Còn chỗ', seatsLeft(job)], ['Đã ứng tuyển', job.applicationCount]]),
-          ctx.user?.name ? ui.kv([['Tài khoản gửi đơn', ctx.user.name]]) : null),
-      }),
-      h('section', { class: 'card' }, noteNode),
-    ],
-    submitLabel: 'Gửi ứng tuyển',
+    fields: [jobCard, h('section', { class: 'card stack-sm op-application__message' }, noteNode, notice)],
+    submitLabel: 'Gửi đơn ứng tuyển',
     async run(fd) {
       const rawNote = String(fd.get('note') || '').trim();
       if ([...rawNote].length > MAX_TEXT) throw new Error('Lời nhắn tối đa 500 ký tự.');
@@ -892,7 +901,7 @@ async function applyJob(ctx) {
     form.querySelector('[role=alert]'), form.querySelector('button[type=submit]'));
   const bar = ui.actionBar({ actions: [actions] });
   bar.classList.add('actionbar--above-tab');
-  form.append(bar);
+  form.querySelector('.op-application__message').append(bar);
 
   return h('div', { class: 'stack op-application' },
     h('div', { class: 'op-links' }, ui.link('Quay lại chi tiết tin', ctx.url('tho-lai', 'O-04', { id: job.id }), 'arrow-left')),
@@ -923,11 +932,11 @@ function offerJourney(ctx, offer, reviews = []) {
       ['Ăn ở', values.lodgingResponsibility || 'Hai bên thỏa thuận'],
       ['Đi lại', values.travelResponsibility || 'Hai bên thỏa thuận'],
     ]),
-    ui.summaryLine([
-      ['Bắt đầu', work.startedAt ? 'Cả hai đã xác nhận' : work.providerStartedAt ? 'Chờ bạn xác nhận' : 'Chưa bắt đầu'],
+    h('div', { class: 'op-offer__milestones' }, ui.summaryLine([
+      ['Bắt đầu công việc', work.startedAt ? 'Cả hai đã xác nhận' : work.providerStartedAt ? 'Chờ bạn xác nhận' : 'Chưa bắt đầu'],
       ['Hoàn thành', work.completedAt ? 'Đã ghi hoàn thành' : 'Chưa'],
       ['Tiền công', payment ? (payment.confirmedAt ? 'Bạn đã xác nhận nhận tiền' : 'Chờ bạn xác nhận đã nhận') : 'Chưa có ghi nhận chuyển tiền'],
-    ]),
+    ])),
   ];
 
   if (terms && !terms.effective) {
@@ -1131,6 +1140,7 @@ async function myWork(ctx) {
 /* ---------- O-08: Hồ sơ và chứng chỉ tự khai ---------- */
 async function workforceProfile(ctx) {
   const { data } = await ctx.api.request('GET', '/api/workforce/profile', { auth: true });
+  if (ctx.stale()) return h('div');
   const profile = data.profile;
   const skills = ui.input({ name: 'skills', value: profile.skills.join(', '), maxlength: 2500 });
   const certName = ui.input({ name: 'certName', maxlength: 120 });
@@ -1151,18 +1161,37 @@ async function workforceProfile(ctx) {
     },
     onDone: () => { ctx.toast('Đã lưu hồ sơ tự khai', 'ok'); ctx.rerender(); },
   });
+  const edit = ui.button({ label: 'Cập nhật hồ sơ tự khai', icon: 'pencil-simple-line', kind: 'primary', size: 'lg', block: true,
+    onClick: () => skills.focus() });
+  edit.classList.add('op-profile__edit');
+  const doc = edit.ownerDocument;
+  const narrow = doc.defaultView.matchMedia('(max-width: 760px)');
+  let editFocused = false;
+  edit.addEventListener('focus', () => { editFocused = true; });
+  edit.addEventListener('blur', () => { if (narrow.matches) editFocused = false; });
+  const handoff = () => {
+    // CSS can hide the shortcut before the media change event fires.
+    const active = doc.activeElement;
+    if (!narrow.matches && edit.isConnected && (active === edit || (active === doc.body && editFocused))) skills.focus();
+    editFocused = false;
+  };
+  narrow.addEventListener('change', handoff);
+  ui._cleanups.push(() => narrow.removeEventListener('change', handoff));
   const certs = profile.certifications.length
     ? ui.list(profile.certifications.map((c) => h('div', { class: 'stack-sm' },
       h('strong', null, c.name), h('span', { class: 'small' }, `Hết hạn ${c.expiresAt}`),
       ui.badge(c.verificationStatus === 'VERIFIED' ? 'Đã được quản trị viên xác minh' : c.verificationStatus === 'REJECTED' ? 'Không được xác minh' : 'Chưa xác minh', c.verificationStatus === 'VERIFIED' ? 'ok' : 'warn'))))
     : h('p', { class: 'muted' }, 'Chưa khai chứng chỉ.');
   return h('div', { class: 'stack op-profile' },
-    h('dl', { class: 'card op-profile__stats' },
-      h('div', null, h('dt', { class: 'small muted' }, 'Kỹ năng tự khai'), h('dd', { class: 'op-amount' }, profile.skills.length)),
-      h('div', null, h('dt', { class: 'small muted' }, 'Chứng chỉ đã khai'), h('dd', { class: 'op-amount' }, profile.certifications.length))),
-    ui.card({ title: 'Năng lực và giấy tờ', subtitle: ctx.user?.name, body: h('div', { class: 'stack-sm' },
-      ui.kv([['Kỹ năng', profile.skills.join(', ') || 'Chưa khai kỹ năng']]), certs) }),
-    ui.card({ title: 'Cập nhật thông tin tự khai', body: form }));
+    h('section', { class: 'card stack-sm op-profile__identity' },
+      h('h2', null, 'Năng lực và giấy tờ'),
+      ctx.user?.name ? h('p', { class: 'muted' }, ctx.user.name) : null,
+      h('dl', { class: 'op-profile__stats' },
+        h('div', null, h('dt', { class: 'small muted' }, 'Kỹ năng tự khai'), h('dd', { class: 'op-amount' }, profile.skills.length)),
+        h('div', null, h('dt', { class: 'small muted' }, 'Chứng chỉ đã khai'), h('dd', { class: 'op-amount' }, profile.certifications.length))),
+      ui.kv([['Kỹ năng', profile.skills.join(', ') || 'Chưa khai kỹ năng']]), certs),
+    edit,
+    h('section', { class: 'card stack-sm op-profile__form' }, h('h2', null, 'Cập nhật thông tin tự khai'), form));
 }
 
 /* ---------- O-07: assigned operator acknowledges provider's external wage report ---------- */
@@ -1172,16 +1201,20 @@ async function wageReports(ctx) {
   const reports = items.map((w) => h('article', { class: 'card op-wage' },
     h('div', { class: 'op-wage__amount' },
       h('h2', null, 'Báo cáo tiền công của chủ máy'),
-      h('strong', { class: 'op-amount' }, formatVnd(w.amountVnd))),
+      h('strong', { class: 'op-amount' }, formatVnd(w.amountVnd)),
+      h('div', { class: 'op-wage__status' }, w.acknowledged
+        ? ui.badge('Đã ghi nhận xác nhận', 'ok') : ui.badge('Chưa xác nhận đã nhận', 'warn'))),
     h('div', { class: 'op-wage__detail stack-sm' },
+      h('h3', { class: 'op-wage__detail-title' }, 'Chi tiết báo cáo'),
       ui.kv([
         ['Mã ca', w.shiftId.slice(0, 8)],
         w.reportedAt ? ['Báo lúc', ui.fmt.dateTime(Date.parse(w.reportedAt))] : null,
         w.shiftStatus ? ['Trạng thái ca', ui.shiftBadge(w.shiftStatus)] : null,
         ['Ghi chú', w.note || 'Không có ghi chú'],
-      ]),
-      ui.link('Xem chi tiết ca', ctx.url('tho-lai', 'O-01', { id: w.shiftId }), 'caret-right'),
-      w.acknowledged ? h('div', null, ui.badge('Đã ghi nhận xác nhận', 'ok')) : apiButton({
+      ])),
+    h('div', { class: 'btn-row op-wage__actions' },
+      ui.button({ label: 'Xem chi tiết ca', icon: 'caret-right', kind: 'secondary', href: ctx.url('tho-lai', 'O-01', { id: w.shiftId }) }),
+      w.acknowledged ? null : apiButton({
         label: 'Xác nhận đã nhận khoản này ngoài ứng dụng', kind: 'primary', size: 'lg', block: true,
         run: () => ctx.api.request('POST', `/api/wage-reports/${w.id}/acknowledge`, { auth: true, body: {} }),
         okText: 'Đã xác nhận', onDone: () => ctx.rerender(),

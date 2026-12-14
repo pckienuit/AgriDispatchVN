@@ -834,7 +834,9 @@ const doc = root.document;
         if (disposed || !narrow.matches || lastReserve <= 0 || target === previous || !appNode.contains(target) ||
             !target.matches(':focus-visible') || !target.closest('main') || target.closest('.actionbar, [role="dialog"]')) return;
         var rect = target.getBoundingClientRect();
-        var top = Math.max(0, lastTopH) + 5;
+        var style = root.getComputedStyle(target);
+        var ring = Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
+        var top = Math.max(0, lastTopH) + ring;
         var bottom = root.innerHeight - lastReserve;
         // Move only as far as needed; keep the start of oversized controls visible.
         var delta = rect.top < top ? rect.top - top : Math.min(rect.bottom - bottom, rect.top - top);
@@ -859,23 +861,23 @@ const doc = root.document;
   function buildTabbar(items, cls, moreId) {
     if (!items || !items.length) return { nav: null, scrim: null };
     var tabItems;
-    var moreScrim = null;
+    var moreScrim = null, close = null;
+    function tabLink(n) {
+      return h('a', { id: 'shell-tab-' + (n.code || items.indexOf(n)), href: n.href,
+        'aria-label': n.ariaLabel, 'aria-current': n.current ? 'page' : null }, ui.icon(n.icon), h('span', { class: 'tabbar__label' }, n.label));
+    }
 
     if (items.length <= 5) {
-      tabItems = items.map(function (n) {
-        return h('a', { href: n.href, 'aria-current': n.current ? 'page' : null }, ui.icon(n.icon), h('span', { class: 'tabbar__label' }, n.label));
-      });
+      tabItems = items.map(tabLink);
     } else {
       var firstFour = items.slice(0, 4);
       var moreItems = items.slice(4);
       var inMore = moreItems.some(function (n) { return n.current; });
 
-      tabItems = firstFour.map(function (n) {
-        return h('a', { href: n.href, 'aria-current': n.current ? 'page' : null }, ui.icon(n.icon), h('span', { class: 'tabbar__label' }, n.label));
-      });
+      tabItems = firstFour.map(tabLink);
 
       var moreBtn = h('button', {
-        type: 'button',
+        id: 'shell-tab-more', type: 'button',
         class: 'tabbar__more',
         'aria-controls': moreId,
         'aria-expanded': 'false',
@@ -934,20 +936,15 @@ const doc = root.document;
         }
       }
 
-      var wide = root.matchMedia?.('(min-width: 761px)');
-      var closeOnWide = function () { if (wide.matches) closeMore(false); };
-      wide?.addEventListener('change', closeOnWide);
-      ui._cleanups.push(function () {
-        wide?.removeEventListener('change', closeOnWide);
-        closeMore(false);
-      });
+      close = function () { closeMore(false); };
+      ui._cleanups.push(close);
 
       var moreLinks = moreItems.map(function (n) {
         return h('a', {
           class: 'sheet__item',
           href: n.href,
           'aria-current': n.current ? 'page' : null,
-          on: { click: function () { closeMore(false); } }
+          on: { click: function () { closeMore(true); } }
         }, n.icon ? ui.icon(n.icon) : null, n.label);
       });
 
@@ -970,7 +967,7 @@ const doc = root.document;
     var nav = h('nav', { class: cls, 'aria-label': 'Điều hướng chính' },
       h('div', { class: 'tabbar__in' }, tabItems)
     );
-    return { nav: nav, scrim: moreScrim };
+    return { nav: nav, scrim: moreScrim, close: close };
   }
 
   /* Tương thích với màn dùng tên khung cũ; kích thước do CSS theo khung nhìn. */
@@ -996,60 +993,111 @@ const doc = root.document;
       backNode.append(h('span', { class: 'catalog-shell-back__label' }, o.back.label));
     }
     var notifNode = o.notif !== undefined ? o.notif : (ui._notifSlot ? ui._notifSlot(o) : null);
-    var appCls = 'frame app app--desk role-' + (o.size || 'desk') + (o.action ? ' app--has-action' : '') + (showNarrowTab ? ' app--has-tab' : '');
+    var appCls = 'frame app app--desk role-' + (o.size || 'desk') + (o.action ? ' app--has-action' : '') + (showNarrowTab ? ' app--has-tab' : '') + (o.textTabs ? ' app--text-tabs' : '');
     var wrapClass = 'wrap' + (o.focused ? ' wrap--focused' : '');
-    var brand = h('a', { class: 'brand', href: '/landing/', 'aria-label': 'AgriDispatch VN, về trang giới thiệu' },
-      ui.icon('plant'), h('span', null, 'AgriDispatch', h('sup', null, 'VN')));
+    var role = o.roleLabel ? h('span', { class: 'shell-role' }, o.roleLabel) : null;
+    var brand = h('a', { id: 'shell-brand-link', class: 'brand', href: '/landing/', 'aria-label': 'AgriDispatch VN, về trang giới thiệu' },
+      ui.icon('plant'), h('span', null, 'AgriDispatch', h('sup', null, 'VN'), o.textTabs ? role : null));
     var bell = notifNode ? h('div', { class: 'topbar__notif' }, notifNode) : null;
     var who = o.who ? h('div', { class: 'topbar__who' }, o.who) : null;
-    var titlebar = o.title ? h('div', { class: wrapClass + ' mbar' }, backNode, h('h1', { tabindex: '-1' }, o.title)) : null;
+    if (notifNode) {
+      notifNode.id = 'shell-notification-link';
+      if (o.textTabs) notifNode.append(h('span', { class: 'shell-mobile-label', 'aria-hidden': 'true' }, 'Tin'));
+    }
+    var heading = o.title ? h('h1', { tabindex: '-1' }, o.title) : null;
+    var titlebar = heading ? h('div', { class: wrapClass + ' mbar' }, backNode,
+      o.subtitle ? h('div', { class: 'mbar__text' }, heading, h('p', { class: 'mbar__subtitle' }, o.subtitle)) : heading) : null;
+    var grouped = o.wideNav && typeof brand.showPopover === 'function';
+    var primary = grouped ? o.wideNav : navList;
+    function navLink(n, i) {
+      return h('a', { id: 'shell-nav-' + (n.code || i), href: n.href, 'aria-current': n.current ? 'page' : null }, n.label);
+    }
+    var wideMenu = grouped ? h('div', { id: 'shell-wide-links', popover: 'auto' },
+      navList.filter(function (n) { return !primary.some(function (p) { return p.href === n.href; }); }).map(navLink)) : null;
+    var wideToggle = wideMenu ? h('button', { id: 'shell-wide-toggle', class: 'btn btn--ghost', type: 'button',
+      popovertarget: wideMenu.id, 'aria-label': 'Thêm mục điều hướng',
+      'aria-current': wideMenu.querySelector('[aria-current="page"]') ? 'true' : null }, ui.icon('dots-three')) : null;
+    wideMenu?.addEventListener('click', function (event) {
+      if (!event.target.closest('a')) return;
+      wideMenu.hidePopover();
+      wideToggle.focus({ preventScroll: true });
+    });
+    var desktopNav = navList.length ? h('nav', { class: 'nav' + (grouped ? ' nav--grouped' : o.primaryNav ? ' nav--primary' : ''), 'aria-label': 'Điều hướng chính' },
+      primary.map(navLink), wideToggle, wideMenu) : null;
     var header = h('div', { class: 'topbar__in' }, brand,
-      backNode && !titlebar ? h('div', { class: 'topbar__back' }, backNode) : null,
-      navList.length ? h('nav', { class: 'nav', 'aria-label': 'Điều hướng chính' }, navList.map(function (n) {
-        return h('a', { href: n.href, 'aria-current': n.current ? 'page' : null }, n.label);
-      })) : null,
-      bell, who);
+      o.crumb && grouped ? h('p', { class: 'shell-crumb' }, o.crumb.join(' / ')) : null,
+      backNode && !titlebar ? h('div', { class: 'topbar__back' }, backNode) : null, desktopNav, o.textTabs ? null : role, bell, who);
     var main = h('main', { class: wrapClass, id: 'main', tabindex: '-1' }, h('div', { class: 'stack' }, o.body, actionNode));
     var appNode = h('div', { class: appCls },
       h('header', { class: 'topbar' }, header),
       o.offline ? ui.offlineBar(o.offline) : null,
       titlebar, main, o.footer, tabBuilt.nav, tabBuilt.scrim);
     // ponytail: use the existing shell on browsers without native popovers.
+    var menu, toggle, accountLabel;
     if (o.compactHeader && titlebar && typeof header.showPopover === 'function') {
-      var menu = h('nav', { id: 'compact-header-links', popover: 'auto', 'aria-label': 'Điều hướng phụ' });
-      var toggle = h('button', {
+      menu = h('nav', { id: 'compact-header-links', popover: 'auto', 'aria-label': 'Điều hướng phụ' });
+      toggle = h('button', {
         id: 'compact-header-toggle', class: 'btn btn--ghost', type: 'button',
         popovertarget: menu.id, 'aria-label': 'Tài khoản và trang giới thiệu'
       }, ui.icon('dots-three'));
-      var accountLabel = o.who ? h('span', { hidden: true }, o.who.getAttribute('aria-label')) : null;
+      accountLabel = o.who ? h('span', { hidden: true }, o.who.getAttribute('aria-label')) : null;
       if (accountLabel) o.who.append(accountLabel);
       titlebar.append(toggle, menu);
-      var narrow = root.matchMedia('(max-width: 760px)');
-      function placeTitlebar() {
-        var active = doc.activeElement;
-        var titleFocused = titlebar.contains(active);
-        var linkFocused = brand === active || who?.contains(active);
-        if (narrow.matches) {
-          toggle.hidden = false;
-          header.insertBefore(titlebar, bell);
-          menu.append(brand);
-          if (who) menu.append(who);
-          if (linkFocused) toggle.focus({ preventScroll: true });
-          else if (titleFocused) active.focus({ preventScroll: true });
+    }
+    if ((desktopNav || toggle) && root.matchMedia) {
+      var breakpoint = root.matchMedia('(max-width: 760px)');
+      // CSS can drop focus before the media event; retain its last in-shell owner.
+      var lastFocus = null;
+      var trackFocus = function (event) { lastFocus = appNode.contains(event.target) ? event.target : null; };
+      var linkAt = function (nav, selector, href) {
+        return href && Array.from(nav?.querySelectorAll(selector) || []).find(function (link) {
+          return link.getAttribute('href') === href;
+        });
+      };
+      function placeNav() {
+        var active = doc.activeElement === doc.body ? lastFocus : doc.activeElement;
+        var href = active?.getAttribute?.('href');
+        var target = active;
+        if (breakpoint.matches) {
+          if (toggle) {
+            toggle.hidden = false;
+            header.insertBefore(titlebar, desktopNav || bell || who);
+            menu.append(brand);
+            if (who) menu.append(who);
+            if (brand === active || who?.contains(active)) target = toggle;
+          }
+          if (desktopNav?.contains(active)) {
+            target = linkAt(tabBuilt.nav, 'a', href)
+              || (href && href === o.who?.getAttribute('href') ? toggle || o.who : null)
+              || tabBuilt.nav?.querySelector('.tabbar__more') || backNode || heading || main;
+          }
+          if (wideMenu?.matches(':popover-open')) wideMenu.hidePopover();
         } else {
-          if (menu.matches(':popover-open')) menu.hidePopover();
-          toggle.hidden = true;
-          header.prepend(brand);
-          if (who) header.append(who);
-          appNode.insertBefore(titlebar, main);
-          if (active === toggle) brand.focus({ preventScroll: true });
-          else if (titleFocused) active.focus({ preventScroll: true });
+          if (toggle) {
+            if (menu.matches(':popover-open')) menu.hidePopover();
+            toggle.hidden = true;
+            header.prepend(brand);
+            if (who) header.append(who);
+            appNode.insertBefore(titlebar, main);
+            if (active === toggle) target = brand;
+            if (active === heading && !heading.getClientRects().length) target = main.querySelector('h1[tabindex="-1"]') || main;
+          }
+          if (tabBuilt.nav?.contains(active) || tabBuilt.scrim?.contains(active)) {
+            target = linkAt(desktopNav, ':scope > a', href) || wideToggle
+              || (href && href === o.who?.getAttribute('href') ? o.who : brand);
+          }
+          tabBuilt.close?.();
         }
-        if (accountLabel) accountLabel.hidden = !narrow.matches;
+        if (accountLabel) accountLabel.hidden = !breakpoint.matches;
+        if (appNode.contains(target) && doc.activeElement !== target) target.focus({ preventScroll: true });
       }
-      placeTitlebar();
-      narrow.addEventListener('change', placeTitlebar);
-      ui._cleanups.push(function () { narrow.removeEventListener('change', placeTitlebar); });
+      placeNav();
+      doc.addEventListener('focusin', trackFocus);
+      breakpoint.addEventListener('change', placeNav);
+      ui._cleanups.push(function () {
+        doc.removeEventListener('focusin', trackFocus);
+        breakpoint.removeEventListener('change', placeNav);
+      });
     }
     ui.bindReserve(appNode);
     return appNode;

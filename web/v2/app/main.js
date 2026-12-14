@@ -101,7 +101,13 @@ function homeHash() {
   return first ? first.href : url('chung', 'C-02');
 }
 
-function frame(route, screen, body, action, titleOverride) {
+const wideSections = {
+  'chu-may': ['Gói việc', 'Đội máy', 'P-04', ['P-05', 'P-08', 'P-09']],
+  htx: ['Điều phối', 'Hiện trường', 'H-06', ['H-07', 'H-08', 'H-09']],
+  'quan-tri': ['Duyệt & xử lý', 'Hệ thống', 'A-02', ['A-04', 'A-05']],
+};
+
+function frame(route, screen, body, action, titleOverride, shell = {}) {
   const role = route.role;
   const code = screen?.code;
   const nav = navFor(role.slug, code, built);
@@ -123,9 +129,23 @@ function frame(route, screen, body, action, titleOverride) {
       tiep: code === 'C-06' && route.params?.id ? url('chung', 'C-06', { id: route.params.id }).slice(1) : null,
     }) }, 'Đăng nhập')
     : null;
+  const sections = wideSections[role.slug];
+  const operatorScreen = role.slug === 'tho-lai' && code?.startsWith('O-');
+  const primaryNav = role.slug === 'nong-dan' || operatorScreen;
+  const secondary = sections && nav.find((n) => n.code === sections[2]);
+  const wideNav = secondary ? [
+    { ...nav[0], label: sections[0] }, { ...secondary, label: sections[1] },
+  ] : null;
+  // Desktop role screens supply the only H1 in their content.
+  if (wideNav) {
+    const heading = body?.matches('h1') ? body : body?.querySelector('h1');
+    if (heading && !heading.hasAttribute('tabindex')) heading.tabIndex = -1;
+  }
   const who = session.user && code !== 'C-02' ? h('a', {
     id: 'shell-account-link', class: 'btn btn--ghost shell-account', href: url(role.slug, 'C-02'), 'aria-label': 'Tài khoản', title: session.user.name,
-  }, ui.icon('user')) : (authHeaderCta
+  }, ui.icon(role.slug === 'quan-tri' ? 'shield-check' : 'user'),
+  sections ? h('span', { class: 'shell-mobile-label', 'aria-hidden': 'true' }, 'TK') : null,
+  sections && session.user.name ? h('span', { class: 'shell-account__name' }, session.user.name) : null) : (authHeaderCta
     ? h('a', { class: 'btn btn--secondary auth-header-cta', href: authHeaderCta.href }, authHeaderCta.label)
     : catalogLogin);
   const desktopNav = isAuthScreen
@@ -133,7 +153,7 @@ function frame(route, screen, body, action, titleOverride) {
     : role.slug === 'chung' ? [
       { href: '/landing/', label: 'Giới thiệu' },
       { href: url('chung', 'C-05'), label: 'Danh mục dịch vụ', current: code === 'C-05' || code === 'C-06' },
-    ] : nav;
+    ] : operatorScreen ? nav.filter((n) => n.code !== 'C-02') : nav;
   activeRoleSlug = role.slug === 'chung' ? (homeSlugFor(session.user) || 'chung') : role.slug;
   activeScreenCode = code || null;
   const catalogFooter = body?.classList?.contains('service-catalog') ? h('footer', { class: 'catalog-footer' },
@@ -141,7 +161,24 @@ function frame(route, screen, body, action, titleOverride) {
   // F-14/F-15 and O-07 use different workflows from their frames; O-08 already has a body H1.
   const compactHeader = /^(F-(0[1-9]|1[0-2])|O-0[1-6])$/.test(code || '')
     || (code === 'F-13' && Boolean(route.params?.booking));
-  return ui.deskFrame({ size: role.frame, title, back, nav: desktopNav, tabs: nav, who, body, action, isRoot, compactHeader,
+  // The four operator task tabs leave account access in the header. Account routes keep their own current tab.
+  const operatorTaskTabs = role.slug === 'tho-lai' && (compactHeader || code === 'O-08');
+  const tabs = nav.filter((n) => !(operatorTaskTabs && n.code === 'C-02')).map((n) => {
+    if (role.slug === 'nong-dan' && n.code === 'F-02') return { ...n, icon: 'plant' };
+    if (role.slug === 'nong-dan' && n.code === 'F-07' && shell.orders > 0) {
+      return { ...n, label: `${n.label} · ${shell.orders}`, ariaLabel: `Đơn, ${shell.orders} đơn đang theo dõi` };
+    }
+    if (role.slug === 'tho-lai' && n.code === 'O-06') return { ...n, icon: 'clipboard-text' };
+    return n;
+  });
+  const subtitle = code === 'F-01' && shell.coordinated ? 'Đơn đã ủy quyền HTX'
+    : code === 'F-02' && Number.isInteger(shell.fields) ? `${shell.fields} thửa đã khai báo`
+    : code === 'O-01' ? session.user?.name : null;
+  const section = wideNav && (current?.code === secondary.code || sections[3].includes(code) ? sections[1] : sections[0]);
+  const crumbTitle = code === 'A-01' ? 'Hàng chờ duyệt hồ sơ' : screen?.title;
+  return ui.deskFrame({ size: role.frame, title, back, nav: desktopNav, tabs, who, body, action, isRoot, compactHeader,
+    wideNav, crumb: section && crumbTitle && [section, crumbTitle], subtitle,
+    primaryNav, textTabs: Boolean(sections), roleLabel: sections || operatorScreen ? role.name : null,
     footer: catalogFooter, focused: ['C-01', 'C-04', 'C-06'].includes(code) });
 }
 
@@ -152,11 +189,31 @@ function makeCtx(route, screen, mySeq) {
   let actionNode = null;
   let titleOverride = null;
   let hash = loc.hash;
+  const shell = {};
+  const farmerOverview = screen.code === 'F-01' || screen.code === 'F-02';
   const ctx = {
     code: screen.code,
     role: route.role,
     params: route.params || {},
-    api,
+    // Reuse this render's reads only; never show a cached, partial, or cross-account count.
+    api: farmerOverview ? { ...api, async request(method, path, options) {
+      const result = await api.request(method, path, options);
+      if (method !== 'GET' || ctx.stale()) return result;
+      const { data } = result;
+      const page = /^\/api\/(bookings|fields)\?limit=(\d+)&offset=0$/.exec(path);
+      if (page && Array.isArray(data?.items) && data.items.length < Number(page[2])
+        && (data.total === undefined || data.total === data.items.length)) {
+        if (page[1] === 'fields') shell.fields = data.items.length;
+        else if (data.items.every((row) => ['REQUESTED', 'GROUPED', 'ASSIGNED', 'CANCELLED'].includes(row?.state))) {
+          shell.orders = data.items.filter((row) => row.state !== 'CANCELLED').length;
+        }
+      }
+      if (screen.code === 'F-01' && /^\/api\/bookings\/[^/]+\/coordinator$/.test(path) && data?.coordinatorId) {
+        shell.coordinated = true;
+      }
+      return result;
+    } } : api,
+    shell,
     ui,
     h,
     user: session.user,
@@ -211,7 +268,8 @@ let currentRouteKey = null;
 function captureFocusKey() {
   const active = doc.activeElement;
   // Redrawing the frame closes its popover; restore focus to its invoker, not a now-hidden link.
-  const el = active?.closest('#compact-header-links') ? doc.getElementById('compact-header-toggle') : active;
+  const popup = active?.closest('#compact-header-links, #shell-wide-links, #desk-more-nav');
+  const el = popup ? mount.querySelector(`[popovertarget="${popup.id}"], [aria-controls="${popup.id}"]`) : active;
   if (!el || el === doc.body || !mount.contains(el)) return null;
   const tag = el.tagName.toLowerCase();
   const id = el.id || '';
@@ -397,7 +455,7 @@ async function render(keepFocus, retryFrom) {
   const focusKey = retryFrom
     ? (retryFocused && !body.matches('[role="alert"]') ? null : captureFocusKey())
     : restoreKey;
-  paint(frame(route, screen, body, ctx.getAction(), ctx.getTitle()), focusMain, focusKey,
+  paint(frame(route, screen, body, ctx.getAction(), ctx.getTitle(), ctx.shell), focusMain, focusKey,
     { focusHeading: focusMain || retryFocused });
   currentRouteKey = routeKey;
   ctx.mounted = true;

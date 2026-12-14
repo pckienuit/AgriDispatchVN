@@ -7,13 +7,9 @@
 
 /* O-01 */
 .op-hero { display: flex; flex-direction: column; gap: 8px; border-inline-start: 4px solid var(--accent); }
-.op-hero__actions { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
-.op-hero__actions > a:not(.btn) { display: inline-flex; gap: 8px; align-items: center; min-height: var(--touch); }
-@media (max-width: 760px) {
-  .op-hero__actions > a { flex: 1 1 100%; }
-  .op-hero__actions > button, .op-hero__actions > .action { flex: 1 1 130px; width: auto; min-width: 0; }
-  .op-hero__actions .btn { padding-inline: 8px; }
-}
+.op-hero__actions:not(:empty) { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: var(--sp-2); }
+.op-hero__actions .btn { padding-inline: 8px; white-space: normal; }
+.op-hero__actions:empty { display: none; }
 .op-steps { gap: 8px; }
 .op-steps li { font-size: var(--fs-sm); }
 .op-fields > li.op-field { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 16px; }
@@ -125,7 +121,11 @@
 .op-wage__amount { padding: var(--sp-4); border-radius: inherit; background: var(--accent-weak); }
 .op-wage__amount h2 { font-size: var(--fs-sm); margin-bottom: var(--sp-1); }
 .op-wage__detail { padding: var(--sp-4); }
-.op-wage__detail > a { min-height: var(--touch); display: inline-flex; align-items: center; align-self: flex-start; gap: var(--sp-1); }
+.op-wage__status { margin-top: var(--sp-2); }
+.op-wage__actions { padding: 0 var(--sp-4) var(--sp-4); }
+.op-wage__actions > .action { width: auto; }
+.op-wage__actions .btn { white-space: normal; }
+.op-profile__stats { padding-block: var(--sp-2); border-block: 1px solid var(--line); }
 .op-profile__stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; text-align: center; }
 .op-profile__stats > div { display: flex; flex-direction: column-reverse; gap: var(--sp-1); padding-inline: var(--sp-1); }
 .op-profile__stats > div + div { border-inline-start: 1px solid var(--line); }
@@ -133,37 +133,163 @@
 .op-my-work .op-apps a { display: inline-flex; align-items: center; min-height: var(--touch); }
 .op-my-work .op-ctl .btn { padding-inline: 8px; white-space: normal; }
 
-@media (max-width: 760px) {
-  /* O-02: selector khớp buồng lái theo liên kết trở về chi tiết ca, không khớp F-10/H-09. */
-  #main > .stack > .stack:has(> .btn-row > a[href^="#/tho-lai/O-01?id="]) .card:has(.progress) {
-    .summary-line {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: var(--sp-2);
-    }
-    .summary-line__sep { display: none; }
-    .summary-line__item {
-      display: flex;
-      flex-direction: column;
-      padding: var(--sp-2) var(--sp-3);
-      border-radius: var(--r-ctl);
-      background: var(--surface-2);
-      font-size: var(--fs-sm);
-    }
-    .summary-line__item:nth-child(2) {
-      grid-column: 1 / -1;
-      grid-row: 1;
-      padding-block: var(--sp-3);
-      align-items: center;
-      background: var(--accent-weak);
-      color: var(--ink);
-    }
-    .summary-line__item:nth-child(2) strong { font-size: var(--t-40); line-height: 1.25; text-align: center; }
-    .num { font-family: var(--font); white-space: normal; }
-    .progress { height: 12px; border-color: var(--line-ctl); }
-  }
+.op-profile .op-profile__edit { display: none; }
+.op-job__chevron { display: inline-flex; color: var(--accent-hover); }
+.monitoring-card .progress { height: 12px; border-color: var(--line-ctl); }
+.monitoring-readout__label { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
 
+@media (min-width: 1000px) {
+  .app--desk:has(:is(.op-active-shift, .op-shift-detail, .op-search, .op-job-detail, .op-application, .op-my-work, .op-wages, .op-profile, .monitoring-screen)) :is(.mbar, #main) {
+    width: min(100% - 48px, 1308px);
+    max-width: none;
+    padding-inline: 0;
+  }
+  :is(.op-active-shift, .op-job-detail, .op-my-work, .op-profile, .monitoring-screen--farmer) {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+  .op-active-shift > :not(.op-hero, .op-active-shift__timeline),
+  .op-job-detail > :not(.op-highlight, .op-job-detail__conditions),
+  .monitoring-screen--farmer > .monitoring-actions { grid-column: 1 / -1; }
+  .op-hero__actions { margin-top: var(--sp-1); }
+  .op-hero__actions .btn { width: 100%; }
+
+  .op-jobs.list--grid { grid-template-columns: minmax(0, 1fr); }
+  .op-job {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1.15fr) minmax(0, 1.3fr) minmax(0, .9fr) auto;
+    align-items: center;
+    column-gap: var(--sp-4);
+  }
+  .op-job__head { grid-area: 1 / 1; justify-content: flex-start; }
+  .op-job__place { grid-area: 1 / 2; }
+  .op-job__date { grid-area: 1 / 3; }
+  .op-job__pay { grid-area: 1 / 4; text-align: end; }
+  .op-job__chevron { grid-area: 1 / 5; }
+  .op-job .summary-line { grid-column: 1 / 3; }
+  .op-job__requirements { grid-column: 3 / -1; }
+  .op-job__head .op-job__title { flex: 0 1 auto; }
+
+  .op-job-detail > .op-highlight { grid-area: 1 / 2; background: var(--surface); }
+  .op-job-detail__conditions { grid-area: 1 / 1; }
+  .op-job-detail__conditions .kv :is(dt, dd) { padding-block: 6px; border-bottom: 1px solid var(--line); }
+  .op-job-detail__conditions .kv dd { text-align: start; }
+  .op-job-detail .op-task-action { margin-top: 0; }
+  .op-job-detail .op-task-action .actionbar__actions { width: 100%; }
+  .op-job-detail [data-job-report], .op-job-detail > .note { grid-column: 1 / -1; }
+
+  .op-application form {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    align-items: start;
+  }
+  .op-application__message { grid-area: 1 / 1; }
+  .op-application__job { grid-area: 1 / 2; }
+  .op-application .actionbar__actions { max-width: 100%; }
+  .op-my-work .op-apps { grid-template-columns: minmax(0, 1fr); }
+  .op-wage {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    padding: var(--sp-4);
+    gap: var(--sp-4);
+  }
+  .op-wage__detail { padding: var(--sp-3) 0; }
+  .op-wage__actions { grid-column: 1 / -1; padding: 0; }
+  .op-offer__milestones .summary-line { display: grid; }
+  .op-offer__milestones .summary-line__sep { display: none; }
+  .op-offer__milestones .summary-line__item + .summary-line__item { padding-top: var(--sp-1); border-top: 1px solid var(--line); }
+  .op-profile__stats { text-align: start; }
+  .op-profile__stats > div + div { padding-inline-start: var(--sp-4); }
+
+  .monitoring-screen--cockpit .monitoring-readout {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: var(--sp-5);
+    align-items: start;
+  }
+  .monitoring-screen--cockpit .monitoring-readout > :not(.monitoring-readout__progress, .summary-line) { grid-column: 1 / -1; }
+  .monitoring-screen--cockpit .monitoring-readout__progress { grid-area: 2 / 1; }
+  .monitoring-screen .monitoring-readout > .summary-line { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .monitoring-screen .summary-line__sep { display: none; }
+  .monitoring-screen .summary-line__item { display: flex; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+  .monitoring-screen .summary-line__item + .summary-line__item { border-top: 1px solid var(--line); padding-top: 4px; }
+  .monitoring-readout__progress { padding: var(--sp-3); background: var(--accent-weak); border-radius: var(--r-ctl); }
+  .monitoring-readout__label { font-size: var(--t-24); line-height: 1.25; }
+  .monitoring-screen--farmer .monitoring-readout__progress { order: -1; }
+  .monitoring-screen--farmer .monitoring-readout > .note { order: -2; }
+}
+
+@media (min-width: 1101px) {
+  /* H-06 desktop: progress snapshot beside scoped shift picker; no schematic GPS. */
+  .htx-monitoring > .summary-line { padding-block-end: var(--sp-3); border-bottom: 1px solid var(--line); }
+  .htx-monitoring .monitoring-card .progress { height: 12px; border-color: var(--line-ctl); }
+  .htx-monitoring .monitoring-readout__progress-text {
+    padding: var(--sp-2) var(--sp-3);
+    color: var(--ink);
+    background: var(--accent-weak);
+    border-radius: var(--r-ctl);
+  }
+}
+
+@media (max-width: 760px) {
+  .op-hero__links > .btn { flex: 1 1 100%; }
+  .op-hero__links > .btn:first-child { min-height: 56px; }
+  .op-active-shift__timeline { order: 1; } /* No controls in timeline. */
+  .op-shift-detail__links { align-items: stretch; }
+  .op-shift-detail__links > .btn { flex: 1 1 100%; }
+
+  .monitoring-field.card { display: block; }
+  .monitoring-field:not(.card) { display: grid; }
+  .monitoring-screen .monitoring-card .num { font-family: var(--font); white-space: normal; }
+  .monitoring-screen .monitoring-actions > .btn { flex: 1 1 auto; }
+  .monitoring-screen .progress { height: 12px; border-color: var(--line-ctl); }
+  .monitoring-screen .monitoring-readout > .summary-line {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+    padding: 10px 12px;
+    background: var(--surface-2);
+    border-radius: var(--r-ctl);
+  }
+  .monitoring-screen .summary-line__sep { display: none; }
+  .monitoring-screen .summary-line__item { display: grid; overflow-wrap: anywhere; }
+  .monitoring-screen .summary-line__item strong { text-wrap: pretty; }
+  .monitoring-screen--cockpit .summary-line__item:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    padding: 8px;
+    background: var(--accent-weak);
+    border: 1px solid var(--line-ctl);
+    border-radius: var(--r-ctl);
+    text-align: center;
+  }
+  .monitoring-screen--cockpit .summary-line__item:nth-child(2) strong { font-size: var(--t-40); line-height: 1.25; }
+  .monitoring-screen--farmer .monitoring-field .kv { grid-template-columns: minmax(0, 29%) minmax(0, 1fr); }
+  .monitoring-screen--farmer .monitoring-field :is(.kv dt, .kv dd) { margin: 0; }
+  .monitoring-screen--farmer .monitoring-readout__progress { order: -1; }
+  .monitoring-screen--farmer .monitoring-readout > .note { order: -2; }
+
+  .op-job { position: relative; }
+  .op-job__head { padding-inline-end: 24px; }
+  .op-job__chevron { position: absolute; inset: 14px 12px auto auto; }
+  .htx-monitoring > .summary-line { padding-block-end: var(--sp-2); border-bottom: 1px solid var(--line); }
+  .htx-monitoring .monitoring-card .monitoring-readout { gap: var(--sp-2); }
+  .htx-monitoring .monitoring-card .summary-line { display: grid; gap: var(--sp-1); font-size: var(--fs-sm); }
+  .htx-monitoring .monitoring-card .summary-line__sep { display: none; }
+  .htx-monitoring .monitoring-card .summary-line__item { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--sp-2); }
+  .htx-monitoring .monitoring-readout__progress { padding: var(--sp-2); border-radius: var(--r-ctl); background: var(--accent-weak); }
+  .op-job-detail > .op-highlight { background: var(--surface); }
+  .op-job-detail__conditions .kv :is(dt, dd) { padding-block: 4px; border-top: 1px solid var(--line); }
+  .op-my-work .kv dd { text-align: start; text-wrap: pretty; }
+  .op-offer__milestones .summary-line__item { display: block; width: 100%; }
   .app--desk .op-task-action .actionbar__actions { flex-basis: 100%; }
+  .op-wage__detail-title { display: block; }
+  .op-profile .op-profile__edit { display: inline-flex; }
+  .op-offer__milestones { padding: var(--sp-2); border-radius: var(--r-ctl); background: var(--surface-2); }
+  .op-offer__milestones .summary-line { gap: 6px; }
+  .op-offer__milestones .summary-line__item { text-wrap: pretty; }
+  .op-offer__milestones .summary-line__item + .summary-line__item { padding-top: 4px; border-top: 1px solid var(--line); }
   .op-job { gap: 4px; padding: 12px; }
   .op-job .summary-line { font-size: var(--fs-sm); }
   :is(.op-job-detail, .op-application, .op-my-work, .op-profile, .op-wages) .kv { grid-template-columns: minmax(0, 40%) minmax(0, 1fr); gap: 6px 12px; }
@@ -172,7 +298,8 @@
   .op-application > .op-links { min-height: 44px; }
   .op-application > .op-links a { min-height: 44px; }
   .op-application form { gap: var(--sp-2); }
-  .op-application form > .note { padding-bottom: 0; }
+  .op-application__notice { border: 1px solid var(--line); border-radius: var(--r-frame); background: var(--surface-2); }
+  .op-application form .kv { grid-template-columns: minmax(0, 48%) minmax(0, 1fr); }
   .op-application form > .card { padding: var(--sp-3); }
   .op-profile .list > li { padding-inline: var(--sp-2); }
 }

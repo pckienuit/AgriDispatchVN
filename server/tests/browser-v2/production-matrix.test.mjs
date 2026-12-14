@@ -268,8 +268,12 @@ const matrixSummary = [];
 async function operatorJobReachable(jobLink, tag) {
   await browser.ev("document.querySelector('#main').scrollIntoView({ block: 'end' }); window.scrollTo(0, document.documentElement.scrollHeight)");
   await browser.sleep(150);
+  await assertControlReachable(jobLink, tag);
+}
+
+async function assertControlReachable(selector, tag) {
   const reach = await browser.ev(`(() => {
-    const link = document.querySelector(${JSON.stringify(jobLink)});
+    const link = document.querySelector(${JSON.stringify(selector)});
     const r = link.getBoundingClientRect();
     const coveredByBar = [...document.querySelectorAll('.tabbar, .actionbar, .mbar, .topbar')].some((bar) => {
       if (!['fixed', 'sticky'].includes(getComputedStyle(bar).position)) return false;
@@ -280,7 +284,7 @@ async function operatorJobReachable(jobLink, tag) {
     return { inViewport: r.width > 0 && r.height > 0 && r.top >= 0 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth + 1,
       coveredByBar, hit: link.contains(hit) };
   })()`);
-  assert.deepEqual(reach, { inViewport: true, coveredByBar: false, hit: true }, `${tag} bottom job link unreachable: ${JSON.stringify(reach)}`);
+  assert.deepEqual(reach, { inViewport: true, coveredByBar: false, hit: true }, `${tag} ${selector} unreachable: ${JSON.stringify(reach)}`);
 }
 
 async function pressMatrixKey(key, windowsVirtualKeyCode, text) {
@@ -943,11 +947,11 @@ try {
   // 6. FIVE ROLES MATRIX: 5 roles x 1440px & 390px x Light & Dark Mode
   // -------------------------------------------------------------------------
   const ROLE_SURFACES = [
-    { actor: farmer, slug: 'nong-dan', screens: [['F-01', 'Trang chính'], ['F-02', 'Thửa ruộng'], ['F-07', 'Đơn dịch vụ']] },
+    { actor: farmer, slug: 'nong-dan', screens: [['F-01', 'Trang chính', `Chào ${farmer.name}`], ['F-02', 'Thửa ruộng'], ['F-07', 'Đơn dịch vụ']] },
     { actor: coop, slug: 'htx', screens: [['H-01', 'Tổng quan địa bàn'], ['H-02', 'Hàng chờ đơn'], ['H-03', 'Bàn gom cụm']] },
     { actor: provider, slug: 'chu-may', screens: [['P-01', 'Bảng tin gói việc'], ['P-04', 'Đội máy'], ['P-07', 'Nghiệm thu và tiền']] },
     { actor: operator, slug: 'tho-lai', screens: [['O-01', 'Ca hôm nay'], ['O-03', 'Tìm việc'], ['O-08', 'Hồ sơ thợ lái']] },
-    { actor: admin, slug: 'quan-tri', screens: [['A-01', 'Duyệt hồ sơ vai trò'], ['A-03', 'Trọng tài tranh chấp'], ['A-04', 'Tham số vận hành']] },
+    { actor: admin, slug: 'quan-tri', screens: [['A-01', 'Duyệt hồ sơ vai trò', 'Hàng chờ duyệt hồ sơ'], ['A-03', 'Trọng tài tranh chấp'], ['A-04', 'Tham số vận hành']] },
   ];
 
   await runCheck('five-roles-matrix-1440-390-light-dark', 'All 5 roles x 1440/390 x Light & Dark: per-screen markers, tokens, touch targets, hit test, bottom CTA, full-page shots', { required: true }, async () => {
@@ -975,7 +979,8 @@ try {
         for (const theme of ['light', 'dark']) {
           await browser.setColorScheme(theme);
           for (let idx = 0; idx < screens.length; idx++) {
-            const [code, heading] = screens[idx];
+            const [code, compactHeading, desktopHeading = compactHeading] = screens[idx];
+            const heading = mobile ? compactHeading : desktopHeading;
             await browser.hash(`#/${slug}/${code}`);
             await browser.settled();
             const jobRoute = code === 'O-03' ? `#/tho-lai/O-04?id=${job.id}` : null;
@@ -988,8 +993,17 @@ try {
             // Marker: exact route, exact screen heading, no deny/error fallback frame.
             assert.equal(g.hash, `#/${slug}/${code}`, `${tag} route drifted to ${g.hash}`);
             assert.equal(g.errorFallback, false, `${tag} rendered an error/deny frame: ${g.denyTitle || g.errorBanner}`);
-            assert.ok(g.h1 && g.h1Visible, `${tag} missing visible screen heading`);
-            assert.equal(g.h1, heading, `${tag} heading marker mismatch: ${JSON.stringify(g.h1)}`);
+            const visibleTitles = await browser.ev(`(() => {
+              const text = (selector) => [...document.querySelectorAll(selector)]
+                .filter(el => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && el.getBoundingClientRect().height > 0 && el.getBoundingClientRect().width > 0)
+                .map(el => el.innerText.trim());
+              return { main: document.querySelectorAll('main#main').length, headings: text('#main h1, .mbar h1'), greeting: text('#main #farmer-home-greeting') };
+            })()`);
+            assert.equal(visibleTitles.main, 1, `${tag} missing or duplicate main landmark`);
+            assert.deepEqual(visibleTitles.headings, [heading], `${tag} heading marker mismatch: ${JSON.stringify(visibleTitles.headings)}`);
+            if (mobile && code === 'F-01') {
+              assert.deepEqual(visibleTitles.greeting, [`Chào ${who.name}`], `${tag} farmer home identity mismatch`);
+            }
             assert.ok(g.w === vw, `${tag} viewport width ${g.w} != ${vw}`);
             assert.ok(g.vh === vh, `${tag} viewport height ${g.vh} != ${vh}`);
             assert.ok(g.ch >= vh - 1, `${tag} clientHeight ${g.ch} shorter than ${vh}`);
@@ -1028,6 +1042,15 @@ try {
               await pressMatrixKey('Enter', 13, '\r');
               await browser.waitFor(`location.hash === ${JSON.stringify(jobRoute)} && document.querySelector('.op-job-detail h2')?.textContent === ${JSON.stringify(job.title)}`);
               log(`${tag}: job link reachable at page end; Tab/Enter opened filters and exact seeded job`);
+            } else if (code === 'A-03') {
+              // The read-only timeline follows the escalation form; test its actual submit via Tab.
+              const form = '#main .admin-case-detail form:has(select[name=conflictType])';
+              const submit = `${form} button[type=submit]`;
+              await browser.ev(`document.querySelector('${form} textarea[name=reason]').focus()`);
+              await pressMatrixKey('Tab', 9);
+              assert.equal(await browser.ev(`document.activeElement.matches('${submit}:focus-visible')`), true, `${tag} escalation submit focus`);
+              assert.equal(await browser.ev('document.activeElement.innerText.trim()'), 'Lập biên bản chuyển cấp lên Quản trị');
+              await assertControlReachable(submit, tag);
             } else {
               const bottom = await browser.bottomActionReachable();
               assert.equal(bottom.ok, true, `${tag} bottom CTA unreachable: ${JSON.stringify(bottom)}`);

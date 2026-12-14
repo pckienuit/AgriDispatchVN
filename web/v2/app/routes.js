@@ -76,16 +76,6 @@ export function parseHash(hash) {
   const raw = typeof hash === 'string' ? hash.replace(/^#/, '') : '';
   const q = raw.indexOf('?');
   const path = q >= 0 ? raw.slice(0, q) : raw;
-  const params = {};
-  if (q >= 0) {
-    for (const [key, value] of new URLSearchParams(raw.slice(q + 1))) {
-      // Never keep reset tokens in route params even if parseHash runs before cleanup.
-      if (key === 'token' || key === 'resetToken') continue;
-      // Login carries an already serialized in-app URL, not a single field value.
-      const limit = key === 'tiep' ? 2048 : 200;
-      if (PARAM_KEY.test(key) && value.length <= limit && !Object.hasOwn(params, key)) params[key] = value;
-    }
-  }
   const parts = path.split('/').filter(Boolean);
   if (parts.length === 0) return { kind: 'home' };
   const role = roleBySlug(parts[0]);
@@ -93,6 +83,20 @@ export function parseHash(hash) {
   if (parts.length === 1) return { kind: 'role', role };
   const code = parts[1].toUpperCase();
   if (parts.length > 2 || !CODE.test(code)) return { kind: 'notfound', reason: 'Đường dẫn không đúng dạng' };
+
+  const params = {};
+  const providerDetail = role.slug === 'chu-may' && /^P-(02|03|06|07|09|10)$/.test(code);
+  if (q >= 0) {
+    for (const [key, value] of new URLSearchParams(raw.slice(q + 1))) {
+      // Never keep reset tokens in route params even if parseHash runs before cleanup.
+      if (key === 'token' || key === 'resetToken' || !PARAM_KEY.test(key) || Object.hasOwn(params, key)) continue;
+      // Login carries an already serialized in-app URL, not a single field value.
+      const limit = key === 'tiep' ? 2048 : 200;
+      if (value.length <= limit) params[key] = value;
+      // Preserve explicit rejected targets without keeping the oversized value or defaulting to another record.
+      else if (providerDetail && (key === 'id' || (code === 'P-06' && key === 'goi'))) params[key] = null;
+    }
+  }
   return { kind: 'screen', role, code, params };
 }
 
