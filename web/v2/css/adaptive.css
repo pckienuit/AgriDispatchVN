@@ -2,7 +2,116 @@
 
 /* 1. Thanh trên và điều hướng máy tính thích ứng */
 .app--desk { --topbar-h: 70px; }
-.tabbar--narrow { display: none; }
+.tabbar--narrow, .mbar__subtitle, .shell-account__name,
+.shell-role, .shell-crumb, .shell-mobile-label { display: none; }
+.mbar__text { flex: 1; min-width: 0; }
+
+@media (min-width: 761px) {
+  .topbar__in:has(.nav--primary) { gap: 14px; }
+  .topbar__in:has(.nav--primary) > .brand { font-weight: 600; letter-spacing: 0; }
+  .topbar__in:has(.nav--primary) > .brand .ph { color: var(--ink); font-size: 26px; }
+  .topbar__in:has(.nav--primary) > .brand sup {
+    font-size: 13px;
+    font-weight: 600;
+    margin-inline-start: var(--sp-2);
+    vertical-align: .14em;
+  }
+  .nav--primary { gap: var(--sp-2); padding: 0; align-self: stretch; }
+  .nav--primary > a {
+    min-height: 69px;
+    padding-inline: clamp(8px, 1.4vw, 20px);
+    font-weight: 400;
+  }
+  .nav--primary > a[aria-current='page'] { background: var(--accent-weak); font-weight: 600; }
+  .nav--primary > a:focus-visible { outline-offset: -4px; }
+  .nav--primary ~ .shell-role { display: block; flex: none; color: var(--ink-2); font-size: var(--t-14); }
+  .nav--primary ~ :is(.topbar__notif, .topbar__who) { margin-inline-start: 0; }
+  .nav--primary ~ .topbar__notif .ph { font-size: 22px; }
+  .nav--primary ~ .topbar__who .shell-account { background: var(--shell-account-bg, var(--surface-2)); }
+  .nav--primary ~ .topbar__who .shell-account:hover { background: var(--accent-weak); }
+  .nav--primary ~ .topbar__who .ph { font-size: var(--t-20); }
+
+  .nav--grouped {
+    flex: none;
+    align-items: center;
+    margin-inline-start: auto;
+    overflow: visible;
+  }
+  .nav--grouped a { font-size: var(--t-14); }
+  .nav--grouped + .topbar__notif { margin-inline-start: 0; }
+  .shell-account__name {
+    display: block;
+    min-width: 0;
+    max-inline-size: 18ch;
+    overflow-wrap: anywhere;
+    text-align: start;
+    white-space: normal;
+  }
+  .shell-account:has(.shell-account__name) {
+    background: var(--surface-2);
+    border-radius: 999px;
+    gap: var(--sp-2);
+    padding-inline: var(--sp-3);
+    font-size: var(--t-14);
+  }
+  .shell-account:has(.shell-account__name) .ph { font-size: var(--t-18); }
+  .shell-account:has(.shell-account__name):hover:not(:disabled) { background: var(--accent-weak); }
+  .topbar__in:has(.nav--grouped) { gap: var(--sp-2); }
+  #shell-wide-toggle { min-inline-size: 44px; min-block-size: 44px; padding-inline: var(--sp-2); }
+  #shell-wide-toggle[aria-current='true'] { box-shadow: inset 0 -3px 0 var(--accent); }
+  #shell-wide-links {
+    inset: calc(var(--topbar-h) + var(--sp-1)) max(var(--sp-4), calc((100% - 1308px) / 2)) auto auto;
+    margin: 0;
+    max-inline-size: calc(100vw - 2 * var(--sp-4));
+    max-block-size: 75dvh;
+    padding: var(--sp-2);
+    overflow: auto;
+    background: var(--surface);
+    color: var(--ink);
+    border: 1px solid var(--line-ctl);
+    border-radius: var(--r-ctl);
+  }
+  #shell-wide-links a { display: flex; white-space: normal; }
+  @supports (position-area: bottom span-left) {
+    #shell-wide-links { inset: auto; position-area: bottom span-left; }
+  }
+}
+
+[data-theme='light'] .topbar__in:has(.nav--primary) { --shell-account-bg: #F3EFDD; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .topbar__in:has(.nav--primary) { --shell-account-bg: #F3EFDD; }
+}
+
+@media (min-width: 1120px) {
+  .topbar__in:has(.nav--primary) > .brand { min-width: 218px; margin-inline-end: 20px; }
+  .topbar__in:has(.nav--primary ~ .shell-role) > .brand { margin-inline-end: 22px; }
+  .nav--primary > a { min-width: var(--nav-link-min); justify-content: center; padding-inline: 18px; }
+  .nav--primary > #shell-nav-F-01 { --nav-link-min: 130px; }
+  .nav--primary > #shell-nav-F-02 { --nav-link-min: 126px; }
+  .nav--primary > #shell-nav-F-07 { --nav-link-min: 72px; }
+  .nav--primary > #shell-nav-C-02 { --nav-link-min: 114px; }
+  .nav--primary > #shell-nav-O-01 { --nav-link-min: 134px; }
+  .nav--primary > #shell-nav-O-03 { --nav-link-min: 112px; }
+  .nav--primary > #shell-nav-O-06 { --nav-link-min: 146px; }
+  .nav--primary > #shell-nav-O-08 { --nav-link-min: 104px; }
+}
+
+@media (min-width: 960px) {
+  .shell-crumb {
+    display: block;
+    min-width: 0;
+    margin: 0 0 0 var(--sp-2);
+    border-inline-start: 1px solid var(--line);
+    padding-inline-start: var(--sp-4);
+    font-size: var(--t-14);
+    color: var(--ink-2);
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (761px <= width < 840px) {
+  .shell-account__name { display: none; }
+}
 
 @media (min-width: 761px) {
   .toasts {
@@ -16,9 +125,14 @@
 }
 
 @media (761px <= width < 960px) {
-  .app--desk:has(.nav a:nth-child(6)) { --topbar-h: 111px; }
-  .topbar__in:has(.nav a:nth-child(6)) { flex-wrap: wrap; gap: 0 var(--sp-4); padding-block: 6px; }
-  .topbar .nav:has(a:nth-child(6)) { flex-basis: 100%; order: 1; }
+  .topbar__in:has(> .nav--primary > #shell-nav-O-08) { gap: var(--sp-2); }
+  .topbar__in:has(> .nav--primary > #shell-nav-O-08) > .brand { font-size: var(--t-18); gap: var(--sp-1); }
+  .nav--primary:has(> #shell-nav-O-08) { gap: var(--sp-1); }
+  .nav--primary:has(> #shell-nav-O-08) > a { min-width: var(--touch); padding-inline: var(--sp-2); }
+
+  .app--desk:has(.nav > a:nth-child(6)) { --topbar-h: 111px; }
+  .topbar__in:has(.nav > a:nth-child(6)) { flex-wrap: wrap; gap: 0 var(--sp-4); padding-block: 6px; }
+  .topbar .nav:has(> a:nth-child(6)) { flex-basis: 100%; order: 1; }
 }
 
 @media (960px <= width < 1120px) {
@@ -44,6 +158,41 @@
   .app--has-action.app--has-tab main { padding-bottom: var(--bottom-reserve, calc(var(--strip) + 160px)); }
   .actionbar__in { padding-bottom: max(var(--sp-3), env(safe-area-inset-bottom)); }
   .tabbar__in { padding-bottom: env(safe-area-inset-bottom); }
+
+  /* H/A/P: nhãn ở thanh trên và năm ô điều hướng trên nền trắng. */
+  .app--text-tabs .topbar__in { width: calc(100% - 2 * var(--sp-4)); }
+  .app--text-tabs .topbar .brand { font-size: var(--t-16); font-weight: 600; line-height: 1.2; letter-spacing: 0; white-space: normal; }
+  .app--text-tabs .topbar .brand > span { white-space: normal; overflow-wrap: anywhere; }
+  .app--text-tabs .brand sup { font-size: inherit; font-weight: inherit; vertical-align: baseline; }
+  .app--text-tabs .shell-role {
+    display: block;
+    color: var(--ink-2);
+    font-size: var(--t-12);
+    font-weight: 400;
+  }
+  .app--text-tabs .topbar :is(.brand, .shell-notif, .shell-account) > .ph,
+  .app--text-tabs .tabbar__in > :is(a, button) > .ph { display: none; }
+  .app--text-tabs .shell-mobile-label { display: inline; }
+  .app--text-tabs .topbar__who { flex: none; }
+  .app--text-tabs .shell-account {
+    border-color: var(--line-ctl);
+    background: var(--surface);
+    font-size: var(--t-12);
+  }
+  .app--text-tabs .shell-notif { font-size: var(--t-12); }
+  .app--text-tabs .tabbar__in {
+    background: var(--surface);
+    border-top: 0;
+    padding-block-end: max(var(--sp-2), env(safe-area-inset-bottom));
+  }
+  .app--text-tabs .tabbar__in > :is(a, button) {
+    min-height: 60px;
+    color: var(--ink);
+    padding-block: 9px 6px;
+    box-shadow: inset 0 3px 0 var(--line);
+  }
+  .app--text-tabs .tabbar__in > [aria-current='page'] { box-shadow: inset 0 3px 0 var(--accent); }
+  .app--text-tabs .tabbar__in > :is(a, button):focus-visible { outline-offset: -4px; }
 }
 
 /* F/O: tiêu đề thay logo ở thanh trên; thứ tự DOM giữ nguyên khi dùng Tab. */
@@ -51,6 +200,14 @@
   .app--desk .topbar__in:has(> .mbar) { width: calc(100% - 2 * var(--sp-4)); gap: var(--sp-1); }
   .topbar__in > .mbar { flex: 1; width: auto; padding: 0; margin: 0; gap: var(--sp-1); }
   .topbar__in > .mbar h1 { font-size: var(--t-18); font-weight: 700; }
+  .topbar__in > .mbar .mbar__subtitle {
+    display: block;
+    font-size: var(--t-12);
+    color: var(--ink-2);
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .topbar:has(.mbar) ~ .tabbar .ph { font-size: var(--t-20); }
   .topbar__in > .mbar .btn,
   .mbar + .topbar__notif .btn { padding-inline: var(--sp-2); }
   .topbar__in > .mbar > .btn .ph { font-size: var(--t-24); }

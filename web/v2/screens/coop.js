@@ -507,6 +507,17 @@ async function queueScreen(ctx) {
   const selectedIds = new Set();
   const selection = h('div', { class: 'stack-sm', 'aria-live': 'polite' });
   const groupLink = ui.button({ label: 'Mở bàn gom cụm', icon: 'map-trifold', kind: 'primary', href: url('htx', 'H-03') });
+  // One anchor keeps the selection URL and keyboard focus across widths.
+  const queueAction = ui.actionBar({ actions: [groupLink] });
+  queueAction.classList.add('htx-queue__action', 'actionbar--above-tab');
+  const compact = globalThis.matchMedia('(max-width: 760px)');
+  function revealDesktopLink() {
+    if (!compact.matches && groupLink.matches(':focus')) {
+      groupLink.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    }
+  }
+  compact.addEventListener('change', revealDesktopLink);
+  ui._cleanups.push(() => compact.removeEventListener('change', revealDesktopLink));
   const clearSelection = ui.button({ label: 'Bỏ chọn tất cả', kind: 'secondary', onClick() {
     selectedIds.clear();
     for (const box of tableWrap.querySelectorAll('.htx-check')) box.checked = false;
@@ -528,8 +539,16 @@ async function queueScreen(ctx) {
     groupLink.href = url('htx', 'H-03', params);
     clearSelection.disabled = !picked.length;
   }
-  const tableWrap = h('div');
+  const tableWrap = h('div', { class: 'htx-queue__orders' });
   const unlocated = items.filter((b) => !b.centroid).length;
+
+  function clearFilters() {
+    filters.serviceId = '';
+    filters.locality = '';
+    serviceSelect.value = '';
+    localitySelect.value = '';
+    paintFiltered();
+  }
   const map = unlocated < items.length ? pinMap({ label: 'Bản đồ tâm thửa của đơn chờ gom' }) : null;
 
   function paintFiltered() {
@@ -565,11 +584,8 @@ async function queueScreen(ctx) {
           label: 'Xóa bộ lọc',
           kind: 'secondary',
           onClick() {
-            filters.serviceId = '';
-            filters.locality = '';
-            serviceSelect.value = '';
-            localitySelect.value = '';
-            paintFiltered();
+            clearFilters();
+            serviceSelect.focus();
           },
         }),
       }));
@@ -647,8 +663,10 @@ async function queueScreen(ctx) {
       actions: headActions,
     }),
     items.length ? h('div', { class: 'htx-queue-filters' },
+      h('h2', { class: 'htx-queue__filter-mobile' }, 'Lọc đơn chờ gom'),
       ui.field({ label: 'Dịch vụ', input: serviceSelect }),
-      ui.field({ label: 'Địa phương', input: localitySelect })) : null,
+      ui.field({ label: 'Địa phương', input: localitySelect }),
+      h('div', { class: 'htx-queue__filter-mobile' }, ui.button({ label: 'Xóa bộ lọc', kind: 'secondary', onClick: clearFilters }))) : null,
     h('div', { class: 'htx-rails' },
       ui.card({
         title: 'Đơn chờ gom cụm',
@@ -658,7 +676,7 @@ async function queueScreen(ctx) {
       ui.card({
         title: 'Đơn đang chọn',
         subtitle: 'Giữ các đơn đã chọn khi đổi bộ lọc. Kiểm tra điều kiện gom tại Bàn gom cụm.',
-        body: h('div', { class: 'stack-sm' }, selection, h('div', { class: 'btn-row' }, groupLink, clearSelection)),
+        body: h('div', { class: 'stack-sm' }, selection, h('div', { class: 'btn-row' }, queueAction, clearSelection)),
       })),
     unstartedPackages.length ? ui.note({
       tone: 'info',
@@ -1047,7 +1065,7 @@ async function groupScreen(ctx) {
         ui.card({
           title: map ? 'Bản đồ và gợi ý gom cụm' : 'Gợi ý gom cụm theo khoảng cách',
           subtitle: 'Máy chủ gợi ý, HTX xem rồi tự chọn. Chọn cụm chỉ đánh dấu đơn; gói chỉ được tạo khi bấm Tạo gói việc.',
-          body: h('div', { class: 'stack' }, mapBlock, clusterBox),
+          body: h('div', { class: 'stack' }, clusterBox, mapBlock),
         }),
         ui.card({
           title: 'Đơn chờ gom theo danh sách',
@@ -1176,7 +1194,18 @@ async function packageDetailScreen(ctx) {
       ui.field({
         label: 'Lý do hủy gói',
         hint: 'Từ 1 đến 500 ký tự. Không thể hủy nếu ca máy đã bắt đầu.',
-        input: ui.textarea({ name: 'reason', rows: 2, maxlength: MAX_REASON, value: '' }),
+        input: ui.textarea({ name: 'reason', rows: 2, maxlength: MAX_REASON, value: '', on: {
+          focus({ currentTarget: input }) {
+            // Native Tab does not scroll a partly visible field clear of the sticky desktop header.
+            if (!globalThis.matchMedia('(min-width: 761px)').matches) return;
+            globalThis.requestAnimationFrame(() => {
+              if (!input.matches(':focus-visible')) return;
+              const inset = parseFloat(globalThis.getComputedStyle(input).scrollMarginBlockStart);
+              const top = input.closest('.field').getBoundingClientRect().top;
+              if (top < inset) globalThis.scrollBy({ top: top - inset, behavior: 'instant' });
+            });
+          },
+        } }),
         required: true,
       }),
     ],
@@ -1953,6 +1982,7 @@ async function inspectionScreen(ctx) {
 
   const detailPanelNode = await renderDetailPanel();
   if (ctx.stale()) return h('div');
+  detailPanelNode.classList.add('htx-inspection__detail');
 
   return h('div', { class: 'stack htx htx-inspection' },
     ui.screenHead({

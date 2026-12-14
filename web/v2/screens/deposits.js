@@ -53,9 +53,8 @@ function deadline(ctx, expiresAt, onExpire) {
   const end = Date.parse(expiresAt);
   if (!Number.isFinite(end)) return null;
   let fired = false;
-  // The timer span does not wrap, so the long deadline date stays outside it for 390 px screens.
   const when = h('span', null, ` (hạn ${ui.fmt.dateTime(end)})`);
-  return h('span', null, ui.countdown(() => end - Date.now(), '', (ms) => {
+  return h('span', { class: 'farmer-deposit__deadline' }, ui.countdown(() => end - Date.now(), '', (ms) => {
     if (ctx?.stale?.()) return '';
     if (ms > 0) return `Còn ${leftText(ms)}`;
     if (!fired) {
@@ -135,10 +134,11 @@ export async function farmerDepositScreen(ctx) {
   const running = view.expiresAt && deposit?.status !== 'CONFIRMED' && permissions.blockReason !== 'DEPOSIT_EXPIRED';
   const transferBlocked = permissions.blockReason && !deposit;
   if (transferBlocked) ctx.setAction(ui.actionBar({ actions: [back] }));
-  return h('div', { class: 'farmer farmer-deposit stack' },
-    transferBlocked ? ui.banner({ tone: 'warn', title: 'Chưa chuyển cọc lúc này',
-      text: `${blocked[permissions.blockReason] || 'Hiện chưa thể ghi nhận cọc.'} Chưa hiện mã VietQR và chưa nhận báo chuyển cọc.` }) : null,
-    ui.card({ title: 'Tình trạng cọc', body: h('div', { class: 'stack-sm' },
+  const warning = transferBlocked ? ui.banner({ tone: 'warn', title: 'Chưa chuyển cọc lúc này',
+    text: `${blocked[permissions.blockReason] || 'Hiện chưa thể ghi nhận cọc.'} Chưa hiện mã VietQR và chưa nhận báo chuyển cọc.` }) : null;
+  return h('div', { class: 'farmer farmer-deposit farmer-task farmer-task-grid stack' },
+    h('div', { class: 'stack farmer-task-panel farmer-task-clear farmer-deposit__status' }, warning,
+      ui.card({ title: 'Tình trạng cọc', body: h('div', { class: 'stack-sm' },
       status(view),
       ui.kv([
         ['Mức cọc giả định', `${snapshot.depositRatePercent}% (${money(snapshot.expectedDepositVnd)})`],
@@ -152,10 +152,8 @@ export async function farmerDepositScreen(ctx) {
       !form && !deposit && !permissions.blockReason ? h('p', { class: 'muted' }, 'Tài khoản này không thể báo chuyển cọc cho đơn.') : null,
       expiredBox,
     ) }),
-    ui.note({ tone: 'info', text: 'Ứng dụng chỉ ghi nhận xác nhận của hai bên. Không giữ tiền, không kiểm tra giao dịch ngân hàng.' }),
-    qrCard,
-    reportCard,
-    transferBlocked ? null : back);
+      ui.note({ tone: 'info', text: 'Ứng dụng chỉ ghi nhận xác nhận của hai bên. Không giữ tiền, không kiểm tra giao dịch ngân hàng.' })),
+    h('div', { class: 'stack farmer-task-panel farmer-task-clear' }, qrCard, reportCard, transferBlocked ? null : back));
 }
 
 const BANK_PATH = '/api/provider/bank-account';

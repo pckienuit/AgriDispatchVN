@@ -38,6 +38,15 @@ const PARAM_READ = {
   hubCommissionPct: ['Hoa hồng HTX (giả định)', '%'],
 };
 
+// Phản hồi tại ô nhập; máy chủ vẫn quyết định giá trị hợp lệ (platform-controls.js).
+const PARAM_LIMITS = {
+  clusterMinHa: [0.1, 10000], clusterTargetHa: [0.1, 10000], clusterMaxHa: [0.1, 10000],
+  droneMinHa: [0.1, 10000], radiusM: [1, 100000], dtDays: [0, 365], tier1Km: [0, 1000], tier2Km: [0, 1000],
+  round1Hours: [0, 168], basePerHa: [0, 100000000], muddyPerHa: [0, 100000000], lodgedPerHa: [0, 100000000],
+  lodgedThresholdPct: [0, 100], dieselBase: [0, 1000000], dieselNow: [0, 1000000], dieselLitersPerHa: [0, 1000],
+  depositPct: [0, 100], depositHours: [0, 720], disputeHours: [0, 720], platformFeePct: [0, 100], hubCommissionPct: [0, 100],
+};
+
 // Số vi-VN theo đúng số chữ số thập phân của giá trị gốc; giá trị không phải số giữ nguyên chuỗi.
 export function paramReadText(key, value) {
   const meta = Object.hasOwn(PARAM_READ, key) ? PARAM_READ[key] : null;
@@ -338,7 +347,43 @@ function registerCleanup(fn) {
 
 // ---- A-01: Duyệt hồ sơ (hàng chờ xin vai trò) ----
 
-function roleRequestDecisionCard(ctx, item) {
+const approvalDesktop = '(min-width: 1101px)';
+const compactAdmin = '(max-width: 760px)';
+
+function compactAdminQueue(card, label, open, fallback, controls) {
+  const compact = globalThis.matchMedia(compactAdmin);
+  const summary = h('summary', null, label);
+  const details = h('details', { class: 'admin-queue-disclosure', open: !compact.matches || open }, summary, card);
+  const wrapper = controls ? h('div', { class: 'admin-case-queue-wrap stack-sm' }, details) : details;
+  const place = () => {
+    const active = globalThis.document.activeElement;
+    if (controls) {
+      const slot = compact.matches ? wrapper : card.querySelector('.admin-wide-case-tabs');
+      if (controls.parentElement !== slot) {
+        slot.prepend(controls);
+        if (controls.contains(active)) active.focus();
+      }
+    }
+    if (compact.matches) return;
+    details.open = true;
+    if (active === summary) ([...card.querySelectorAll('a, button')].find((el) => el.checkVisibility()) || fallback)?.focus();
+  };
+  place();
+  compact.addEventListener('change', place);
+  registerCleanup(() => compact.removeEventListener('change', place));
+  return wrapper;
+}
+let approvalFilters;
+const searchKey = (text) => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd').trim();
+
+function requestedIds() {
+  // The router drops oversized values and later duplicates. Never treat those as a missing ID.
+  const hash = globalThis.location.hash;
+  const start = hash.indexOf('?');
+  return start < 0 ? [] : new globalThis.URLSearchParams(hash.slice(start + 1)).getAll('id');
+}
+
+function roleRequestDecisionCard(ctx, item, onDecision) {
   const statusInfo = REQUEST_STATUS[item.status] || [item.status, 'outline'];
   const kv = ui.kv([
     ['Người nộp', item.userName],
@@ -350,8 +395,8 @@ function roleRequestDecisionCard(ctx, item) {
   ]);
 
   let decisionNode;
-  if (item.canDecide) {
-    const approveAlert = h('p', { class: 'msg msg--error', role: 'alert', hidden: true });
+  if (item.canDecide && item.status === 'PENDING' && item.userId.toLowerCase() !== ctx.user.id.toLowerCase()) {
+    const approveAlert = h('p', { class: 'msg msg--error', role: 'alert', tabindex: '-1', hidden: true });
     const approveBtn = apiButton({
       label: 'Duyệt vai trò',
       icon: 'seal-check',
@@ -362,18 +407,20 @@ function roleRequestDecisionCard(ctx, item) {
         confirmLabel: 'Duyệt',
       },
       async run() {
+        if (ctx.stale() || approveAlert.parentElement?.closest('[hidden]')) return;
         approveAlert.hidden = true;
         try {
           await ctx.api.request('POST', `/api/admin/role-requests/${item.id}/approve`, { auth: true, body: {} });
           if (ctx.stale()) return;
           ctx.toast(`Đã duyệt vai trò cho ${item.userName}.`, 'ok');
-          ctx.rerender();
+          onDecision(item.id);
         } catch (error) {
           if (ctx.stale()) return;
           if (error instanceof ApiError && refusalText(error.code)) {
             ui.clearToasts();
             approveAlert.textContent = refusalText(error.code);
             approveAlert.hidden = false;
+            approveAlert.focus();
             return;
           }
           throw error;
@@ -406,6 +453,7 @@ function roleRequestDecisionCard(ctx, item) {
         }),
       ],
       async run(formData) {
+        if (ctx.stale() || rejectBox.closest('[hidden]')) return false;
         const { error, payload } = reasonInput(String(formData.get('reason') ?? ''));
         if (error) {
           reasonArea.focus();
@@ -417,10 +465,10 @@ function roleRequestDecisionCard(ctx, item) {
           throw new Error(apiRefusalMessage(err), { cause: err });
         }
       },
-      onDone() {
-        if (ctx.stale()) return;
+      onDone(sent) {
+        if (sent === false || ctx.stale()) return;
         ctx.toast(`Đã từ chối yêu cầu của ${item.userName}.`, 'ok');
-        ctx.rerender();
+        onDecision(item.id);
       },
     });
     const cancelReject = ui.button({
@@ -439,13 +487,15 @@ function roleRequestDecisionCard(ctx, item) {
       h('div', { class: 'btn-row' }, approveBtn, showRejectBtn),
       approveAlert,
       rejectBox);
-  } else if (item.status === 'PENDING' && item.userId === ctx.user.id) {
+  } else if (item.status === 'PENDING' && item.userId.toLowerCase() === ctx.user.id.toLowerCase()) {
     decisionNode = ui.banner({
       tone: 'warn',
       icon: 'lock',
       title: 'Không thể tự quyết định',
       text: 'Bạn không thể tự duyệt hoặc tự từ chối yêu cầu của chính mình. Một quản trị viên khác cần xử lý yêu cầu này.',
     });
+  } else if (item.status === 'PENDING') {
+    decisionNode = ui.note({ tone: 'info', icon: 'lock', text: 'Bạn không có quyền quyết định yêu cầu này.' });
   } else {
     decisionNode = ui.note({
       tone: item.status === 'APPROVED' ? 'success' : 'info',
@@ -454,8 +504,9 @@ function roleRequestDecisionCard(ctx, item) {
   }
 
   return ui.card({
-    title: item.userName,
-    subtitle: `Xin vai trò ${ROLE_LABEL[item.role] || item.role}`,
+    title: h('span', null, h('span', { class: 'admin-desktop-only' }, 'Kiểm tra yêu cầu vai trò'),
+      h('span', { class: 'admin-compact-only' }, item.userName)),
+    subtitle: h('span', { class: 'admin-wide-note' }, `Xin vai trò ${ROLE_LABEL[item.role] || item.role}`),
     actions: ui.badge(...statusInfo),
     body: h('div', { class: 'stack' }, kv, h('hr', { class: 'divider' }), decisionNode),
   });
@@ -559,7 +610,7 @@ function certificateQueueSection(ctx, certResult, certOffset, base) {
     items.length === CERT_PAGE ? ui.button({ label: 'Trang sau', icon: 'arrow-right', ariaLabel: 'Trang sau chứng chỉ', href: url('quan-tri', 'A-01', { ...base, ct: certOffset + CERT_PAGE }) }) : null);
   return ui.card({
     title: 'Chứng chỉ tự khai chờ xem xét',
-    subtitle: 'Thợ lái tự khai. Xác minh ở đây là kiểm tra nội bộ của nền tảng, không thay thế chứng nhận của cơ quan có thẩm quyền.',
+    subtitle: 'Chỉ xác minh nội bộ, không thay thế chứng nhận của cơ quan có thẩm quyền.',
     body: h('div', { class: 'stack' },
       ui.summaryLine([['Trang chứng chỉ', pageNum], ['Hiển thị', items.length], ['Chưa xác minh trên trang này', pending]]),
       items.length
@@ -586,74 +637,108 @@ async function roleRequestsScreen(ctx) {
   const page = queuePage(data, offset);
   if (!page) throw badResponse();
 
+  if (ctx.stale()) return null;
   const items = page.items;
-  const rawSel = ctx.params.id;
-  if (rawSel && !isUuid(rawSel)) {
-    return ui.empty({
-      icon: 'seal-check',
-      title: 'Mã yêu cầu không hợp lệ',
-      text: 'Đường dẫn không đúng định dạng.',
-      action: ui.button({ label: 'Về hàng chờ duyệt', kind: 'primary', href: url('quan-tri', 'A-01') }),
-    });
-  }
-
-  const selected = (rawSel && items.find((r) => r.id.toLowerCase() === rawSel.toLowerCase())) || items[0] || null;
+  const ids = requestedIds();
+  const id = ids.length === 1 && isUuid(ids[0]) ? ids[0].toLowerCase() : null;
+  const selected = ids.length ? items.find((r) => r.id.toLowerCase() === id) : items[0];
   const pendingCount = items.filter((r) => r.status === 'PENDING').length;
-  const decidedCount = items.length - pendingCount;
   const pageNum = Math.floor(offset / PAGE) + 1;
-  // Mỗi bộ phân trang giữ offset của bộ còn lại, để đổi trang vai trò không làm mất trang chứng chỉ và ngược lại.
-  const keepRole = { tu: offset || null };
-  const keepCert = { ct: certOffset || null };
+  const keepRole = { tu: offset || null, id: id || (ids.length ? 'khong-hop-le' : null) };
+  const pageUrl = (to, itemId) => url('quan-tri', 'A-01', { tu: to || null, ct: certOffset || null, id: itemId });
 
-  const listNodes = items.map((r) => {
-    const statusInfo = REQUEST_STATUS[r.status] || [r.status, 'outline'];
-    const isSelfPending = r.status === 'PENDING' && r.userId === ctx.user.id;
-    return ui.pick({
-      title: r.userName,
-      meta: h('span', { class: 'admin-queue-meta' },
-        h('span', null, ROLE_LABEL[r.role] || r.role, isSelfPending ? ' · Yêu cầu của bạn' : ''),
-        h('time', { datetime: r.createdAt }, fmtTime(r.createdAt))),
-      icon: ROLE_ICON[r.role] || 'user',
-      right: ui.badge(...statusInfo),
-      selected: Boolean(selected && selected.id === r.id),
-      control: 'none',
-      onSelect() {
-        ctx.go(url('quan-tri', 'A-01', { tu: offset || null, ct: certOffset || null, id: r.id }));
-      },
+  const desktop = globalThis.matchMedia(approvalDesktop);
+  // ponytail: page-local filtering only until the list API supports search; keep names out of URLs/storage.
+  if (approvalFilters?.owner !== ctx.user.id) approvalFilters = { owner: ctx.user.id, name: '', role: '', status: '' };
+  const filters = approvalFilters;
+  const summary = h('div', { class: 'admin-approval-summary', role: 'status' });
+  const scope = 'Tìm và lọc trong trang đang xem, không áp dụng cho chứng chỉ tự khai.';
+  const search = h('input', { id: 'approval-name', class: 'input', name: 'approval-name', type: 'search', autocomplete: 'off', maxlength: 160,
+    value: filters.name, placeholder: 'Tìm tên người nộp trên trang này', 'aria-label': 'Tìm tên người nộp trên trang này', 'aria-describedby': 'approval-scope', on: { input: repaint } });
+  const roles = [...new Set(['provider', 'operator', 'coop', ...items.map((r) => r.role), ...(filters.role ? [filters.role] : [])])];
+  const role = ui.select({ name: 'approval-role', value: filters.role,
+    options: [['', 'Vai trò: Tất cả'], ...roles.map((r) => [r, ROLE_LABEL[r] || r])], on: { change: repaint } });
+  role.setAttribute('aria-label', 'Vai trò xin cấp');
+  const status = ui.select({ name: 'approval-status', value: filters.status,
+    options: [['', 'Trạng thái: Tất cả'], ...Object.entries(REQUEST_STATUS).map(([key, [label]]) => [key, label])], on: { change: repaint } });
+  status.setAttribute('aria-label', 'Trạng thái yêu cầu');
+  const toolbar = h('div', { class: 'admin-approval-toolbar admin-desktop-only', role: 'search', 'aria-label': 'Tìm và lọc yêu cầu vai trò' },
+    h('div', { class: 'admin-approval-controls' }, h('div', { class: 'admin-approval-search' }, ui.icon('magnifying-glass'), search), role, status),
+    h('p', { id: 'approval-scope', class: 'small muted' }, scope));
+
+  const rows = items.map((r) => ui.pick({
+    title: r.userName,
+    meta: h('span', { class: 'admin-queue-meta' },
+      h('span', null, ROLE_LABEL[r.role] || r.role, r.status === 'PENDING' && r.userId === ctx.user.id ? ' · Yêu cầu của bạn' : ''),
+      h('time', { datetime: r.createdAt }, fmtTime(r.createdAt))),
+    icon: ROLE_ICON[r.role] || 'user',
+    right: ui.badge(...REQUEST_STATUS[r.status]),
+    selected: r === selected,
+    control: 'none',
+    onSelect() { ctx.go(pageUrl(offset, r.id)); },
+  }));
+  const list = h('div', { class: 'admin-role-list', role: 'group', 'aria-label': 'Yêu cầu vai trò' },
+    h('div', { class: 'admin-role-list__labels', 'aria-hidden': 'true' },
+      h('span', null, 'Người nộp'), h('span', null, 'Vai trò'), h('span', null, 'Ngày nộp'), h('span', null, 'Trạng thái')),
+    rows);
+  const emptyResults = ui.empty({ icon: 'magnifying-glass', title: 'Không có hồ sơ phù hợp trên trang này',
+    text: 'Đổi bộ lọc hoặc chuyển trang để tìm tiếp.' });
+  const pager = h('div', { class: 'btn-row admin-approval-pager' },
+    offset > 0 ? ui.button({ label: 'Trang trước', icon: 'arrow-left', href: pageUrl(Math.max(0, offset - PAGE)) }) : null,
+    items.length === PAGE && offset + PAGE <= 10000 ? ui.button({ label: 'Trang sau', icon: 'arrow-right', href: pageUrl(offset + PAGE) }) : null,
+    ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() }));
+  const leftCard = ui.card({ title: 'Danh sách yêu cầu', ariaLabel: 'Danh sách yêu cầu vai trò',
+    body: h('div', { class: 'stack-sm' }, items.length ? [list, emptyResults] : ui.empty({
+      icon: 'seal-check', title: offset ? 'Không còn yêu cầu ở trang này' : 'Chưa có yêu cầu vai trò nào',
+      text: offset ? 'Quay lại trang trước để xem các yêu cầu khác.' : 'Khi người dùng gửi yêu cầu vai trò mới, hồ sơ sẽ hiện ở đây.',
+    }), pager) });
+  leftCard.classList.add('admin-approval-list');
+
+  const detail = selected ? roleRequestDecisionCard(ctx, selected, (itemId) => {
+    if (id === itemId.toLowerCase()) ctx.rerender();
+    else ctx.go(pageUrl(offset, itemId));
+  }) : ui.card({ body: ui.empty({ icon: 'seal-check',
+    title: ids.length ? (id ? 'Yêu cầu không có trên trang này' : 'Mã yêu cầu không hợp lệ') : 'Chưa chọn yêu cầu',
+    text: 'Chọn một yêu cầu ở danh sách để xem chi tiết.',
+  }) });
+  const filteredDetail = ui.card({ body: ui.empty({ icon: 'seal-check', title: 'Hồ sơ đang chọn không khớp bộ lọc',
+    text: 'Chọn hồ sơ trong kết quả hoặc đổi bộ lọc để xem lại hồ sơ đang chọn.' }) });
+
+  function repaint() {
+    Object.assign(filters, { name: search.value, role: role.value, status: status.value });
+    const name = searchKey(filters.name);
+    let visible = 0;
+    rows.forEach((row, index) => {
+      const r = items[index];
+      row.hidden = desktop.matches && ((!searchKey(r.userName).includes(name))
+        || (filters.role && r.role !== filters.role) || (filters.status && r.status !== filters.status));
+      visible += Number(!row.hidden);
     });
-  });
-
-  const pager = h('div', { class: 'btn-row' },
-    offset > 0 ? ui.button({ label: 'Trang trước', icon: 'arrow-left', href: url('quan-tri', 'A-01', { ...keepCert, tu: Math.max(0, offset - PAGE) || null }) }) : null,
-    items.length === PAGE ? ui.button({ label: 'Trang sau', icon: 'arrow-right', href: url('quan-tri', 'A-01', { ...keepCert, tu: offset + PAGE }) }) : null,
-    ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() }),
-  );
-
-  const leftCard = ui.card({
-    title: 'Danh sách yêu cầu',
-    subtitle: 'Yêu cầu đang chờ được xếp lên đầu danh sách.',
-    body: h('div', { class: 'stack-sm' },
-      items.length
-        ? h('div', { class: 'admin-role-list', role: 'group', 'aria-label': 'Yêu cầu vai trò' },
-          h('div', { class: 'admin-role-list__labels', 'aria-hidden': 'true' },
-            h('span', null, 'Người gửi'), h('span', null, 'Vai trò'), h('span', null, 'Gửi lúc'), h('span', null, 'Trạng thái')),
-          listNodes)
-        : ui.empty({ icon: 'seal-check', title: offset ? 'Không còn yêu cầu ở trang này' : 'Chưa có yêu cầu vai trò nào', text: 'Khi người dùng gửi yêu cầu vai trò mới, hồ sơ sẽ hiện ở đây.' }),
-      pager),
-  });
-
-  const rightNode = selected
-    ? roleRequestDecisionCard(ctx, selected)
-    : ui.empty({ icon: 'seal-check', title: 'Chưa chọn yêu cầu', text: 'Chọn một yêu cầu ở danh sách để xem và quyết định.' });
+    list.hidden = visible === 0;
+    emptyResults.hidden = visible !== 0;
+    detail.hidden = Boolean(selected && rows[items.indexOf(selected)].hidden);
+    filteredDetail.hidden = !detail.hidden;
+    summary.replaceChildren(ui.summaryLine([
+      ['Trang', pageNum], ['Hiển thị', visible], ['Chờ duyệt trên trang', pendingCount], ['Đã quyết định trên trang', items.length - pendingCount],
+    ]));
+  }
+  repaint();
+  desktop.addEventListener('change', repaint);
+  registerCleanup(() => desktop.removeEventListener('change', repaint));
+  const queue = compactAdminQueue(leftCard, `Danh sách yêu cầu (${items.length})`, !selected, search);
 
   return h('div', { class: 'stack admin-screen admin-role-queue' },
     ui.screenHead({
-      title: 'Duyệt hồ sơ vai trò',
-      sub: 'Quản trị viên duyệt từng yêu cầu xin vai trò chủ máy, thợ lái hoặc HTX. Không tự duyệt yêu cầu của chính mình.',
+      title: h('span', null, h('span', { class: 'admin-desktop-only' }, 'Hàng chờ duyệt hồ sơ'), h('span', { class: 'admin-compact-only' }, 'Duyệt hồ sơ vai trò')),
+      sub: h('span', null,
+        h('span', { class: 'admin-desktop-only' }, 'Duyệt hồ sơ vai trò cho chủ máy, thợ lái và hợp tác xã.'),
+        h('span', { class: 'admin-compact-only' }, 'Duyệt vai trò chủ máy, thợ lái và HTX. Không tự duyệt yêu cầu của mình.')),
     }),
-    ui.summaryLine([['Trang', pageNum], ['Hiển thị', items.length], ['Chờ duyệt', pendingCount], ['Đã quyết định', decidedCount]]),
-    h('div', { class: 'admin-split' }, leftCard, h('div', { class: 'admin-sticky' }, rightNode)),
-    certificateQueueSection(ctx, certResult, certOffset, keepRole));
+    toolbar,
+    summary,
+    h('div', { class: 'admin-split admin-dossier-queue' }, queue, h('div', { class: 'admin-sticky admin-approval-detail' }, detail, filteredDetail)),
+    certificateQueueSection(ctx, certResult, certOffset, keepRole),
+    h('p', { class: 'small muted admin-approval-footer admin-desktop-only' }, 'Quản trị viên không tự duyệt hồ sơ của mình. Hàng chờ vai trò không dùng để xác minh ảnh CCCD.'));
 }
 
 // ---- A-03: Trọng tài tranh chấp ----
@@ -663,7 +748,7 @@ function freezeBanner(status) {
     return ui.banner({
       tone: 'warn',
       title: 'Vụ việc đang mở',
-      text: 'Đơn đang bị chặn ghi nhận tài chính cho đến khi hai bên đồng ý một phương án hoặc đóng chưa giải quyết. Nền tảng không giữ hay chuyển tiền.',
+      text: 'Tạm chặn ghi nhận tài chính đến khi hai bên đồng ý phương án hoặc vụ việc đóng chưa giải quyết. Nền tảng không giữ hay chuyển tiền.',
     });
   }
   if (status === 'CLOSED_UNRESOLVED') {
@@ -1145,7 +1230,7 @@ async function disputeDetailNode(ctx, disputeId) {
   const latest = proposals.reduce((top, p) => (!top || p.version > top.version ? p : top), null);
 
   const infoCard = ui.card({
-    title: `Vụ việc ${shortId(dispute.id)}`,
+    title: h('span', { title: dispute.id }, `Vụ việc ${shortId(dispute.id)}`),
     subtitle: DISPUTE_REASONS[dispute.reason] || dispute.reason,
     actions: h('div', { class: 'btn-row' },
       ui.badge(...statusInfo),
@@ -1154,9 +1239,7 @@ async function disputeDetailNode(ctx, disputeId) {
     body: h('div', { class: 'stack' },
       freezeBanner(dispute.status),
       ui.kv([
-        ['Mã vụ việc', h('span', { class: 'mono', title: dispute.id }, shortId(dispute.id))],
         ['Mã đơn', h('span', { class: 'mono', title: dispute.bookingId }, shortId(dispute.bookingId))],
-        ['Lý do khiếu nại', DISPUTE_REASONS[dispute.reason] || dispute.reason],
         ['Cấp hòa giải', MEDIATION_LEVEL_LABELS[levelKey] || levelKey],
         ['Mở lúc', fmtTime(dispute.createdAt)],
         ['Người hòa giải', dispute.mediatorId
@@ -1217,7 +1300,7 @@ async function disputeDetailNode(ctx, disputeId) {
         : null),
   });
 
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'stack admin-case-detail' },
     infoCard,
     escalationTraceCard(dispute, escalations),
     h('div', { class: 'admin-case-panels' },
@@ -1321,21 +1404,32 @@ async function disputeReviewScreen(ctx) {
     })
     : null;
 
+  const metrics = ui.summaryLine([
+    ['Chờ xem xét (trang này)', revPage.items.length],
+    ['Cấp Quản trị (sẵn sàng gán)', adminItems.length],
+    ['Cấp HTX (chờ chuyển cấp)', htxItems.length],
+    ['Tôi hòa giải / liên quan', minePage.items.length],
+  ]);
+  const wideMetrics = h('div', { class: 'admin-dispute-metrics' }, metrics);
+  const compactMetrics = h('div', { class: 'admin-compact-case-metrics' });
+  const metricBreakpoint = globalThis.matchMedia(compactAdmin);
+  const moveMetrics = () => (metricBreakpoint.matches ? compactMetrics : wideMetrics).append(metrics);
+  const caseTabs = ui.tabs({
+    active: tab,
+    items: [
+      { value: 'review', label: `Xem xét (${revPage.items.length})` },
+      { value: 'mine', label: `Tôi hòa giải (${minePage.items.length})` },
+    ],
+    onChange(next) {
+      ctx.go(url('quan-tri', 'A-03', { hang: next === 'mine' ? 'hoa-giai' : null }));
+    },
+  });
+  caseTabs.setAttribute('aria-label', 'Hàng chờ tranh chấp');
+  subFilterTabs?.setAttribute('aria-label', 'Cấp hòa giải');
   const leftCard = ui.card({
     title: 'Danh sách vụ việc',
     body: h('div', { class: 'stack-sm' },
-      h('div', { class: 'row' },
-        ui.tabs({
-          active: tab,
-          items: [
-            { value: 'review', label: `Xem xét (${revPage.items.length})` },
-            { value: 'mine', label: `Tôi hòa giải (${minePage.items.length})` },
-          ],
-          onChange(next) {
-            ctx.go(url('quan-tri', 'A-03', { hang: next === 'mine' ? 'hoa-giai' : null }));
-          },
-        })),
-      subFilterTabs ? h('div', { class: 'row' }, subFilterTabs) : null,
+      h('div', { class: 'admin-wide-case-tabs' }), compactMetrics,
       activeItems.length
         ? h('div', { class: 'stack-sm', role: 'group', 'aria-label': 'Danh sách tranh chấp' }, listNodes)
         : ui.empty({
@@ -1352,33 +1446,62 @@ async function disputeReviewScreen(ctx) {
     ? await disputeDetailNode(ctx, selectedId)
     : ui.empty({ icon: 'gavel', title: 'Chưa chọn vụ việc', text: 'Chọn một vụ việc ở danh sách để xem diễn biến, chuyển cấp, gán người hòa giải hoặc đề xuất phương án.' });
 
+  if (ctx.stale()) return null;
+  leftCard.classList.add('admin-dispute-queue');
+  moveMetrics();
+  metricBreakpoint.addEventListener('change', moveMetrics);
+  registerCleanup(() => metricBreakpoint.removeEventListener('change', moveMetrics));
+  const queue = compactAdminQueue(leftCard, `Danh sách vụ việc (${activeItems.length})`, !selectedId || !activeItems.length, null,
+    h('div', { class: 'stack-sm admin-case-tabs' }, caseTabs, subFilterTabs));
   return h('div', { class: 'stack admin-screen admin-disputes' },
     ui.screenHead({
       title: 'Trọng tài tranh chấp',
-      sub: 'Phân biệt hàng chờ HTX và Quản trị. Vụ việc cấp HTX cần lập biên bản chuyển cấp trước khi gán Quản trị viên độc lập; nền tảng không giữ hay chuyển tiền.',
+      sub: 'Kiểm tra hồ sơ chuyển cấp và gán người hòa giải độc lập.',
     }),
-    ui.summaryLine([
-      ['Chờ xem xét (trang này)', revPage.items.length],
-      ['Cấp Quản trị (sẵn sàng gán)', adminItems.length],
-      ['Cấp HTX (chờ chuyển cấp)', htxItems.length],
-      ['Tôi hòa giải / liên quan', minePage.items.length],
-    ]),
-    h('div', { class: 'admin-split' }, leftCard, rightNode));
+    wideMetrics,
+    h('div', { class: 'admin-split' }, queue, rightNode));
+}
+
+function parameterField(input, options) {
+  const field = ui.field({ ...options, input, requiredMark: true });
+  const hint = input.getAttribute('aria-describedby');
+  const error = h('p', { class: 'field__error', id: `${input.id}-error`, role: 'alert', hidden: true });
+  field.append(error);
+  function feedback(text = '') {
+    error.textContent = text;
+    error.hidden = !text;
+    field.classList.toggle('field--invalid', Boolean(text));
+    if (text) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+    const described = [hint, text ? error.id : null].filter(Boolean).join(' ');
+    if (described) input.setAttribute('aria-describedby', described);
+    else input.removeAttribute('aria-describedby');
+  }
+  input.addEventListener('input', () => feedback());
+  return { field, feedback, fail(text) {
+    feedback(text);
+    input.focus({ preventScroll: true });
+    field.scrollIntoView({ block: 'center' });
+    return false;
+  } };
+}
+
+function parameterNumberError(key, value) {
+  if (!Object.hasOwn(PARAM_LIMITS, key)) return `Khóa JSON không được hỗ trợ: ${key}.`;
+  const [label, unit] = PARAM_READ[key];
+  const [min, max] = PARAM_LIMITS[key];
+  if (!Number.isFinite(value)) return `${label} phải là một số hữu hạn.`;
+  if (value < min || value > max) {
+    return `${label} phải từ ${paramReadText(key, min).num} đến ${paramReadText(key, max).num} ${unit}.`;
+  }
+  return '';
 }
 
 async function platformParametersScreen(ctx) {
   const section = ctx.params.muc === 'dich-vu' ? 'services' : 'params';
-  const switcher = ui.tabs({
-    active: section,
-    items: [
-      { value: 'params', label: 'Tham số vận hành' },
-      { value: 'services', label: 'Danh mục dịch vụ & đơn giá' },
-    ],
-    onChange(next) {
-      ctx.go(url('quan-tri', 'A-04', { muc: next === 'services' ? 'dich-vu' : null }));
-    },
-  });
-
+  const switcher = h('nav', { class: 'seg admin-settings-switcher', 'aria-label': 'Mục cài đặt' },
+    h('a', { href: url('quan-tri', 'A-04'), 'aria-current': section === 'params' ? 'page' : null }, 'Tham số vận hành'),
+    h('a', { href: url('quan-tri', 'A-04', { muc: 'dich-vu' }), 'aria-current': section === 'services' ? 'page' : null }, 'Danh mục dịch vụ & đơn giá'));
   if (section === 'services') {
     return h('div', { class: 'stack admin-screen admin-settings' },
       ui.screenHead({ title: 'Danh mục dịch vụ và đơn giá', sub: 'Quản trị viên tạo, chỉnh sửa và ngừng mở dịch vụ giá thật (real-labelled). Dữ liệu mô phỏng giữ nguyên nhãn riêng.' }),
@@ -1399,18 +1522,108 @@ async function platformParametersScreen(ctx) {
     list.classList.add('param-read');
     return h('div', { class: 'stack-sm' }, h('h3', null, label), list);
   }));
-  const note = ui.textarea({ name: 'note', rows: 2, maxlength: 500 });
-  const valuesArea = ui.textarea({ name: 'values', rows: 8, maxlength: 4000, value: JSON.stringify(data.effective.values || {}, null, 2) });
-  const form = apiForm({ submitLabel: 'Lưu phiên bản giả định', fields: [ui.field({ label: 'Tham số dạng JSON', required: true, hint: 'Chỉ khóa đã hỗ trợ. Giá trị có giới hạn máy chủ.', input: valuesArea }), ui.field({ label: 'Lý do thay đổi', required: true, input: note })], async run(fd) {
-    let values; try { values = JSON.parse(String(fd.get('values') || '')); } catch { throw new Error('JSON chưa hợp lệ.'); }
-    await ctx.api.request('PUT', '/api/admin/platform-parameters', { auth: true, body: { values, note: String(fd.get('note') || '') } });
-  }, onDone() { if (!ctx.stale()) { ctx.toast('Đã lưu phiên bản tham số.', 'ok'); ctx.rerender(); } } });
+  if (ctx.stale()) return null;
+  const note = ui.textarea({ name: 'note', rows: 1, maxlength: 500 });
+  const noteField = parameterField(note, { label: 'Lý do thay đổi', required: true });
+  const valuesArea = ui.textarea({ name: 'values', rows: 3, maxlength: 4000, value: JSON.stringify(data.effective.values || {}, null, 2) });
+  const jsonField = parameterField(valuesArea, { label: 'Tham số dạng JSON', required: true,
+    hint: 'Dùng khóa được hỗ trợ và số trong giới hạn máy chủ.' });
+  const editorMode = globalThis.matchMedia(approvalDesktop);
+  const jsonSummary = h('summary', null, 'Tham số dạng JSON (tất cả giá trị)');
+  const advanced = h('details', { class: 'admin-param-json', open: !editorMode.matches }, jsonSummary, jsonField.field);
+  const quickHelp = h('p', { class: 'small muted', id: 'admin-param-quick-help', hidden: true },
+    'Sửa JSON trước khi dùng các ô nhập nhanh.');
+  const quick = new Map();
+  for (const key of ['clusterMinHa', 'tier1Km', 'round1Hours']) {
+    if (typeof data.effective.values?.[key] !== 'number') continue;
+    const [label, unit] = PARAM_READ[key];
+    const [min, max] = PARAM_LIMITS[key];
+    const input = ui.input({ name: key, type: 'number', min, max, step: 'any', value: data.effective.values[key] });
+    const field = parameterField(input, { label: `${label} (${unit})` });
+    quick.set(key, { input, ...field });
+    input.addEventListener('input', () => {
+      const values = parseDraft();
+      if (input.readOnly || !values) return;
+      // Keep the invalid draft across a breakpoint change; never send a null value.
+      values[key] = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : null;
+      valuesArea.value = JSON.stringify(values, null, 2);
+      jsonField.feedback();
+    });
+  }
+  const quickValues = h('fieldset', { class: 'admin-param-quick admin-desktop-only', 'aria-describedby': quickHelp.id },
+    h('legend', null, 'Gom cụm và phát gói'), quickHelp, [...quick.values()].map(({ field }) => field));
+
+  function parseDraft() {
+    try {
+      const values = JSON.parse(valuesArea.value);
+      return isObj(values) ? values : null;
+    } catch { return null; }
+  }
+  function syncQuick() {
+    const values = parseDraft();
+    // Re-serializing an unrepresentable number would silently turn it into null.
+    const locked = !values || Object.values(values).some((value) => value !== null && !Number.isFinite(value));
+    quickHelp.hidden = !locked;
+    for (const [key, { input, feedback }] of quick) {
+      input.readOnly = locked;
+      input.value = Number.isFinite(values?.[key]) ? values[key] : '';
+      feedback();
+    }
+  }
+  valuesArea.addEventListener('input', syncQuick);
+  syncQuick();
+  const compactRead = globalThis.matchMedia(compactAdmin);
+  const preview = ui.kv(['radiusM', 'clusterMinHa'].filter((key) => Object.hasOwn(data.effective.values || {}, key))
+    .map((key) => paramReadRow(key, data.effective.values[key])));
+  preview.classList.add('admin-param-preview');
+  const summary = h('summary', null, preview.childElementCount ? preview : null,
+    h('span', { class: preview.childElementCount ? 'sr-only' : null }, 'Xem tất cả giá trị'), ui.icon('caret-right'));
+  const valuesReadback = h('details', { class: 'admin-param-readback', open: !compactRead.matches }, summary, readback);
+  const expandReadback = () => {
+    if (!compactRead.matches) valuesReadback.open = true;
+  };
+  compactRead.addEventListener('change', expandReadback);
+  registerCleanup(() => compactRead.removeEventListener('change', expandReadback));
+  const toggleEditor = () => {
+    if (editorMode.matches) return;
+    const active = globalThis.document.activeElement;
+    advanced.open = true;
+    if (active === jsonSummary || quickValues.contains(active)) valuesArea.focus();
+  };
+  editorMode.addEventListener('change', toggleEditor);
+  registerCleanup(() => editorMode.removeEventListener('change', toggleEditor));
+
+  function jsonError(text) {
+    advanced.open = true;
+    return jsonField.fail(text);
+  }
+  const form = apiForm({ submitLabel: 'Lưu phiên bản giả định', fields: [quick.size ? quickValues : null, advanced, noteField.field], async run() {
+    if (ctx.stale()) return false;
+    const values = parseDraft();
+    if (!values) return jsonError('JSON chưa hợp lệ. Nhập một đối tượng gồm các cặp khóa và giá trị.');
+    const entries = Object.entries(values);
+    if (!entries.length) return jsonError('Nhập ít nhất một tham số JSON.');
+    for (const [key, value] of entries) {
+      const error = parameterNumberError(key, value);
+      if (!error) continue;
+      const target = quick.get(key);
+      if (editorMode.matches && target && !target.input.readOnly) {
+        return target.fail(value === null ? `Nhập ${PARAM_READ[key][0].toLowerCase()}.` : error);
+      }
+      return jsonError(error);
+    }
+    const reason = note.value.trim();
+    if (!reason) return noteField.fail('Nhập lý do thay đổi.');
+    if ([...reason].length > 500) return noteField.fail('Lý do thay đổi tối đa 500 ký tự.');
+    await ctx.api.request('PUT', '/api/admin/platform-parameters', { auth: true, body: { values, note: reason } });
+    return true;
+  }, onDone(saved) { if (saved && !ctx.stale()) { ctx.toast('Đã lưu phiên bản tham số.', 'ok'); ctx.rerender(); } } });
   return h('div', { class: 'stack admin-screen admin-settings' },
-    ui.screenHead({ title: 'Tham số vận hành', sub: 'Các giá trị là giả định được gắn nhãn. Không cấu hình thu phí thật.' }),
+    ui.screenHead({ title: 'Tham số vận hành', sub: 'Quản lý các giá trị giả định.' }),
     switcher,
-    ui.banner({ tone: 'warn', text: 'Tham số gom cụm và báo giá đều là giả định vận hành, chưa xác nhận bằng khảo sát. Không phải mức phí thực thu.' }),
+    h('div', { class: 'admin-param-warning' }, ui.banner({ tone: 'warn', text: 'Chưa xác nhận qua khảo sát. Không phải mức phí thực thu.' })),
     h('div', { class: 'admin-settings-panels' },
-      ui.card({ title: `Phiên bản ${data.effective.version}`, subtitle: data.effective.createdAt ? fmtTime(data.effective.createdAt) : 'Chưa lưu phiên bản', body: readback }),
+      ui.card({ title: `Phiên bản ${data.effective.version}`, subtitle: data.effective.createdAt ? fmtTime(data.effective.createdAt) : 'Chưa lưu phiên bản', body: valuesReadback }),
       ui.card({ title: 'Cập nhật tham số', body: form })),
     ui.card({ title: 'Lịch sử phiên bản', body: ui.table({
       rows: data.history,
@@ -1424,19 +1637,36 @@ async function platformParametersScreen(ctx) {
     }) }));
 }
 
+const COMPLIANCE_ACTION = new Map([
+  ['PARAMETERS_CHANGED', 'Đã lưu phiên bản tham số giả định'], ['PARAMETERS_UPDATED', 'Đã cập nhật tham số giả định'],
+  ['JOB_CLOSED', 'Đã đóng tin tuyển'],
+]);
+const REPORT_EVENT = new Map([
+  ['OPEN', 'Đã nhận báo cáo tin tuyển'], ['REVIEWED', 'Đã xem xét báo cáo tin tuyển'],
+  ['DISMISSED', 'Đã bác báo cáo tin tuyển'],
+]);
+
 async function complianceScreen(ctx) {
   const { data } = await ctx.api.request('GET', '/api/admin/compliance-status', { auth: true });
   const items = Array.isArray(data?.items) ? data.items : [];
   return h('div', { class: 'stack admin-screen admin-compliance' },
     ui.screenHead({ title: 'Trạng thái tuân thủ', sub: 'Danh sách sự kiện đã lưu để theo dõi vận hành.' }),
-    ui.banner({ tone: 'warn', title: 'Không phải chứng nhận pháp lý', text: 'Trạng thái này chỉ đọc nhật ký dữ liệu hiện có. Không đánh giá hoặc xác nhận tuân thủ pháp luật.' }),
+    ui.banner({ tone: 'warn', title: 'Không phải chứng nhận pháp lý', text: 'Chỉ xem tối đa 200 sự kiện mới nhất từ các nhật ký được kết nối.' }),
+    items.length ? h('dl', { class: 'admin-compliance-metrics admin-desktop-only', 'aria-label': 'Tóm tắt sự kiện đã tải' },
+      [['Sự kiện đã tải', items.length], ['Nguồn nhật ký', new Set(items.map((r) => r.source).filter(Boolean)).size],
+        ['Sự kiện mới nhất', isInstant(items[0].created_at) ? fmtTime(items[0].created_at) : 'Không có thời điểm']]
+        .map(([label, value]) => h('div', null, h('dt', null, label), h('dd', null, value)))) : null,
     ui.card({ title: 'Nhật ký sự kiện', body: ui.table({
       rows: items,
       emptyTitle: 'Chưa có sự kiện tuân thủ nào',
       emptyText: 'Nhật ký thay đổi tham số, tuyển dụng và báo cáo tin tuyển sẽ hiện ở đây.',
       cols: [
         { key: 'source', label: 'Nguồn', render: (r) => h('span', { class: 'admin-wrap-text' }, r.source || '') },
-        { key: 'action', label: 'Sự kiện', render: (r) => h('span', { class: 'admin-wrap-text' }, r.action || '') },
+        { key: 'action', label: 'Sự kiện', render: (r) => {
+          const action = r.source === 'job_report' ? REPORT_EVENT.get(r.action) : COMPLIANCE_ACTION.get(r.action);
+          return h('span', { class: 'admin-wrap-text' }, action ? h('strong', { class: 'admin-log-label' }, action) : null,
+            h('span', { class: action ? 'admin-log-code small muted' : 'admin-log-code' }, r.action || 'Không có mã sự kiện'));
+        } },
         { key: 'to_status', label: 'Trạng thái', render: (r) => h('span', { class: 'admin-wrap-text' }, r.to_status || '') },
         { key: 'created_at', label: 'Thời điểm', render: (r) => h('span', { class: 'small muted', title: r.created_at }, isInstant(r.created_at) ? fmtTime(r.created_at) : String(r.created_at || '')) },
       ],
@@ -1445,13 +1675,9 @@ async function complianceScreen(ctx) {
 
 async function jobReportsScreen(ctx) {
   const limit = 20;
-  // Read the raw query: the router drops oversized values and later duplicates.
-  const hash = globalThis.location.hash;
-  const queryStart = hash.indexOf('?');
-  const requestedIds = queryStart < 0 ? [] : new globalThis.URLSearchParams(hash.slice(queryStart + 1)).getAll('id');
-  const explicitId = requestedIds.length > 0;
-  const reportId = requestedIds.length === 1 && requestedIds[0].length === 36 && UUID.test(requestedIds[0])
-    ? requestedIds[0].toLowerCase() : null;
+  const ids = requestedIds();
+  const explicitId = ids.length > 0;
+  const reportId = ids.length === 1 && isUuid(ids[0]) ? ids[0].toLowerCase() : null;
   const rawOffset = Number(ctx.params.offset ?? 0);
   const offset = Number.isInteger(rawOffset) && rawOffset >= 0 && rawOffset <= 10000 ? rawOffset : 0;
   let data;
@@ -1465,14 +1691,16 @@ async function jobReportsScreen(ctx) {
   }
   const items = Array.isArray(data?.items) ? data.items : null;
   if (!items) throw badResponse();
+  if (ctx.stale()) return null;
   const statuses = { OPEN: ['Chờ xem xét', 'warn'], REVIEWED: ['Đã xem xét', 'ok'], DISMISSED: ['Đã bác báo cáo', 'outline'] };
   const selected = explicitId ? (reportId && items.find((r) => r.id === reportId)) : items[0];
   const reportStatus = (r) => statuses[r.status] ?? ['Chưa rõ', 'outline'];
+  const pending = items.filter((r) => r.status === 'OPEN').length;
   const detail = (r) => {
     const note = ui.textarea({ name: 'reviewNote', rows: 2, maxlength: 1000 });
     const reviewAlert = h('p', { class: 'msg msg--error', role: 'alert', tabindex: '-1', hidden: true });
     const decide = (label, status) => apiButton({
-      label, kind: 'secondary',
+      label, kind: status === 'REVIEWED' ? 'primary' : 'secondary',
       async run() {
         if (ctx.stale()) return null;
         reviewAlert.hidden = true;
@@ -1499,13 +1727,14 @@ async function jobReportsScreen(ctx) {
     });
     const review = r.status === 'OPEN' ? h('div', { class: 'stack-sm admin-report-actions' },
       h('h3', null, 'Xem xét báo cáo'),
-      ui.field({ label: 'Ghi chú xét duyệt', input: note }),
+      ui.field({ label: 'Ghi chú xét duyệt', hint: 'Không bắt buộc, tối đa 1000 ký tự.', input: note }),
       h('div', { class: 'btn-row' }, decide('Ghi nhận đã xem xét', 'REVIEWED'), decide('Bác báo cáo', 'DISMISSED')),
       reviewAlert) : null;
     const reason = ui.textarea({ name: 'closeReason', rows: 2, maxlength: 1000 });
     const closeAlert = h('p', { class: 'msg msg--error', role: 'alert', tabindex: '-1', hidden: true });
     const close = r.job_status === 'OPEN' ? h('div', { class: 'stack-sm admin-report-actions' },
       h('h3', null, 'Đóng tin đang mở'),
+      h('p', { class: 'small muted' }, 'Tin ngừng nhận hồ sơ mới. Các đề nghị đã được nhận vẫn giữ nguyên.'),
       ui.field({ label: 'Lý do đóng tin', hint: 'Bắt buộc, từ 1 đến 1000 ký tự.', input: reason, required: true }),
       apiButton({
         label: 'Đóng tin tuyển', kind: 'danger',
@@ -1541,6 +1770,11 @@ async function jobReportsScreen(ctx) {
     const [stLabel, stTone] = reportStatus(r);
     return ui.card({ title: h('span', { class: 'admin-wrap-text' }, r.title), body: h('div', { class: 'stack-sm' },
       h('div', { class: 'row' }, ui.badge(stLabel, stTone), ui.badge(r.job_status === 'OPEN' ? 'Tin đang mở' : 'Tin đã đóng', r.job_status === 'OPEN' ? 'info' : 'outline')),
+      h('div', { class: 'admin-report-facts' }, ui.kv([
+        ['Mã tin', h('span', { class: 'mono' }, shortId(r.job_id))],
+        ['Mã báo cáo', h('span', { class: 'mono' }, shortId(r.id))],
+        isInstant(r.created_at) ? ['Ngày báo', h('time', { datetime: r.created_at }, fmtTime(r.created_at))] : null,
+      ])),
       h('p', { class: 'admin-wrap-text' }, r.reason),
       r.review_note ? h('p', { class: 'muted admin-wrap-text' }, `Ghi chú: ${r.review_note}`) : null,
       review,
@@ -1555,17 +1789,19 @@ async function jobReportsScreen(ctx) {
     offset > 0 ? ui.button({ label: 'Trang trước', icon: 'arrow-left', href: pageUrl(Math.max(0, offset - limit)) }) : null,
     items.length === limit && offset + limit <= 10000 ? ui.button({ label: 'Trang sau', icon: 'arrow-right', href: pageUrl(offset + limit) }) : null,
     ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() }));
-  const queue = ui.card({ title: 'Hàng chờ báo cáo', body: h('div', { class: 'stack-sm' },
+  const queue = ui.card({ title: h('span', null, 'Hàng chờ báo cáo', h('span', { class: 'admin-desktop-only' }, ` (${pending} chờ xem xét trên trang này)`)), body: h('div', { class: 'stack-sm' },
     items.length ? ui.table({ caption: 'Báo cáo tin tuyển trên trang này', rows: items, cols: [
       { label: 'Tin tuyển', render: (r) => h('a', {
         class: 'admin-queue-link', href: url('quan-tri', 'A-06', { offset: offset || null, id: r.id }),
         'aria-current': r === selected ? 'true' : null,
       }, r.title, h('span', { class: 'small muted' }, `Mã báo cáo: ${shortId(r.id)}`)) },
       { key: 'reason', label: 'Nội dung báo cáo' },
-      { label: 'Gửi lúc', render: (r) => isInstant(r.created_at) ? h('time', { datetime: r.created_at }, fmtTime(r.created_at)) : null },
+      { label: 'Gửi lúc', render: (r) => isInstant(r.created_at) ? h('time', { datetime: r.created_at }, fmtTime(r.created_at)) : 'Chưa có thời điểm' },
       { label: 'Trạng thái báo cáo', render: (r) => ui.badge(...reportStatus(r)) },
     ] }) : ui.empty({ icon: 'flag', title: 'Không có báo cáo trên trang này', text: 'Báo cáo do thợ gửi sẽ hiện ở đây.' }),
     pager) });
+  queue.classList.add('admin-report-queue');
+  const queueSection = selected ? compactAdminQueue(queue, `Hàng chờ báo cáo (${items.length})`, false) : queue;
   return h('div', { class: 'stack admin-screen admin-moderation' },
     ui.screenHead({ title: 'Báo cáo tin tuyển', sub: 'Xem xét báo cáo không tự đóng tin hoặc thay đổi đề nghị đã được nhận.' }),
     ui.summaryLine([['Trang', Math.floor(offset / limit) + 1], ['Hiển thị', items.length], ['Chờ xem xét', items.filter((r) => r.status === 'OPEN').length]]),
@@ -1574,7 +1810,7 @@ async function jobReportsScreen(ctx) {
       title: reportId ? 'Báo cáo được yêu cầu không có trên trang này' : 'Mã báo cáo không hợp lệ',
       text: items.length ? 'Chọn báo cáo trong hàng chờ hoặc chuyển trang để tìm.' : 'Chuyển trang hoặc tải lại hàng chờ để tìm báo cáo.',
     })) : null,
-    selected ? h('div', { class: 'admin-split' }, queue, detail(selected)) : queue);
+    selected ? h('div', { class: 'admin-split' }, queueSection, detail(selected)) : queue);
 }
 
 export const screens = [

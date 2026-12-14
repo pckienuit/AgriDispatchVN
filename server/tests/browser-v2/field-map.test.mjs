@@ -80,7 +80,8 @@ const status = () => browser.ev(`document.querySelector('.field-map__status')?.t
 const vertexCount = () => browser.ev(`document.querySelectorAll('.field-map__vertex').length`);
 const textPoints = () => browser.ev(`document.querySelector('textarea[name=boundaryText]').value`)
   .then((v) => v.trim() ? v.trim().split('\n').map((line) => line.split(',').map(Number)) : []);
-const formError = () => browser.ev(`(() => { const m = document.querySelector('#main form > .msg--error:not([hidden])'); return m ? m.textContent.trim() : null; })()`);
+const formAlert = `document.querySelector('#main form.farmer-field-form > .farmer-task-add__form > [role=alert].msg--error:not([hidden])')`;
+const formError = () => browser.ev(`${formAlert}?.textContent.trim() ?? null`);
 const fieldRows = async (ownerId) => (await pool.query('SELECT id, province_code, commune_code, area_m2, calculated_area_m2, boundary_geojson FROM dispatch.fields WHERE owner_id=$1', [ownerId])).rows;
 // Like cdp.layout(), but tiles and panes clipped inside the Leaflet container are not page overflow.
 const assertLayout = async (label) => {
@@ -146,7 +147,7 @@ async function runAt(width) {
 
   await check(`${w} F-03 final map control, validation and save remain reachable with a toast`, async () => {
     await browser.click('#main form button[type=submit]');
-    await browser.waitFor(`document.querySelector('#main form > .msg--error:not([hidden])')`);
+    await browser.waitFor(formAlert);
     await browser.ev(`(async()=>{
       const {ui}=await import('/v2/kit/ui.js');
       scrollTo(0,document.scrollingElement.scrollHeight);
@@ -156,7 +157,7 @@ async function runAt(width) {
     const bounds = await browser.ev(`(()=>{
       scrollTo(0,document.scrollingElement.scrollHeight);
       const t=document.querySelector('.toast').getBoundingClientRect(),form=document.querySelector('#main form');
-      const error=form.querySelector(':scope > .msg--error').getBoundingClientRect();
+      const error=${formAlert}.getBoundingClientRect();
       const submit=form.querySelector('button[type=submit]'),r=submit.getBoundingClientRect();
       const map=[...form.querySelectorAll('button')].find(b=>b.textContent.trim()==='Vẽ ranh trên bản đồ');
       const end=document.scrollingElement.scrollHeight-innerHeight;
@@ -199,7 +200,7 @@ async function runAt(width) {
     assert.match(await status(), /4 đỉnh\. Ranh chưa hợp lệ/);
     await browser.ev(`document.querySelector('input[name=locationConsent]').click()`);
     await browser.ev(`document.querySelector('input[name=name]').form.requestSubmit()`);
-    await browser.waitFor(`!!document.querySelector('#main form > .msg--error:not([hidden])')`);
+    await browser.waitFor(`!!${formAlert}`);
     assert.match(await formError(), /^Ranh chưa hợp lệ/);
     assert.equal((await fieldRows(farmer.id)).length, 0);
   });
@@ -238,7 +239,7 @@ async function runAt(width) {
   await check(`${w} save without consent is refused and keeps the drawing`, async () => {
     await browser.ev(`document.querySelector('input[name=locationConsent]').click()`);
     await browser.ev(`document.querySelector('input[name=name]').form.requestSubmit()`);
-    await browser.waitFor(`(document.querySelector('#main form > .msg--error:not([hidden])')?.textContent || '').includes('Đồng ý lưu tọa độ')`);
+    await browser.waitFor(`(${formAlert}?.textContent || '').includes('Đồng ý lưu tọa độ')`);
     assert.equal((await fieldRows(farmer.id)).length, 0);
     assert.deepEqual(await textPoints(), drawn);
   });
@@ -248,7 +249,7 @@ async function runAt(width) {
     await browser.fill('textarea[name=boundaryText]', '105.8, khong_hop_le');
     await browser.waitFor(`!document.querySelector('.field-map__text .msg--error').hidden`);
     await browser.ev(`document.querySelector('input[name=name]').form.requestSubmit()`);
-    await browser.waitFor(`!!document.querySelector('#main form > .msg--error:not([hidden])')`);
+    await browser.waitFor(`(${formAlert}?.textContent || '').includes('Sửa ranh, hoặc bấm')`);
     assert.equal((await fieldRows(farmer.id)).length, 0, 'must not save stale valid ring when textarea is invalid');
     await browser.fill('textarea[name=boundaryText]', drawn.map(([x, y]) => `${x}, ${y}`).join('\n'));
     await browser.waitFor(`document.querySelector('.field-map__text .msg--error').hidden`);
@@ -257,7 +258,7 @@ async function runAt(width) {
   await check(`${w} single territory code is refused; paired provinceCode/communeCode saves and shows on F-02`, async () => {
     await browser.fill('input[name=provinceCode]', 'CT');
     await browser.ev(`document.querySelector('input[name=name]').form.requestSubmit()`);
-    await browser.waitFor(`(document.querySelector('#main form > .msg--error:not([hidden])')?.textContent || '').includes('Mã tỉnh và Mã xã')`);
+    await browser.waitFor(`(${formAlert}?.textContent || '').includes('Mã tỉnh và Mã xã')`);
     await browser.fill('input[name=provinceCode]', 'ct');
     await browser.fill('input[name=communeCode]', 'test-xa');
   });

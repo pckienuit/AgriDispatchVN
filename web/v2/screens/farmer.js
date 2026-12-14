@@ -493,6 +493,35 @@ function wrap(...kids) {
   return h('div', { class: 'stack farmer' }, kids);
 }
 
+function taskNode(node, classes) {
+  node.classList.add(...classes.split(' '));
+  return node;
+}
+
+function taskWrap(classes, ...kids) {
+  return taskNode(wrap(...kids), `farmer-task ${classes}`);
+}
+
+function taskAction(ctx, root, slot, button) {
+  const bar = ui.actionBar({ actions: [button] });
+  const mobileSlot = button.parentNode;
+  ctx.setAction(bar);
+  const view = button.ownerDocument.defaultView;
+  const reveal = () => {
+    if (button.ownerDocument.activeElement === button) revealFarmerFocus(button);
+  };
+  // At 761px the same bar switches from fixed to static without moving the button.
+  view.addEventListener('resize', reveal);
+  ui._cleanups.push(() => view.removeEventListener('resize', reveal));
+  return farmerResponsive(root, 1024, (wide) => {
+    const target = wide ? slot : mobileSlot;
+    if (button.parentNode === target) return;
+    const focused = button === button.ownerDocument.activeElement;
+    target.append(button);
+    if (focused) button.focus();
+  });
+}
+
 function fUrl(code, params) {
   return url('nong-dan', code, params);
 }
@@ -678,7 +707,81 @@ async function loadBookingDetails(api, booking, disputesList = []) {
 
 /* ---------- F-01 Trang chinh ---------- */
 
+function revealFarmerFocus(target) {
+  const document = target.ownerDocument;
+  const view = document.defaultView;
+  view.requestAnimationFrame(() => view.requestAnimationFrame(() => {
+    if (!target.isConnected || document.activeElement !== target) return;
+    const rect = target.getBoundingClientRect();
+    const obstructions = [...document.querySelectorAll('.topbar, .mbar, .tabbar, .actionbar')]
+      .filter((bar) => !bar.contains(target) && bar.checkVisibility() && ['fixed', 'sticky'].includes(view.getComputedStyle(bar).position))
+      .map((bar) => bar.getBoundingClientRect())
+      .filter((bar) => rect.left < bar.right && rect.right > bar.left);
+    const top = Math.max(0, ...obstructions.filter((bar) => bar.top <= 1).map((bar) => bar.bottom));
+    let bottom = view.innerHeight;
+    // The compact field action bar sits immediately above the tab bar.
+    for (const bar of obstructions.sort((a, b) => b.bottom - a.bottom)) {
+      if (bar.bottom >= bottom - 1 && bar.top > top && bar.top < bottom) bottom = bar.top;
+    }
+    const style = view.getComputedStyle(target);
+    const ring = target.matches(':focus-visible') && style.outlineStyle !== 'none'
+      ? Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset)) : 0;
+    const delta = rect.top - ring < top ? rect.top - ring - top : Math.max(0, rect.bottom + ring - bottom);
+    if (Math.abs(delta) > 0.5) view.scrollBy({ top: delta, behavior: 'instant' });
+  }));
+}
+
+// Move the same links with the layout so visual order and Tab order stay in sync.
+function farmerResponsive(root, width, place) {
+  const document = root.ownerDocument;
+  const wide = document.defaultView.matchMedia(`(min-width: ${width}px)`);
+  let lastFocus;
+  const remember = (event) => { lastFocus = event.target; };
+  const change = () => {
+    const focused = document.activeElement === document.body ? lastFocus : document.activeElement;
+    if (!wide.matches) focused?.closest?.('.farmer-fields__details')?.previousElementSibling?.setAttribute('aria-expanded', 'true');
+    place?.(wide.matches);
+    const app = root.closest('.app');
+    if (!app?.contains(focused) || !focused?.matches) return;
+    const target = focused.matches('.mbar h1, .farmer-desktop-title')
+      ? app.querySelector(wide.matches ? '.farmer-desktop-title' : '.mbar h1')
+      : wide.matches && focused.matches('.farmer-fields__toggle')
+        ? focused.closest('tr').querySelector('.farmer-fields__details a') : focused;
+    if (target && document.activeElement !== target) target.focus({ preventScroll: true });
+    if (target?.matches('.farmer-fields__details a')) revealFarmerFocus(target);
+  };
+  place?.(wide.matches);
+  document.addEventListener('focusin', remember);
+  wide.addEventListener('change', change);
+  ui._cleanups.push(() => {
+    document.removeEventListener('focusin', remember);
+    wide.removeEventListener('change', change);
+  });
+  return root;
+}
+
+function overviewState(booking) {
+  const badge = ui.stateBadge(booking.state);
+  if (booking.state === 'REQUESTED') badge.classList.add('badge--requested');
+  return badge;
+}
+
+async function retryOverview(ctx, render) {
+  try {
+    return await render();
+  } catch (error) {
+    if (ctx.stale()) return h('div');
+    if (!(error instanceof ApiError)) throw error;
+    const state = ui.errorState({ title: 'Chưa tải được màn này', text: errorText(error), retry: () => ctx.retryFrom(state.querySelector('button')) });
+    return state;
+  }
+}
+
 async function homeScreen(ctx) {
+  return retryOverview(ctx, () => loadHomeScreen(ctx));
+}
+
+async function loadHomeScreen(ctx) {
   const [fieldsRes, bookingsRes, disputesRes, activityRes] = await Promise.all([
     ctx.api.request('GET', '/api/fields?limit=100&offset=0', { auth: true }),
     ctx.api.request('GET', '/api/bookings?limit=50&offset=0', { auth: true }),
@@ -694,155 +797,217 @@ async function homeScreen(ctx) {
   const running = bookings.filter((b) => b.state !== 'CANCELLED');
   const cur = running[0] || bookings[0] || null;
   const totalM2 = fields.reduce((sum, f) => sum + (f.areaM2 || 0), 0);
-
-  let curDetails = null;
-  if (cur) curDetails = await loadBookingDetails(ctx.api, cur, disputes);
+  const curDetails = cur ? await loadBookingDetails(ctx.api, cur, disputes) : null;
   if (ctx.stale()) return h('div');
 
+  const greeting = `Chào ${ctx.user.name}`;
+  const partialFields = ctx.shell.fields === undefined;
+  const partialOrders = ctx.shell.orders === undefined;
+  const areaLabel = partialFields ? 'Diện tích đã tải' : 'Tổng diện tích';
+  const areaSummary = totalM2 > 0 ? `${areaLabel}: ${formatAreaM2(totalM2)}` : null;
   const intro = h('section', { class: 'farmer-home__intro stack-sm', 'aria-labelledby': 'farmer-home-greeting' },
-    h('h2', { id: 'farmer-home-greeting' }, `Chào ${ctx.user.name}`),
-    totalM2 > 0 ? h('p', { class: 'small muted' }, `Tổng diện tích: ${formatAreaM2(totalM2)}.`) : null,
+    h('h2', { id: 'farmer-home-greeting' }, greeting),
+    areaSummary ? h('p', { class: 'small muted farmer-home__area' }, `${areaSummary}.`) : null,
     h('dl', { class: 'farmer-home__counts' },
-      h('div', null, h('dt', null, 'Thửa đã khai báo'), h('dd', { class: 'num' }, fmt.num(fields.length, 0))),
-      h('div', null, h('dt', null, 'Đơn đang theo dõi'), h('dd', { class: 'num' }, fmt.num(running.length, 0)))));
-  const nodes = [intro];
+      h('div', null, h('dt', null, partialFields ? 'Thửa đã tải' : 'Thửa đã khai báo'), h('dd', { class: 'num' }, fmt.num(fields.length, 0))),
+      h('div', null, h('dt', null, partialOrders ? 'Đơn đang theo dõi đã tải' : 'Đơn đang theo dõi'), h('dd', { class: 'num' }, fmt.num(running.length, 0)))));
+  const summary = [
+    `${fmt.num(fields.length, 0)} thửa ${partialFields ? 'đã tải' : 'đã khai báo'}`,
+    `${fmt.num(running.length, 0)} đơn đang theo dõi${partialOrders ? ' đã tải' : ''}`,
+  ].join(' · ');
+  const hero = h('div', { class: 'farmer-overview__hero farmer-home__hero' },
+    h('div', { class: 'farmer-overview__title' },
+      h('h1', { class: 'farmer-desktop-title', tabindex: '-1' }, greeting),
+      h('p', { class: 'farmer-home__summary' }, summary,
+        areaSummary ? [' · ', h('span', { class: 'farmer-home__area' }, `${areaSummary}.`)] : null)));
+  const content = h('div', { class: 'stack farmer-home__content' }, intro);
+  let book, compactEmpty, tracked, orderBody, estimate, next, step;
 
-  if (!fields.length) {
-    nodes.push(ui.empty({
-      icon: 'map-trifold',
-      title: 'Chưa có thửa ruộng nào',
+  if (!fields.length || !cur) {
+    compactEmpty = ui.empty(!fields.length ? {
+      icon: 'map-trifold', title: 'Chưa có thửa ruộng nào',
       text: 'Thêm thửa ruộng đầu tiên bằng diện tích m² để đặt dịch vụ gặt.',
-      action: ui.button({ label: 'Thêm thửa đầu tiên', kind: 'primary', size: 'lg', block: true, href: fUrl('F-03'), icon: 'plus-circle' }),
-    }));
-  } else if (!cur) {
-    nodes.push(
-      ui.empty({
-        icon: 'clipboard-text',
-        title: 'Chưa có đơn đặt dịch vụ',
-        text: 'Chọn thửa ruộng và khung giờ dự kiến để gửi yêu cầu.',
-        action: ui.button({ label: 'Đặt dịch vụ gặt', kind: 'primary', size: 'lg', block: true, href: fUrl('F-05'), icon: 'tractor' }),
-      }),
-    );
-  } else {
+    } : {
+      icon: 'clipboard-text', title: 'Chưa có đơn đặt dịch vụ',
+      text: 'Chọn thửa ruộng và khung giờ dự kiến để gửi yêu cầu.',
+    });
+    content.append(compactEmpty);
+    book = ui.button({ label: !fields.length ? 'Thêm thửa đầu tiên' : 'Đặt dịch vụ gặt', kind: 'primary', size: 'lg',
+      block: true, href: fUrl(!fields.length ? 'F-03' : 'F-05'), icon: !fields.length ? 'plus-circle' : 'tractor' });
+  }
+  if (cur) {
     const detailHref = fUrl('F-07', { id: cur.id });
     const field = fields.find((item) => item.id === cur.fieldId) || cur.field;
-    const step = nextStep(cur, curDetails);
-    const next = nextBlock(ctx, step);
-    if (next && step.mine) nodes.push(next);
+    step = nextStep(cur, curDetails);
+    next = nextBlock(ctx, step);
     if (cur.state !== 'CANCELLED' && field) {
-      nodes.push(h('section', { class: 'farmer-home__field stack-sm', 'aria-labelledby': 'farmer-home-field' },
-        h('h2', { id: 'farmer-home-field' }, 'Thửa đang đặt gặt'),
+      const area = Number.isSafeInteger(field.areaM2) && field.areaM2 > 0;
+      content.append(h('section', { class: 'farmer-home__field stack-sm', 'aria-label': 'Thửa đang đặt gặt' },
+        h('h2', { class: 'farmer-home__mobile' }, 'Thửa đang đặt gặt'),
         h('a', { class: 'farmer-home__plot', href: detailHref },
-          h('span', null, h('strong', null, field.name),
-            field.locality ? h('span', { class: 'small muted' }, field.locality) : null),
-          h('span', { class: 'num' }, fmt.area(field.areaM2 / 10000, mem.congM2)),
-          ui.icon('caret-right'))));
+          h('span', null,
+            h('span', { class: 'farmer-home__desktop farmer-home__kicker' }, 'Thửa đang đặt gặt'),
+            h('strong', null, field.name), field.locality ? h('span', { class: 'small muted' }, field.locality) : null),
+          h('span', { class: 'num farmer-home__mobile' }, area ? fmt.area(field.areaM2 / 10000, mem.congM2) : 'Chưa rõ diện tích'),
+          h('span', { class: 'farmer-home__desktop farmer-home__plot-area' }, area ? [
+            h('strong', null, `${fmt.num(field.areaM2 / 10000, 2)} ha`),
+            h('span', null, `${fmt.num(field.areaM2 / mem.congM2, 1)} công ${mem.congM2 === R.CONG_CUT_M2 ? 'tầm cắt' : 'tầm cấy'}`),
+          ] : 'Chưa rõ diện tích'),
+          ui.icon('caret-right', 'farmer-home__mobile'), ui.icon('arrow-right', 'farmer-home__desktop'))));
     }
-    nodes.push(h('div', { class: 'farmer-home__book' },
-      ui.button({ label: 'Đặt dịch vụ gặt mới', kind: 'primary', size: 'lg', block: true, href: fUrl('F-05'), icon: 'plus' })));
-    if (next && !step.mine) nodes.push(next);
-    nodes.push(ui.card({
+    if (fields.length) book = ui.button({ label: 'Đặt dịch vụ gặt mới', kind: 'primary', size: 'lg', block: true, href: fUrl('F-05'), icon: 'plus' });
+    const compactOrder = orderHead(cur);
+    compactOrder.classList.add('farmer-home__mobile');
+    estimate = h('div', { class: 'row row--between small farmer-home__estimate' },
+      h('span', { class: 'muted' }, 'Tạm tính'), priceNode(cur.totalVnd, cur.service?.dataLabel));
+    orderBody = h('div', { class: 'stack farmer-home__tracked-body' }, compactOrder, ui.stepper(stepKey(cur, curDetails)), estimate);
+    const status = overviewState(cur);
+    status.classList.add('farmer-home__desktop');
+    tracked = ui.card({
       title: cur.state === 'CANCELLED' ? 'Đơn gần nhất' : 'Đơn đang theo dõi',
-      actions: ui.button({ label: 'Chi tiết', kind: 'ghost', size: 'sm', href: detailHref }),
-      body: h('div', { class: 'stack' },
-        orderHead(cur),
-        ui.stepper(stepKey(cur, curDetails)),
-        h('div', { class: 'row row--between small' },
-          h('span', { class: 'muted' }, 'Tạm tính'),
-          priceNode(cur.totalVnd, cur.service?.dataLabel))),
-    }));
-
+      subtitle: h('span', { class: 'farmer-home__desktop farmer-home__service' },
+        `${cur.service?.name || 'Dịch vụ'} · ${cur.field?.name || field?.name || 'Thửa ruộng'}`, ' ',
+        h('span', { class: 'farmer-home__order-meta' }, `#${cur.id.slice(0, 8)} · ${formatAreaM2(cur.field?.areaM2 || field?.areaM2)} · ${formatWindow(cur.startAt, cur.endAt)}`)),
+      actions: h('div', { class: 'farmer-home__tracked-actions' }, status,
+        h('a', { class: 'btn btn--ghost btn--sm farmer-home__detail', href: detailHref },
+          h('span', { class: 'farmer-home__desktop' }, 'Xem chi tiết'), h('span', { class: 'farmer-home__mobile' }, 'Chi tiết'))),
+      body: orderBody,
+    });
+    tracked.classList.add('farmer-home__tracked');
+    if (cur.state === 'CANCELLED') tracked.classList.add('farmer-home__tracked--cancelled');
+    content.append(tracked);
     const others = bookings.filter((b) => b.id !== cur.id).slice(0, 5);
-    if (others.length) nodes.push(ui.section('Đơn khác', bookingRows(others)));
+    if (others.length) content.append(ui.section('Đơn khác', bookingRows(others)));
   }
-
-  const quickLinks = ui.section('Làm nhanh', ui.list([
-    ui.listItem({ title: 'Thêm thửa ruộng', meta: 'Nhập tên thửa, địa phương và diện tích m²', icon: 'plus-circle', href: fUrl('F-03') }),
-    ui.listItem({ title: 'Đặt dịch vụ gặt', meta: 'Chọn thửa, dịch vụ và khung giờ dự kiến', icon: 'tractor', href: fUrl('F-05') }),
-    ui.listItem({ title: 'Khiếu nại của tôi', meta: disputes.length ? `${disputes.length} vụ việc` : 'Chưa có vụ việc', icon: 'warning', href: fUrl('F-13') }),
-    ui.listItem({ title: 'Hoạt động gần đây', meta: activity.length ? `${activity.length} cập nhật mới` : 'Chưa có cập nhật', icon: 'bell', href: url('nong-dan', 'C-03') }),
-  ]));
-
-  return h('div', { class: 'farmer split' }, h('div', { class: 'stack' }, nodes), quickLinks);
+  book.classList.add('farmer-home__book');
+  const quickLinks = h('section', { class: 'stack-sm farmer-home__quick' }, h('h2', null, 'Làm nhanh'), ui.list([
+    ['Thêm thửa ruộng', 'Nhập tên thửa, địa phương và diện tích m²', 'plus-circle', 'plus', fUrl('F-03')],
+    ['Đặt dịch vụ gặt', 'Chọn thửa, dịch vụ và khung giờ dự kiến', 'tractor', 'clipboard-text', fUrl('F-05')],
+    ['Khiếu nại của tôi', disputesRes._error ? 'Chưa tải được vụ việc' : disputes.length ? `${disputes.length} vụ việc` : 'Chưa có vụ việc', 'warning', 'warning', fUrl('F-13')],
+    ['Hoạt động gần đây', activityRes._error ? 'Chưa tải được cập nhật' : activity.length ? `${activity.length} cập nhật mới` : 'Chưa có cập nhật', 'bell', 'bell', url('nong-dan', 'C-03')],
+  ].map(([name, meta, smallIcon, wideIcon, href]) => h('a', { class: 'item', href },
+    ui.icon(smallIcon, 'farmer-home__mobile'), ui.icon(wideIcon, 'farmer-home__desktop'),
+    h('span', { class: 'grow' }, h('span', { class: 'item__title' }, name),
+      h('span', { class: 'small muted farmer-home__quick-meta' }, meta)),
+    ui.icon('caret-right', 'farmer-home__mobile'), ui.icon('arrow-right', 'farmer-home__desktop')))));
+  const root = h('div', { class: 'farmer farmer-home split' }, hero, content, quickLinks);
+  return farmerResponsive(root, 1024, (wide) => {
+    if (wide) {
+      hero.append(book);
+      if (next) orderBody.insertBefore(next, estimate);
+    } else {
+      if (compactEmpty && (!cur || !fields.length)) compactEmpty.append(book);
+      else tracked.before(book);
+      if (next) {
+        if (step.mine) intro.after(next);
+        else tracked.before(next);
+      }
+    }
+  });
 }
 
 /* ---------- F-02 Danh sach thua ruong ---------- */
 
 async function fieldsScreen(ctx) {
+  return retryOverview(ctx, () => loadFieldsScreen(ctx));
+}
+
+async function loadFieldsScreen(ctx) {
   const [fieldsRes, bookingsRes] = await Promise.all([
     ctx.api.request('GET', '/api/fields?limit=100&offset=0', { auth: true }),
     ctx.api.request('GET', '/api/bookings?limit=100&offset=0', { auth: true }),
   ]);
   if (ctx.stale()) return h('div');
-
   const fields = fieldsRes.data.items || [];
   const bookings = bookingsRes.data.items || [];
-
-  if (!fields.length) {
-    return wrap(ui.empty({
-      icon: 'map-trifold',
-      title: 'Chưa có thửa ruộng nào',
-      text: 'Thêm thửa bằng diện tích nhập tay. Có thể bổ sung tọa độ ranh sau.',
-      action: ui.button({ label: 'Thêm thửa ruộng', kind: 'primary', size: 'lg', block: true, href: fUrl('F-03'), icon: 'plus-circle' }),
-    }));
+  const totalM2 = fields.reduce((sum, field) => sum + (field.areaM2 || 0), 0);
+  const empty = !fields.length;
+  const partialFields = ctx.shell.fields === undefined;
+  const fieldCount = `${fmt.num(fields.length, 0)} thửa`;
+  const fieldArea = fmt.area(totalM2 / 10000, mem.congM2);
+  const add = ui.button({ label: [h('span', { class: 'farmer-fields__wide' }, 'Thêm thửa ruộng'),
+    h('span', { class: 'farmer-fields__compact' }, empty ? 'Thêm thửa ruộng' : 'Thêm thửa mới')],
+    kind: 'primary', icon: 'plus', href: fUrl('F-03') });
+  const action = ui.actionBar({ actions: [add] });
+  action.classList.add('farmer-fields-action', 'actionbar--above-tab');
+  const hero = h('div', { class: 'farmer-overview__hero farmer-fields__hero' },
+    h('div', { class: 'farmer-overview__title' },
+      h('h1', { class: 'farmer-desktop-title', tabindex: '-1' }, 'Thửa ruộng'),
+      h('p', null, `${fieldCount}${partialFields ? ' đã tải · Diện tích đã tải: ' : ' · '}${fieldArea} · ${fmt.num(totalM2, 0)} m²`)));
+  const root = h('div', { class: 'stack farmer farmer-fields' }, hero);
+  if (empty) {
+    root.classList.add('farmer-fields--empty');
+    const state = ui.empty({ icon: 'map-trifold', title: 'Chưa có thửa ruộng nào',
+      text: 'Thêm thửa bằng diện tích nhập tay. Có thể bổ sung tọa độ ranh sau.' });
+    root.append(state);
+    return farmerResponsive(root, 761, (wide) => (wide ? hero : state).append(add));
   }
 
-  const totalM2 = fields.reduce((s, f) => s + (f.areaM2 || 0), 0);
   const unitSeg = ui.segmented({
-    label: 'Đơn vị công',
-    value: mem.congM2,
-    items: [
-      { value: 1296, label: 'Tầm cắt 1.296 m²' },
-      { value: 1000, label: 'Tầm cấy 1.000 m²' },
-    ],
+    label: 'Đơn vị công', value: mem.congM2,
+    items: [{ value: 1296, label: 'Tầm cắt 1.296 m²' }, { value: 1000, label: 'Tầm cấy 1.000 m²' }],
     onChange(val) {
+      if (val === mem.congM2) return;
       mem.congM2 = val;
       ctx.rerender();
     },
   });
-
-  const action = ui.actionBar({
-    info: `${fields.length} thửa`,
-    actions: [ui.button({ label: [h('span', { class: 'farmer-fields__wide' }, 'Thêm thửa ruộng'),
-      h('span', { class: 'farmer-fields__compact' }, 'Thêm thửa mới')], kind: 'primary', icon: 'plus', href: fUrl('F-03') })],
-  });
-  action.classList.add('farmer-fields-action');
-  ctx.setAction(action);
-
-  return h('div', { class: 'stack farmer farmer-fields' },
-    h('p', null, h('strong', null, `${fields.length} thửa`), `, tổng ${formatAreaM2(totalM2, mem.congM2)}.`),
-    h('div', { class: 'stack-sm' },
-      h('h2', { class: 'small muted' }, 'Đơn vị công'),
-      unitSeg),
-    h('div', { class: 'card-grid' }, fields.map((f) => {
-      const active = bookings.find((b) => b.fieldId === f.id && b.state !== 'CANCELLED');
-      const ha = f.areaM2 / 10000;
+  const firstActive = new Map();
+  for (const booking of bookings) {
+    if (booking.state !== 'CANCELLED' && !firstActive.has(booking.fieldId)) firstActive.set(booking.fieldId, booking);
+  }
+  const viewLinks = [];
+  const completeBookings = bookings.length < 100 && (bookingsRes.data.total === undefined || bookingsRes.data.total === bookings.length);
+  const table = h('table', { class: 'farmer-fields__table', role: 'table', 'aria-label': 'Thửa đã khai báo' },
+    h('thead', { role: 'rowgroup' }, h('tr', { role: 'row' },
+      ['Thửa và địa phương', 'Diện tích', 'Trạng thái đơn', 'Thao tác'].map((label) => h('th', { scope: 'col', role: 'columnheader' }, label)))),
+    h('tbody', { role: 'rowgroup' }, fields.map((f) => {
+      const active = firstActive.get(f.id);
       const locality = f.provinceCode && f.communeCode ? `${f.locality} · Mã địa bàn ${f.provinceCode}/${f.communeCode}` : f.locality;
       const actionsId = `field-actions-${f.id}`;
       const toggle = h('button', {
-        type: 'button', class: 'btn btn--ghost farmer-fields__toggle',
+        type: 'button', class: 'btn btn--ghost farmer-fields__toggle', id: `field-toggle-${f.id}`,
         'aria-label': `Chi tiết thửa ${f.name}`, 'aria-expanded': 'false', 'aria-controls': actionsId,
         on: { click: () => toggle.setAttribute('aria-expanded', String(toggle.getAttribute('aria-expanded') === 'false')) },
       }, ui.icon('caret-right'));
-      return ui.card({
-        title: f.name,
-        subtitle: ui.frag(h('span', { class: 'farmer-fields__compact' }, `${fmt.cong(ha, mem.congM2)} · `), locality),
-        body: h('div', { class: 'stack-sm farmer-fields__body' },
-          h('div', { class: 'farmer-area num farmer-fields__wide' }, fmt.area(ha, mem.congM2)),
-          h('div', { class: 'small muted num farmer-fields__m2' }, `${fmt.num(f.areaM2, 0)} m²`),
-          ui.chips([active ? ui.stateBadge(active.state) : ui.badge('Chưa có đơn', 'outline')]),
-          h('strong', { class: 'farmer-fields__ha farmer-fields__compact' }, fmt.ha(ha)),
-          toggle,
-          h('div', { class: 'btn-row farmer-split farmer-fields__details', id: actionsId,
-            on: { focusin: () => toggle.setAttribute('aria-expanded', 'true') } },
-            active ? ui.button({ label: 'Xem đơn', kind: 'secondary', href: fUrl('F-07', { id: active.id }) }) : null,
-            ui.button({ label: f.boundaryGeojson ? 'Sửa thửa và ranh bản đồ' : 'Sửa thửa, vẽ ranh bản đồ', kind: 'secondary', href: fUrl('F-03', { id: f.id }), icon: 'map-trifold' }),
-            ui.button({ label: 'Đường vào, đất và ranh', kind: 'secondary', href: fUrl('F-04', { id: f.id }) }),
-            ui.button({ label: 'Đặt dịch vụ', kind: 'primary', href: fUrl('F-05', { field: f.id }), icon: 'tractor' })),
-        ),
+      const edit = ui.button({ label: [h('span', { class: 'farmer-fields__wide' }, 'Sửa thửa / Vẽ ranh'),
+        h('span', { class: 'farmer-fields__compact' }, f.boundaryGeojson ? 'Sửa thửa và ranh bản đồ' : 'Sửa thửa, vẽ ranh bản đồ')],
+        kind: 'secondary', href: fUrl('F-03', { id: f.id }), icon: 'map-trifold' });
+      const access = ui.button({ label: 'Đường vào, đất và ranh', kind: 'secondary', href: fUrl('F-04', { id: f.id }) });
+      const book = ui.button({ label: 'Đặt dịch vụ', kind: 'primary', href: fUrl('F-05', { field: f.id }), icon: 'tractor' });
+      const view = active ? ui.button({ label: 'Xem đơn', kind: 'secondary', href: fUrl('F-07', { id: active.id }) }) : null;
+      [edit, access, book, view].forEach((link, index) => {
+        if (!link) return;
+        link.id = `${actionsId}-${index}`;
+        link.setAttribute('aria-describedby', `field-name-${f.id}`);
       });
-    })),
-  );
+      if (view) viewLinks.push(view);
+      const status = active ? overviewState(active) : ui.badge(completeBookings ? 'Chưa có đơn' : 'Chưa rõ trạng thái đơn', 'outline');
+      return h('tr', { role: 'row' },
+        h('th', { scope: 'row', role: 'rowheader', class: 'farmer-fields__parcel' },
+          h('h2', { id: `field-name-${f.id}` }, f.name), h('p', { class: 'small muted' }, locality)),
+        h('td', { role: 'cell', class: 'farmer-fields__area' },
+          h('div', { class: 'farmer-area num' }, fmt.area(f.areaM2 / 10000, mem.congM2)),
+          h('div', { class: 'small muted num farmer-fields__m2' }, `${fmt.num(f.areaM2, 0)} m²`)),
+        h('td', { role: 'cell', class: 'farmer-fields__status' }, ui.chips([status])),
+        h('td', { role: 'cell', class: 'farmer-fields__controls' }, toggle,
+          h('div', { class: 'btn-row farmer-fields__details', id: actionsId,
+            on: { focusin: () => toggle.setAttribute('aria-expanded', 'true') } }, edit, access, book, view)));
+    })));
+  root.append(h('p', { class: 'farmer-fields__compact' }, h('strong', null, `${fieldCount} ${partialFields ? 'đã tải' : 'đã khai báo'}`),
+    ` · ${partialFields ? 'Diện tích đã tải: ' : ''}${fieldArea}`),
+  h('div', { class: 'stack-sm farmer-fields__unit' }, h('h2', null, 'Đơn vị công'), unitSeg), table);
+  if (!completeBookings) root.append(h('p', { class: 'small muted' }, 'Danh sách đơn chưa tải hết. Trạng thái đơn ở một số thửa có thể chưa cập nhật.'));
+  ctx.setAction(action);
+  return farmerResponsive(root, 761, (wide) => {
+    const actions = action.querySelector('.actionbar__actions');
+    if (wide) hero.append(add);
+    else actions.append(add);
+    for (const view of viewLinks) {
+      if (wide) view.parentElement.append(view);
+      else view.parentElement.prepend(view);
+    }
+  });
 }
 
 /* ---------- F-03 Them thua ruong ---------- */
@@ -928,16 +1093,19 @@ async function addFieldScreen(ctx) {
   const form = apiForm({
     className: 'stack farmer-field-form',
     fields: [
-      saved
-        ? ui.note({ tone: 'info', text: `Diện tích đã lưu: ${areaText(saved.areaM2)}${saved.calculatedAreaM2 ? ', máy chủ tính từ ranh' : ', nhập tay'}.` })
-        : ui.note({ tone: 'info', text: 'Có thể lưu tên, địa phương và diện tích trước. Ranh trên bản đồ là tùy chọn, chỉ lưu sau khi đồng ý lưu vị trí.' }),
-      h('section', { class: 'farmer-field-draw stack-sm' }, mapTitle, mapBody),
-      ui.field({ label: 'Tên thửa ruộng', hint: 'Ví dụ: Thửa Bờ Bắc Kênh 5 (tối đa 120 ký tự)', input: nameInput, required: true }),
-      ui.field({ label: 'Địa phương', hint: 'Xã, huyện, tỉnh (tối đa 200 ký tự)', input: localityInput, required: true }),
-      ui.field({ label: 'Mã tỉnh (tùy chọn)', hint: 'Không bắt buộc; nhập cùng Mã xã theo địa bàn HTX/quản trị cấp (ví dụ CT).', input: provinceInput }),
-      ui.field({ label: 'Mã xã (tùy chọn)', hint: 'Không bắt buộc; cần có đủ cặp mã để đơn từ thửa này vào gợi ý gom cụm của HTX.', input: communeInput }),
-      areaField,
-      preview,
+      h('div', { class: 'farmer-task-panel farmer-task-clear stack-sm' },
+        saved
+          ? ui.note({ tone: 'info', text: `Diện tích đã lưu: ${areaText(saved.areaM2)}${saved.calculatedAreaM2 ? ', máy chủ tính từ ranh' : ', nhập tay'}.` })
+          : ui.note({ tone: 'info', text: 'Có thể lưu tên, địa phương và diện tích trước. Ranh trên bản đồ là tùy chọn, chỉ lưu sau khi đồng ý lưu vị trí.' }),
+        h('section', { class: 'farmer-field-draw stack-sm' }, mapTitle, mapBody)),
+      h('div', { class: 'farmer-task-panel farmer-task-add__form stack' },
+        h('h2', { class: 'farmer-task-only' }, saved ? 'Thông tin thửa ruộng' : 'Thông tin thửa mới'),
+        ui.field({ label: 'Tên thửa ruộng', hint: 'Ví dụ: Thửa Bờ Bắc Kênh 5 (tối đa 120 ký tự)', input: nameInput, required: true }),
+        ui.field({ label: 'Địa phương', hint: 'Xã, huyện, tỉnh (tối đa 200 ký tự)', input: localityInput, required: true }),
+        ui.field({ label: 'Mã tỉnh (tùy chọn)', hint: 'Không bắt buộc; nhập cùng Mã xã theo địa bàn HTX/quản trị cấp (ví dụ CT).', input: provinceInput }),
+        ui.field({ label: 'Mã xã (tùy chọn)', hint: 'Không bắt buộc; cần có đủ cặp mã để đơn từ thửa này vào gợi ý gom cụm của HTX.', input: communeInput }),
+        areaField,
+        preview),
     ],
     submitLabel: saved ? 'Lưu thay đổi' : 'Lưu thửa ruộng',
     async run(data) {
@@ -989,8 +1157,9 @@ async function addFieldScreen(ctx) {
     },
   });
 
+  form.querySelector('.farmer-task-add__form').append(...form.querySelectorAll(':scope > [role=alert], :scope > button[type=submit]'));
   if (saved) ctx.setTitle(`Sửa thửa ${saved.name}`);
-  return wrap(form);
+  return taskWrap('farmer-task-add', form);
 }
 
 async function fieldAccessScreen(ctx) {
@@ -1074,28 +1243,29 @@ async function fieldAccessScreen(ctx) {
     },
   }) : null;
 
-  return wrap(h('div', { class: 'farmer-field-overview stack-sm' },
+  return taskWrap('farmer-task-grid farmer-task-access', h('div', { class: 'farmer-field-overview stack-sm' },
     h('h2', null, field?.name || 'Thửa ruộng'),
     field?.locality ? h('p', { class: 'small muted' }, field.locality) : null,
     Number.isSafeInteger(areaM2) && areaM2 > 0 ? h('dl', { class: 'farmer-facts' },
       fact('Diện tích', `${fmt.num(areaM2 / 10000, 2)} ha`),
       fact('Công tầm cắt', fmt.cong(areaM2 / 10000, 1296))) : null),
-    ui.card({
+    taskNode(ui.card({
       title: 'Ranh thửa trên bản đồ',
       body: h('div', { class: 'stack-sm' },
         ringPts.length >= 3 ? fieldMap({ points: ringPts, readOnly: true }).el : null,
         h('p', { class: 'small muted' }, boundarySummary), boundaryActions),
-    }),
+    }), 'farmer-task-access__map'),
+    h('div', { class: 'stack farmer-task-panel farmer-task-clear farmer-task-access__body' },
     access.soil === 'boggy' ? ui.note({ tone: 'warn', text: 'Đã khai báo đất lún. Kiểm tra lại điều kiện ruộng trước khi đặt gặt.' }) : null,
     h('div', { class: 'stack-sm' },
       ui.button({ label: 'Đặt gặt thửa này', kind: 'primary', size: 'lg', block: true, icon: 'tractor', href: fUrl('F-05', { field: id }) }),
-      ui.button({ label: 'Cập nhật đường vào và đất ruộng', kind: 'secondary', block: true, onClick: () => accessTitle.focus() })),
+      ui.button({ label: 'Cập nhật đường vào và đất ruộng', kind: 'secondary', block: true, onClick: () => { accessTitle.focus(); accessTitle.scrollIntoView({ block: 'nearest' }); } })),
     h('section', { class: 'card stack-sm' }, accessTitle,
       h('p', { class: 'small muted' }, 'Thông tin do chủ ruộng khai báo. Không thay đổi diện tích hoặc ranh thửa.'), form),
     withdrawConsent ? ui.card({ title: 'Quyền lưu tọa độ', body: h('div', { class: 'stack-sm' },
       h('p', { class: 'small muted' }, 'Rút đồng ý sẽ xóa tọa độ của tất cả thửa ruộng, không chỉ thửa này. Diện tích đã lưu vẫn giữ nguyên.'),
       withdrawConsent) }) : null,
-    back);
+    back));
 }
 
 /* ---------- F-05 Dat dich vu & F-06 Bang gia truoc khi xac nhan ---------- */
@@ -1192,8 +1362,31 @@ async function bookServiceScreen(ctx) {
   });
   const startInput = ui.input({ type: 'datetime-local', name: 'startLocal', value: startLocalVal });
   const endInput = ui.input({ type: 'datetime-local', name: 'endLocal', value: endLocalVal });
+  startInput.required = true;
+  endInput.required = true;
+  fieldSelect.required = true;
   const estimateBox = h('div', { class: 'farmer-surcharge' });
-  const errBox = h('p', { class: 'msg msg--error', role: 'alert', hidden: true });
+  const errBox = h('p', { id: 'booking-input-error', class: 'msg msg--error', role: 'alert', hidden: true });
+  let invalidInput;
+  function clearError() {
+    if (!invalidInput) return;
+    invalidInput.removeAttribute('aria-invalid');
+    invalidInput.removeAttribute('aria-errormessage');
+    invalidInput = null;
+    errBox.hidden = true;
+  }
+
+  function rejectInput(input, message) {
+    const field = input.closest('.field');
+    field.append(errBox);
+    errBox.textContent = message;
+    errBox.hidden = false;
+    invalidInput = input;
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-errormessage', errBox.id);
+    input.focus({ preventScroll: true });
+    field.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }
 
   function refreshEstimate() {
     const f = fields.find((x) => x.id === selectedFieldId);
@@ -1225,61 +1418,28 @@ async function bookServiceScreen(ctx) {
     class: 'stack farmer-booking-form card',
     novalidate: true,
     on: {
+      input(event) {
+        if (event.target === invalidInput || (invalidInput && serviceChoices.contains(event.target) && serviceChoices.contains(invalidInput))) clearError();
+      },
       submit(event) {
         event.preventDefault();
         ui.clearToasts();
-        errBox.hidden = true;
+        clearError();
         const startAt = localToUtcIso(startInput.value);
         const endAt = localToUtcIso(endInput.value);
-        if (!isUuid(selectedFieldId)) {
-          errBox.textContent = 'Chọn thửa ruộng.';
-          errBox.hidden = false;
-          return;
-        }
-        if (!isUuid(selectedServiceId)) {
-          errBox.textContent = 'Chọn dịch vụ.';
-          errBox.hidden = false;
-          return;
-        }
-        if (!startAt) {
-          errBox.textContent = 'Nhập thời điểm bắt đầu hợp lệ.';
-          errBox.hidden = false;
-          startInput.focus();
-          return;
-        }
-        if (!endAt) {
-          errBox.textContent = 'Nhập thời điểm kết thúc hợp lệ.';
-          errBox.hidden = false;
-          endInput.focus();
-          return;
-        }
+        if (!isUuid(selectedFieldId)) return rejectInput(fieldSelect, 'Chọn thửa ruộng.');
+        if (!isUuid(selectedServiceId)) return rejectInput(serviceChoices.querySelector('input'), 'Chọn dịch vụ.');
+        if (!startAt) return rejectInput(startInput, 'Nhập thời điểm bắt đầu hợp lệ.');
+        if (!endAt) return rejectInput(endInput, 'Nhập thời điểm kết thúc hợp lệ.');
         const span = Date.parse(endAt) - Date.parse(startAt);
-        if (span <= 0) {
-          errBox.textContent = 'Thời điểm kết thúc phải sau thời điểm bắt đầu.';
-          errBox.hidden = false;
-          endInput.focus();
-          return;
-        }
-        if (span > MAX_BOOKING_SPAN_MS) {
-          errBox.textContent = 'Khung thời gian tối đa 30 ngày.';
-          errBox.hidden = false;
-          endInput.focus();
-          return;
-        }
+        if (span <= 0) return rejectInput(endInput, 'Thời điểm kết thúc phải sau thời điểm bắt đầu.');
+        if (span > MAX_BOOKING_SPAN_MS) return rejectInput(endInput, 'Khung thời gian tối đa 30 ngày.');
         cropVariety = String(varietyInput.value || '').trim();
         sowDate = sowDateInput.value;
         harvestDate = harvestDateInput.value;
-        if (cropVariety.length > 80) {
-          errBox.textContent = 'Giống lúa tối đa 80 ký tự.';
-          errBox.hidden = false;
-          varietyInput.focus();
-          return;
-        }
+        if (cropVariety.length > 80) return rejectInput(varietyInput, 'Giống lúa tối đa 80 ký tự.');
         if (sowDate && harvestDate && harvestDate < sowDate) {
-          errBox.textContent = 'Ngày gặt dự kiến không thể trước ngày sạ.';
-          errBox.hidden = false;
-          harvestDateInput.focus();
-          return;
+          return rejectInput(harvestDateInput, 'Ngày gặt dự kiến không thể trước ngày sạ.');
         }
         mem.bookingDraft = {
           fieldId: selectedFieldId,
@@ -1302,22 +1462,25 @@ async function bookServiceScreen(ctx) {
       },
     },
   },
-  h('p', { class: 'farmer-kicker small muted' }, 'Bước 1/2 · Thông tin đặt gặt'),
-  ui.field({ label: 'Thửa ruộng', input: fieldSelect, required: true }),
-  fieldSelectionDetails,
-  harvestFields,
-  harvestNotice,
-  h('div', { class: 'field' },
-    h('div', { class: 'field__label' }, 'Dịch vụ (bắt buộc)'),
-    serviceChoices),
-  ui.field({ label: 'Bắt đầu dự kiến', hint: 'Theo giờ địa phương của bạn.', input: startInput, required: true }),
-  ui.field({ label: 'Kết thúc dự kiến', hint: 'Sau thời điểm bắt đầu, tối đa 30 ngày.', input: endInput, required: true }),
-  estimateBox,
-  errBox);
+  h('div', { class: 'farmer-task-panel farmer-task-book__fields stack' },
+    h('h2', { class: 'farmer-task-only' }, 'Thửa, dịch vụ và thời gian'),
+    h('p', { class: 'farmer-kicker small muted' }, 'Bước 1/2 · Thông tin đặt gặt'),
+    ui.field({ label: 'Thửa ruộng', input: fieldSelect, required: true }),
+    fieldSelectionDetails,
+    harvestFields,
+    harvestNotice,
+    h('div', { class: 'field' },
+      h('div', { class: 'field__label' }, 'Dịch vụ (bắt buộc)'),
+      serviceChoices),
+    h('div', { class: 'farmer-task-book__dates stack' },
+      ui.field({ label: 'Bắt đầu dự kiến', hint: 'Theo giờ địa phương của bạn.', input: startInput, required: true }),
+      ui.field({ label: 'Kết thúc dự kiến', hint: 'Sau thời điểm bắt đầu, tối đa 30 ngày.', input: endInput, required: true })),
+    h('div', { class: 'farmer-task-action-slot' })),
+  h('div', { class: 'farmer-task-panel stack-sm' },
+    h('h2', { class: 'farmer-task-only' }, 'Kiểm tra trước khi xem giá'), estimateBox));
 
   submitBtn.setAttribute('form', form.id);
-  ctx.setAction(ui.actionBar({ actions: [submitBtn] }));
-  return wrap(form);
+  return taskAction(ctx, taskWrap('farmer-task-book', form), form.querySelector('.farmer-task-action-slot'), submitBtn);
 }
 
 async function quoteConfirmScreen(ctx) {
@@ -1436,13 +1599,16 @@ async function quoteConfirmScreen(ctx) {
   const pendingAttempt = bookingTracker.current();
   const samePending = pendingAttempt && pendingAttempt.payload === JSON.stringify(payload) && pendingAttempt.uncertain;
 
-  ctx.setAction(ui.actionBar({ actions: [submitBtn] }));
-  return wrap(
+  const actionSlot = h('div', { class: 'farmer-task-action-slot' });
+  const root = taskWrap('farmer-task-grid farmer-task-quote',
     h('p', { class: 'farmer-kicker small muted' }, 'Bước 2/2 · Kiểm tra bảng giá trước khi gửi'),
-    amountHero('Tổng tạm tính', totalVnd, h('div', { class: 'row' },
-      h('span', { class: 'small' }, 'Chưa gồm phụ phí hoặc đặt cọc'),
-      service.dataLabel === 'synthetic' ? assumedBadge('Giá mô phỏng') : null)),
-    lines([
+    amountHero('Tổng tạm tính', totalVnd, ui.frag(
+      h('p', { class: 'small farmer-quote__context' }, `${fmt.area(field.areaM2 / 10000, mem.congM2)} · ${field.name}`),
+      h('div', { class: 'row' },
+        h('span', { class: 'small' }, 'Chưa gồm phụ phí hoặc đặt cọc'),
+        service.dataLabel === 'synthetic' ? assumedBadge('Giá mô phỏng') : null))),
+    h('div', { class: 'stack-sm farmer-task-panel farmer-task-quote__details' },
+      h('h2', { class: 'farmer-task-only' }, 'Chi tiết dự toán'), lines([
       { label: 'Thửa ruộng', sub: field.locality, value: field.name, text: true },
       { label: 'Diện tích', sub: `${fmt.num(field.areaM2, 0)} m²`, value: fmt.area(field.areaM2 / 10000, mem.congM2) },
       { label: 'Dịch vụ', sub: service.dataLabel === 'synthetic' ? 'Giá mô phỏng' : null, value: service.name, text: true },
@@ -1451,8 +1617,8 @@ async function quoteConfirmScreen(ctx) {
       crop.cropVariety ? { label: 'Giống lúa', sub: 'Thông tin tham khảo', value: crop.cropVariety, text: true } : null,
       crop.sowDate ? { label: 'Ngày sạ', value: formatDateOnly(crop.sowDate), text: true } : null,
       crop.harvestDate ? { label: 'Ngày gặt dự kiến', sub: 'Tham khảo, không đổi khung giờ dịch vụ', value: formatDateOnly(crop.harvestDate), text: true } : null,
-    ]),
-    ui.note({
+    ])),
+    h('div', { class: 'stack-sm farmer-task-panel farmer-task-quote__action' }, ui.note({
       tone: 'info',
       text: 'Đơn gửi ở trạng thái Đã gửi yêu cầu. Hệ thống chưa điều máy và chưa thu tiền. Nền tảng không giữ tiền.',
     }),
@@ -1461,12 +1627,14 @@ async function quoteConfirmScreen(ctx) {
       text: 'Lần gửi trước với nội dung này chưa rõ kết quả. Bấm lại sẽ gửi kèm đúng khóa chống trùng cũ.',
     }) : null,
     feedbackBox,
+    actionSlot,
     h('div', { class: 'stack-sm' },
       ui.button({ label: 'Sửa thông tin đặt dịch vụ', kind: 'secondary', block: true, href: fUrl('F-05', {
         field: field.id, service: service.id, start: payload.startAt, end: payload.endAt,
         crop: crop.cropVariety, sow: crop.sowDate, harvest: crop.harvestDate,
-      }) })),
+      }) }))),
   );
+  return taskAction(ctx, root, actionSlot, submitBtn);
 }
 
 /* ---------- F-07 Danh sach don va Chi tiet don ---------- */
@@ -1506,7 +1674,7 @@ async function bookingsListScreen(ctx) {
     }));
   }
 
-  return wrap(h('p', { class: 'small muted' }, 'Chọn một đơn để xem tiến trình, ủy quyền HTX, xác nhận ruộng hoặc nghiệm thu.'), bookingRows(items, true));
+  return taskWrap('farmer-task-orders', h('p', { class: 'small muted' }, 'Chọn một đơn để xem tiến trình, ủy quyền HTX, xác nhận ruộng hoặc nghiệm thu.'), bookingRows(items, true));
 }
 
 async function bookingDetailScreen(ctx) {
@@ -1694,11 +1862,11 @@ async function bookingDetailScreen(ctx) {
 
   const progress = ui.stepper(stepKey(booking, details));
   progress.classList.add('farmer-order-progress');
-  return wrap(
+  return taskWrap('farmer-task-grid farmer-task-order',
     orderHead(booking),
     progress,
     step ? nextBlock(ctx, step) : null,
-    ui.card({
+    taskNode(ui.card({
       title: 'Thông tin đơn',
       body: ui.kv([
         ['Thửa ruộng', `${booking.field?.name || ''} (${formatAreaM2(booking.field?.areaM2)})`],
@@ -1713,7 +1881,7 @@ async function bookingDetailScreen(ctx) {
         ['Tạo đơn lúc', formatIso(booking.createdAt)],
         assignedCoordName ? ['HTX được ủy quyền', assignedCoordName] : null,
       ]),
-    }),
+    }), 'farmer-task-order__details'),
     coordinatorCard,
     readinessOverviewCard,
     actionItems.length ? ui.section('Thao tác theo đơn', ui.list(actionItems)) : null,
@@ -1851,7 +2019,7 @@ async function readinessScreen(ctx) {
   });
   if (ctx.stale()) return h('div');
 
-  return wrap(
+  return taskWrap('farmer-task-grid farmer-task-ready',
     orderHead(booking),
     ui.card({
       title: 'Khai báo sẵn sàng của chủ ruộng',
@@ -1873,9 +2041,8 @@ async function readinessScreen(ctx) {
           })
           : null),
     }),
-    htxCard,
-    inspectionEvCard,
-    ui.button({ label: 'Quay lại chi tiết đơn', kind: 'secondary', block: true, href: fUrl('F-07', { id }), icon: 'arrow-left' }),
+    h('div', { class: 'stack farmer-task-panel farmer-task-clear' }, htxCard, inspectionEvCard,
+      ui.button({ label: 'Quay lại chi tiết đơn', kind: 'secondary', block: true, href: fUrl('F-07', { id }), icon: 'arrow-left' })),
   );
 }
 
@@ -1901,16 +2068,18 @@ async function acceptanceScreen(ctx) {
   });
   if (ctx.stale()) return h('div');
 
-  return wrap(
+  return taskWrap('farmer-acceptance farmer-task-grid',
     orderHead(booking),
-    blocked ? ui.banner({
+    blocked ? taskNode(ui.banner({
       tone: 'warn',
       title: 'Đơn đang có khiếu nại',
       text: 'Bạn chỉ xem được số liệu nghiệm thu, chưa thể đồng ý cho đến khi khiếu nại được giải quyết.',
       action: ui.button({ label: 'Xem khiếu nại', size: 'sm', href: fUrl('F-13') }),
-    }) : null,
+    }), 'farmer-task-wide') : null,
     acceptance
       ? [
+        h('div', { class: 'stack-sm farmer-task-panel' },
+        h('h2', { class: 'farmer-task-only' }, 'Đối chiếu số đo và giá trị'),
         h('dl', { class: 'farmer-facts' },
           fact('Diện tích đặt', formatAreaM2(booking.field?.areaM2)),
           fact('Diện tích đề nghị nghiệm thu', formatAreaM2(acceptance.areaM2))),
@@ -1924,6 +2093,10 @@ async function acceptanceScreen(ctx) {
           },
           { label: 'Ghi chú', value: acceptance.note || 'Không có', text: true },
           { label: 'Đề nghị lúc', value: formatIso(acceptance.proposedAt), text: true },
+        ])),
+        h('div', { class: 'stack-sm farmer-task-panel' },
+        h('h2', { class: 'farmer-task-only' }, 'Xác nhận của hai bên'),
+        lines([
           { label: 'Chủ ruộng', value: acceptance.consents?.owner ? 'Đã đồng ý' : 'Chưa đồng ý', text: true },
           { label: 'Chủ máy', value: acceptance.consents?.provider ? 'Đã đồng ý' : 'Chưa đồng ý', text: true },
           { label: 'Trạng thái chung', value: acceptance.agreed ? 'Hai bên đã đồng ý' : 'Chờ đủ hai bên', text: true },
@@ -1948,15 +2121,15 @@ async function acceptanceScreen(ctx) {
           block: true,
           icon: 'hand-coins',
           href: fUrl('F-12', { id }),
-        }) : null,
+        }) : null),
       ]
-      : ui.empty({
+      : taskNode(ui.empty({
         icon: 'signature',
         title: 'Chưa có đề nghị nghiệm thu',
         text: 'Sau khi thợ lái hoàn thành ca máy, chủ máy sẽ gửi số đo và số tiền để bạn kiểm tra.',
-      }),
-    acceptanceEvCard,
-    h('div', { class: 'btn-row' },
+      }), 'farmer-task-wide'),
+    acceptanceEvCard ? taskNode(acceptanceEvCard, 'farmer-task-wide') : null,
+    h('div', { class: 'btn-row farmer-task-wide' },
       ui.button({ label: 'Chi tiết đơn', kind: 'secondary', href: fUrl('F-07', { id }), icon: 'arrow-left' }),
       ui.button({ label: 'Mở khiếu nại', kind: 'secondary', href: fUrl('F-13', { booking: id }), icon: 'warning' })),
   );
@@ -2051,8 +2224,10 @@ async function settlementScreen(ctx) {
     });
   }
 
-  return wrap(
+  return taskWrap('farmer-settlement farmer-task-grid',
     orderHead(booking),
+    h('div', { class: 'stack-sm farmer-task-panel' },
+    h('h2', { class: 'farmer-task-only' }, 'Số tiền và xác nhận'),
     summary ? amountHero('Còn lại chưa xác nhận', summary.outstandingVnd,
       booking.service?.dataLabel === 'synthetic' ? assumedBadge('Giá mô phỏng') : null) : null,
     ui.note({
@@ -2082,8 +2257,9 @@ async function settlementScreen(ctx) {
         text: acceptance ? 'Hai bên cần đồng ý cùng phiên bản nghiệm thu trước khi ghi báo thanh toán.' : 'Chờ nghiệm thu trước khi ghi báo thanh toán.',
         action: ui.button({ label: 'Xem nghiệm thu', kind: 'primary', href: fUrl('F-11', { id }) }),
       }),
+    ),
     reportSection,
-    ui.section('Lịch sử ghi báo thanh toán', payments.length
+    taskNode(ui.section('Lịch sử ghi báo thanh toán', payments.length
       ? ui.list(payments.map((p) => ui.listItem({
         title: formatVnd(p.amountVnd),
         meta: p.status === 'CONFIRMED'
@@ -2092,8 +2268,8 @@ async function settlementScreen(ctx) {
         right: ui.badge(p.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Chờ xác nhận', p.status === 'CONFIRMED' ? 'ok' : 'idle'),
         icon: 'receipt',
       })))
-      : h('p', { class: 'muted' }, 'Chưa có khoản ghi báo nào.')),
-    h('div', { class: 'btn-row' },
+      : h('p', { class: 'muted' }, 'Chưa có khoản ghi báo nào.')), 'farmer-task-wide'),
+    h('div', { class: 'btn-row farmer-task-wide' },
       ui.button({ label: 'Xem nghiệm thu', kind: 'secondary', href: fUrl('F-11', { id }), icon: 'signature' }),
       ui.button({ label: 'Chi tiết đơn', kind: 'secondary', href: fUrl('F-07', { id }), icon: 'arrow-left' })),
   );
@@ -2417,18 +2593,26 @@ async function disputesScreen(ctx) {
     }));
   }
 
-  return wrap(
+  const heading = 'Khiếu nại của tôi';
+  const columns = ['Vụ việc', 'Đơn liên quan', 'Cấp hòa giải', 'Trạng thái', 'Thao tác'];
+  return taskWrap('farmer-task-disputes',
     h('p', { class: 'small muted' }, 'Danh sách các vụ việc bạn là bên khiếu nại hoặc bên bị khiếu nại.'),
-    ui.list(items.map((d) => {
-      const level = MEDIATION_LEVEL_BADGE[d.mediationLevel] || MEDIATION_LEVEL_BADGE.HTX;
-      return ui.listItem({
-        title: DISPUTE_REASONS[d.reason] || d.reason,
-        meta: `Mở lúc ${formatIso(d.createdAt)} · ${MEDIATION_LEVEL_LABELS[d.mediationLevel] || level[0]}`,
-        right: ui.badge(DISPUTE_STATUS_LABELS[d.status] || d.status, d.status === 'OPEN' ? 'warn' : 'outline'),
-        href: fUrl('F-13', { id: d.id }),
-        icon: 'warning',
-      });
-    })),
+    h('section', { class: 'farmer-task-panel stack-sm' },
+      h('h2', { class: 'farmer-task-only' }, heading),
+      h('table', { class: 'farmer-disputes-table', 'aria-label': heading },
+        h('thead', null, h('tr', null, columns.map((label) => h('th', { scope: 'col' }, label)))),
+        h('tbody', null, items.map((d) => {
+          const level = MEDIATION_LEVEL_LABELS[d.mediationLevel] || MEDIATION_LEVEL_BADGE.HTX[0];
+          const reason = DISPUTE_REASONS[d.reason] || d.reason;
+          const order = d.bookingId ? `#${d.bookingId.slice(0, 8)}` : 'Chưa có';
+          return h('tr', null,
+            h('th', { scope: 'row' }, h('strong', null, reason), h('p', { class: 'small muted' }, `Mở lúc ${formatIso(d.createdAt)}`)),
+            h('td', { class: 'farmer-task-only mono' }, order),
+            h('td', { class: 'farmer-disputes-table__level' }, level),
+            h('td', null, ui.badge(DISPUTE_STATUS_LABELS[d.status] || d.status, d.status === 'OPEN' ? 'warn' : 'outline')),
+            h('td', null, ui.button({ label: 'Xem vụ việc', ariaLabel: `Xem vụ việc: ${reason}, ${order}`, kind: 'secondary', href: fUrl('F-13', { id: d.id }) })));
+        })))),
+    h('div', { class: 'farmer-task-only' }, ui.button({ label: 'Xem danh sách đơn', kind: 'secondary', href: fUrl('F-07') })),
   );
 }
 
@@ -2484,20 +2668,12 @@ async function mediationResultScreen(ctx) {
         ? 'Quản trị viên hòa giải'
         : 'Hòa giải viên HTX');
 
-  return wrap(
+  return taskWrap('farmer-mediation',
     ui.banner({
       tone: dispute.status === 'RESOLVED' ? 'success' : 'warn',
       title: DISPUTE_STATUS_LABELS[dispute.status] || dispute.status,
       text: DISPUTE_FREEZE_NOTES[dispute.status] || '',
     }),
-    mediationStatusCard(dispute, escalations),
-    closure.closedAt ? ui.card({
-      title: 'Kết thúc vụ việc',
-      body: ui.kv([
-        ['Đóng lúc', formatIso(closure.closedAt)],
-        ['Lý do đóng', closure.closureReason || 'Không ghi nhận'],
-      ]),
-    }) : null,
     ui.note({
       tone: 'info',
       text: dispute.mediationLevel === 'ADMIN'
@@ -2512,12 +2688,15 @@ async function mediationResultScreen(ctx) {
         const canConsent = isLatest && dispute.status === 'OPEN' && isParty && !staleMediator && !signed;
         const consentRows = partyConsentRows(dispute, p);
 
-        return ui.card({
-          title: `Phiên bản ${p.version}`,
-          subtitle: `Đề xuất lúc ${formatIso(p.createdAt)}`,
-          actions: ui.badge(isLatest ? 'Mới nhất' : 'Đã thay thế', isLatest ? 'info' : 'outline'),
-          body: h('div', { class: 'stack-sm' },
-            h('p', null, p.text),
+        return h('div', { class: `stack-sm${isLatest ? ' farmer-task-grid farmer-proposal' : ''}` },
+          ui.card({
+            title: `Phiên bản ${p.version}`,
+            subtitle: `Đề xuất lúc ${formatIso(p.createdAt)}`,
+            actions: ui.badge(isLatest ? 'Mới nhất' : 'Đã thay thế', isLatest ? 'info' : 'outline'),
+            body: h('div', { class: 'stack-sm farmer-proposal-copy' }, h('p', null, p.text)),
+          }),
+          h('div', { class: 'stack-sm farmer-task-panel farmer-proposal-consent' },
+            h('h3', { class: 'farmer-task-only' }, 'Đồng ý của từng bên'),
             ui.kv(consentRows.map((row) => [
               row.actorId === ctx.user.id ? `${row.label} (Bạn)` : row.label,
               row.done
@@ -2535,10 +2714,20 @@ async function mediationResultScreen(ctx) {
             isLatest && signed && !staleMediator
               ? ui.note({ tone: 'success', text: `Bạn đã đồng ý đúng phiên bản ${p.version}.` })
               : null,
-            canConsent ? consentActionButton(ctx, id, p.version) : null),
-        });
+            canConsent ? consentActionButton(ctx, id, p.version) : null));
       })
       : h('p', { class: 'muted' }, 'Chưa có phương án hòa giải nào.')),
+    h('div', { class: 'btn-row' },
+      ui.button({ label: 'Xem chi tiết khiếu nại', kind: 'secondary', href: fUrl('F-13', { id }), icon: 'arrow-left' }),
+      ui.button({ label: 'Mở đơn liên quan', kind: 'secondary', href: fUrl('F-07', { id: dispute.bookingId }) })),
+    mediationStatusCard(dispute, escalations),
+    closure.closedAt ? ui.card({
+      title: 'Kết thúc vụ việc',
+      body: ui.kv([
+        ['Đóng lúc', formatIso(closure.closedAt)],
+        ['Lý do đóng', closure.closureReason || 'Không ghi nhận'],
+      ]),
+    }) : null,
     escalationRequestCard(ctx, dispute),
     remedyEvents.length ? ui.section('Nhật ký hòa giải', ui.timeline(remedyEvents.map((ev, idx) => ({
       title: `${PROPOSAL_EVENT_LABELS[ev.event_type] || ev.event_type}${ev.version ? ` (phiên bản ${ev.version})` : ''}`,
@@ -2546,9 +2735,6 @@ async function mediationResultScreen(ctx) {
       done: idx < remedyEvents.length - 1,
       now: idx === remedyEvents.length - 1,
     })))) : null,
-    h('div', { class: 'btn-row' },
-      ui.button({ label: 'Xem chi tiết khiếu nại', kind: 'secondary', href: fUrl('F-13', { id }), icon: 'arrow-left' }),
-      ui.button({ label: 'Mở đơn liên quan', kind: 'secondary', href: fUrl('F-07', { id: dispute.bookingId }) })),
   );
 }
 
@@ -2630,44 +2816,47 @@ async function postponementScreen(ctx) {
     },
   }) : null;
 
-  return wrap(
-    ui.card({
+  return taskWrap('farmer-postponement farmer-task-grid',
+    taskNode(ui.card({
       title: 'Khung giờ gói việc hiện tại',
       subtitle: PACKAGE_STATUS_LABELS[pkg.status] || pkg.status,
       body: ui.kv([
         ['Bắt đầu hiện tại', formatIso(pkg.startAt)],
         ['Kết thúc hiện tại', formatIso(pkg.endAt)],
       ]),
-    }),
-    ui.note({
+    }), 'farmer-task-wide'),
+    taskNode(ui.note({
       tone: 'info',
       text: 'Dời lịch áp dụng cho toàn bộ gói việc trước khi ca máy bắt đầu. Lịch mới chỉ có hiệu lực khi tất cả chủ ruộng trong gói và chủ máy cùng đồng ý đúng phiên bản.',
-    }),
-    latest
-      ? ui.card({
+    }), 'farmer-task-wide'),
+    latest ? [
+      ui.card({
         title: `Đề xuất phiên bản ${latest.version}`,
-        subtitle: latest.appliedAt ? `Đã áp dụng lúc ${formatIso(latest.appliedAt)}` : `Đã đồng ý: ${latest.consentedCount}/${latest.requiredCount} bên`,
         body: h('div', { class: 'stack-sm' },
           h('dl', { class: 'farmer-facts' },
             fact('Khung giờ cũ', formatWindow(latest.oldStartAt, latest.oldEndAt)),
             fact('Khung giờ đề xuất', formatWindow(latest.startAt, latest.endAt))),
-          ui.kv([
-            ['Lý do', latest.reason],
-            ['Trạng thái của bạn', latest.ownConsented ? 'Đã đồng ý' : 'Chưa đồng ý'],
-          ]),
-          consentAction),
-      })
-      : ui.empty({
-        icon: 'calendar-plus',
-        title: 'Chưa có đề xuất dời lịch',
-        text: 'Khung giờ hiện tại của gói vẫn giữ nguyên.',
+          ui.kv([['Lý do', latest.reason]])),
       }),
-    history.length > 1 ? ui.section('Các phiên bản trước', ui.list(history.slice(1).map((item) => ui.listItem({
+      h('div', { class: 'stack-sm farmer-task-panel' },
+        h('h2', { class: 'farmer-task-only' }, 'Đồng ý dời lịch'),
+        h('p', null, `Đã đồng ý: ${latest.consentedCount}/${latest.requiredCount} bên`),
+        ui.kv([
+          ['Phiên bản', `v${latest.version}`],
+          latest.appliedAt ? ['Đã áp dụng lúc', formatIso(latest.appliedAt)] : null,
+          ['Trạng thái của bạn', latest.ownConsented ? 'Đã đồng ý' : 'Chưa đồng ý'],
+        ]), consentAction),
+    ] : taskNode(ui.empty({
+      icon: 'calendar-plus',
+      title: 'Chưa có đề xuất dời lịch',
+      text: 'Khung giờ hiện tại của gói vẫn giữ nguyên.',
+    }), 'farmer-task-wide'),
+    history.length > 1 ? taskNode(ui.section('Các phiên bản trước', ui.list(history.slice(1).map((item) => ui.listItem({
       title: `Phiên bản ${item.version}: ${formatWindow(item.startAt, item.endAt)}`,
       meta: `${item.reason} · ${item.consentedCount}/${item.requiredCount} bên đồng ý`,
       icon: 'clock',
-    })))) : null,
-    bookingId ? ui.button({ label: 'Quay lại chi tiết đơn', kind: 'secondary', block: true, href: fUrl('F-07', { id: bookingId }), icon: 'arrow-left' }) : null,
+    })))), 'farmer-task-wide') : null,
+    bookingId ? taskNode(ui.button({ label: 'Quay lại chi tiết đơn', kind: 'secondary', block: true, href: fUrl('F-07', { id: bookingId }), icon: 'arrow-left' }), 'farmer-task-wide farmer-task-back') : null,
   );
 }
 

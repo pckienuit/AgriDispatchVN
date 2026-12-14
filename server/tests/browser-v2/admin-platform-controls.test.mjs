@@ -24,6 +24,10 @@ const NAME = 'Thử quản trị A-04';
 const SAVE_NOTE = `Thử nghiệm bán kính gom cụm ${randomBytes(4).toString('hex')}`;
 const INVALID_JSON_NOTE = 'Thử JSON lỗi';
 const VALIDATION_TEXT = 'Thông tin chưa hợp lệ. Vui lòng kiểm tra lại.';
+const PARAMS_PATH = '/api/admin/platform-parameters';
+const VALUES = 'textarea[name=values]';
+const NOTE = 'textarea[name=note]';
+const SAVE = '.admin-settings form button[type=submit]';
 const COMPLIANCE_BANNER = 'Không phải chứng nhận pháp lý';
 const FEE_LABEL = 'Không phải mức phí thực thu.';
 const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
@@ -31,6 +35,9 @@ const pool = createPool(db.url);
 const servers = [];
 const pageErrors = [];
 const consoleErrors = [];
+const networkErrors = [];
+const parameterPuts = [];
+const rejectedPuts = [];
 const checks = [];
 let browser;
 let origin;
@@ -79,6 +86,19 @@ async function adminSession(width) {
     await browser.close();
   }
   browser = await open({ width, height: width < 760 ? 844 : 900, mobile: width < 760 });
+  browser.on('Network.requestWillBeSent', ({ request, requestId }) => {
+    if (request.method === 'PUT' && request.url === origin + PARAMS_PATH) parameterPuts.push({ requestId });
+  });
+  browser.on('Network.responseReceived', ({ requestId, response }) => {
+    const put = parameterPuts.find((row) => row.requestId === requestId);
+    if (put) Object.assign(put, { url: response.url, status: response.status });
+  });
+  browser.on('Log.entryAdded', ({ entry }) => {
+    if (entry.level === 'error' && entry.source === 'network') networkErrors.push(entry);
+  });
+  await browser.send('Network.enable');
+  await browser.send('Page.bringToFront');
+  await browser.send('Emulation.setFocusEmulationEnabled', { enabled: true });
   await browser.go(`${origin}/v2/`);
   await browser.waitFor(`location.hash.startsWith('#/chung/C-01')`);
   await browser.waitFor('!!document.querySelector("input[name=email]")');
@@ -89,8 +109,88 @@ async function adminSession(width) {
   return browser;
 }
 
-const submitFormOf = (selector) => browser.ev(`document.querySelector(${JSON.stringify(selector)}).form.requestSubmit()`);
-const fillValues = (text) => browser.ev(`(()=>{const t=document.querySelector('textarea[name=values]');t.value=${JSON.stringify(text)};t.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+async function submitParams() {
+  await browser.ev(`document.querySelector('${SAVE}').focus()`);
+  const key = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+  await browser.send('Input.dispatchKeyEvent', { ...key, type: 'keyDown', text: '\r' });
+  await browser.send('Input.dispatchKeyEvent', { ...key, type: 'keyUp' });
+}
+
+async function assertLocalDraftError(selector, expected, draft, reason) {
+  const before = parameterPuts.length;
+  await submitParams();
+  await browser.waitText(expected);
+  const state = await browser.ev(`(() => {
+    const field = document.querySelector(${JSON.stringify(selector)});
+    const error = field.getAttribute('aria-describedby')?.split(' ')
+      .map((id) => document.getElementById(id)).find((el) => el?.matches('[role=alert]:not([hidden])'));
+    return { focused: document.activeElement === field, invalid: field.getAttribute('aria-invalid'),
+      visible: field.checkVisibility(), error: error?.innerText, draft: document.querySelector('${VALUES}').value,
+      reason: document.querySelector('${NOTE}').value };
+  })()`);
+  assert.equal(state.focused, true);
+  assert.equal(state.visible, true);
+  assert.equal(state.invalid, 'true');
+  assert.ok(state.error?.includes(expected), 'field does not describe its error');
+  assert.equal(state.draft, draft, 'JSON draft changed after local rejection');
+  assert.equal(state.reason, reason, 'reason changed after local rejection');
+  assert.equal(parameterPuts.length, before, 'invalid draft sent a PUT');
+}
+
+async function assertServerRejects(invalidBody) {
+  // Start from a valid UI draft; change only the wire body, leaving client validation intact.
+  const draft = DEFAULT_VALUES_JSON;
+  const reason = INVALID_JSON_NOTE;
+  await browser.fill(VALUES, draft);
+  await browser.fill(NOTE, reason);
+  const before = parameterPuts.length;
+  let continued;
+  let originalBody;
+  browser.on('Fetch.requestPaused', ({ requestId, request }) => {
+    if (request.method === 'PUT' && request.url === origin + PARAMS_PATH) {
+      originalBody = request.postData;
+      continued = browser.send('Fetch.continueRequest', {
+        requestId, postData: Buffer.from(JSON.stringify(invalidBody)).toString('base64'),
+      });
+    } else {
+      void browser.send('Fetch.continueRequest', { requestId });
+    }
+  });
+  const enabled = await browser.send('Fetch.enable', { patterns: [{ urlPattern: origin + PARAMS_PATH }] });
+  assert.equal(enabled.error, undefined);
+  try {
+    await submitParams();
+    await browser.waitFor(`document.querySelector('.admin-settings form .msg--error:not([hidden])')?.innerText === ${JSON.stringify(VALIDATION_TEXT)}`);
+    assert.ok(continued, 'did not send the intercepted PUT');
+    assert.equal((await continued).error, undefined);
+    assert.deepEqual(JSON.parse(originalBody), { values: JSON.parse(draft), note: reason });
+    assert.equal(parameterPuts.length, before + 1, 'expected exactly one PUT');
+    const put = parameterPuts.at(-1);
+    assert.equal(put.url, origin + PARAMS_PATH);
+    assert.equal(put.status, 400);
+    const { result } = await browser.send('Network.getResponseBody', { requestId: put.requestId });
+    assert.equal(JSON.parse(result.body).error.code, 'VALIDATION_FAILED');
+    rejectedPuts.push(put.requestId);
+    assert.equal(await browser.ev(`document.activeElement.matches('.admin-settings form .msg--error')`), true);
+    assert.equal(await browser.ev(`document.querySelector('${VALUES}').value`), draft);
+    assert.equal(await browser.ev(`document.querySelector('${NOTE}').value`), reason);
+  } finally {
+    await browser.send('Fetch.disable');
+  }
+}
+
+async function assertParameterEventCell() {
+  const event = await browser.ev(`(() => {
+    const row = [...document.querySelectorAll('tbody tr')].find((r) => r.textContent.includes('PARAMETERS_CHANGED'));
+    const cell = row?.querySelector('td[data-label="Sự kiện"]');
+    const label = cell?.querySelector('.admin-log-label');
+    const code = cell?.querySelector('.admin-log-code');
+    return { label: label?.checkVisibility() ? label.innerText.trim() : null,
+      code: code?.checkVisibility() ? code.innerText.trim() : null };
+  })()`);
+  assert.equal(event.code, 'PARAMETERS_CHANGED');
+  assert.equal(event.label, 'Đã lưu phiên bản tham số giả định');
+}
 // Subtitle text of the card whose title is "Phiên bản N" (the effective version card).
 const effectiveSubtitle = (version) => browser.ev(`(()=>{const h=[...document.querySelectorAll('h2')].find(x=>x.textContent.trim()===${JSON.stringify(`Phiên bản ${version}`)});return h&&h.parentElement.querySelector('p')?h.parentElement.querySelector('p').textContent.trim():null;})()`);
 const pageText = () => browser.ev('document.body.innerText');
@@ -133,28 +233,39 @@ try {
     assert.ok((await pageText()).includes(FEE_LABEL), 'fee disclaimer missing');
   });
 
-  await check('A-04 rejects malformed JSON without version or event', async () => {
-    await fillValues('{"radiusM": 1600');
-    await browser.fill('textarea[name=note]', INVALID_JSON_NOTE);
-    await submitFormOf('textarea[name=values]');
-    await browser.waitText('JSON chưa hợp lệ.');
+  await check('A-04 blocks malformed JSON locally without PUT, version or event', async () => {
+    const draft = '{"radiusM": 1600';
+    await browser.fill(VALUES, draft);
+    await browser.fill(NOTE, INVALID_JSON_NOTE);
+    await assertLocalDraftError(VALUES, 'JSON chưa hợp lệ.', draft, INVALID_JSON_NOTE);
     assert.equal((await dbVersions()).length, 0, 'version written on malformed JSON');
     assert.equal((await dbEvents()).length, 0, 'event written on malformed JSON');
   });
 
-  await check('A-04 rejects unknown key with server VALIDATION_FAILED, no version or event', async () => {
-    await fillValues('{"mystery": 1}');
-    await submitFormOf('textarea[name=values]');
-    await browser.waitText(VALIDATION_TEXT);
+  await check('A-04 blocks unknown key locally without PUT, version or event', async () => {
+    const draft = '{"mystery": 1}';
+    await browser.fill(VALUES, draft);
+    await assertLocalDraftError(VALUES, 'Khóa JSON không được hỗ trợ: mystery.', draft, INVALID_JSON_NOTE);
     assert.equal((await dbVersions()).length, 0, 'version written on unknown key');
     assert.equal((await dbEvents()).length, 0, 'event written on unknown key');
   });
 
-  await check('A-04 rejects empty reason with server VALIDATION_FAILED, no version or event', async () => {
-    await fillValues(DEFAULT_VALUES_JSON);
-    await browser.fill('textarea[name=note]', '');
-    await submitFormOf('textarea[name=note]');
-    await browser.waitText(VALIDATION_TEXT);
+  await check('A-04 blocks empty reason locally without PUT, version or event', async () => {
+    await browser.fill(VALUES, DEFAULT_VALUES_JSON);
+    await browser.fill(NOTE, '');
+    await assertLocalDraftError(NOTE, 'Nhập lý do thay đổi.', DEFAULT_VALUES_JSON, '');
+    assert.equal((await dbVersions()).length, 0, 'version written with empty reason');
+    assert.equal((await dbEvents()).length, 0, 'event written with empty reason');
+  });
+
+  await check('A-04 server rejects unknown key with 400 VALIDATION_FAILED, no version or event', async () => {
+    await assertServerRejects({ values: { mystery: 1 }, note: INVALID_JSON_NOTE });
+    assert.equal((await dbVersions()).length, 0, 'version written on unknown key');
+    assert.equal((await dbEvents()).length, 0, 'event written on unknown key');
+  });
+
+  await check('A-04 server rejects empty reason with 400 VALIDATION_FAILED, no version or event', async () => {
+    await assertServerRejects({ values: JSON.parse(DEFAULT_VALUES_JSON), note: '' });
     assert.equal((await dbVersions()).length, 0, 'version written with empty reason');
     assert.equal((await dbEvents()).length, 0, 'event written with empty reason');
   });
@@ -163,7 +274,7 @@ try {
   await check('A-04 saves supported assumption with unique reason', async () => {
     await browser.ev(`(()=>{const t=document.querySelector('textarea[name=values]');const o=JSON.parse(t.value);o.radiusM=1600;t.value=JSON.stringify(o,null,2);t.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await browser.fill('textarea[name=note]', SAVE_NOTE);
-    await submitFormOf('textarea[name=note]');
+    await submitParams();
     await browser.waitText('Đã lưu phiên bản tham số.');
     await browser.waitText('Phiên bản 1');
     const rows = await dbVersions();
@@ -219,10 +330,7 @@ try {
   // A-05 at 1440: observational log of the PARAMETERS_CHANGED event.
   await browser.hash('#/quan-tri/A-05');
   await browser.waitText(COMPLIANCE_BANNER);
-  await check('A-05 PARAMETERS_CHANGED row shows event name in Sự kiện column', async () => {
-    const cell = await browser.ev(`(()=>{const tr=[...document.querySelectorAll('tbody tr')].find(r=>r.textContent.includes('PARAMETERS_CHANGED'));if(!tr)return null;const td=tr.querySelector('td[data-label="Sự kiện"]');return td?td.textContent.trim():'NO_COLUMN';})()`);
-    assert.equal(cell, 'PARAMETERS_CHANGED', `Sự kiện cell was ${JSON.stringify(cell)}`);
-  });
+  await check('A-05 Sự kiện column shows readable label and exact PARAMETERS_CHANGED code', assertParameterEventCell);
   await check('A-05 API log has PARAMETERS_CHANGED with matching version and non-certification flag', async () => {
     const res = await api('GET', '/api/admin/compliance-status', { token: ADMIN_TOKEN });
     assert.equal(res.status, 200);
@@ -259,8 +367,7 @@ try {
   await browser.hash('#/quan-tri/A-05');
   await browser.waitText(COMPLIANCE_BANNER);
   await check('A-05 390 px: event row and no write controls', async () => {
-    const cell = await browser.ev(`(()=>{const tr=[...document.querySelectorAll('tbody tr')].find(r=>r.textContent.includes('PARAMETERS_CHANGED'));const td=tr&&tr.querySelector('td[data-label="Sự kiện"]');return td?td.textContent.trim():null;})()`);
-    assert.equal(cell, 'PARAMETERS_CHANGED', `Sự kiện cell was ${JSON.stringify(cell)}`);
+    await assertParameterEventCell();
     assert.equal(await controlCount(), 0, 'write control present on A-05 at 390');
   });
   const layout390 = await browser.layout();
@@ -271,13 +378,21 @@ try {
 
   pageErrors.push(...browser.errors);
   consoleErrors.push(...browser.consoleErrors);
-  // Only the two deliberately rejected PUTs (unknown key, empty reason) may log a 400, and only from the parameters endpoint.
-  const expected400 = consoleErrors.filter((e) => /status of 400 \(Bad Request\) \S*\/api\/admin\/platform-parameters$/.test(e));
-  const unexpected = consoleErrors.filter((e) => !expected400.includes(e));
   await check('no uncaught page errors; only deliberate 400s from parameters PUT', async () => {
     assert.deepEqual(pageErrors, [], `uncaught page errors: ${pageErrors.join(' | ')}`);
-    assert.deepEqual(unexpected, [], `unexpected console errors: ${unexpected.join(' | ')}`);
-    assert.equal(expected400.length, 2, `expected 2 deliberate 400s, got ${expected400.length}`);
+    assert.deepEqual(parameterPuts.map(({ status }) => status), [400, 400, 201], 'unexpected parameters PUTs');
+    assert.equal(rejectedPuts.length, 2);
+    // Match genuine network log entries by request ID before subtracting them from the CDP helper's merged logs.
+    for (const requestId of rejectedPuts) {
+      assert.ok(requestId, 'rejected PUT has no request ID');
+      const entries = networkErrors.filter((entry) => entry.networkRequestId === requestId && entry.url === origin + PARAMS_PATH);
+      assert.equal(entries.length, 1, 'expected one correlated network error per rejected PUT');
+      assert.match(entries[0].text, /status of 400 \(Bad Request\)/);
+      const index = consoleErrors.indexOf(`${entries[0].text} ${entries[0].url}`.slice(0, 300));
+      assert.notEqual(index, -1, 'correlated network error missing from CDP console log');
+      consoleErrors.splice(index, 1);
+    }
+    assert.deepEqual(consoleErrors, [], `unexpected console errors: ${consoleErrors.join(' | ')}`);
   });
 } finally {
   try {

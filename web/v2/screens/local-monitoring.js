@@ -72,21 +72,27 @@ function telemetryMetrics(telemetry, scope) {
   if (!metrics || !telemetry.simulation?.simulated || telemetry.simulation.realDeviceTelemetry !== false || telemetry.simulation.measuredCoordinatesAvailable !== false) {
     throw new Error('Máy chủ trả về dữ liệu telemetry không đúng định dạng mô phỏng.');
   }
-  const pct = Math.round(Number(metrics.progressRatioSimulated) * 100);
-  if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new Error('Tiến độ mô phỏng không hợp lệ.');
-  return h('div', { class: 'stack-sm' },
+  const ratio = metrics.progressRatioSimulated;
+  if (!Number.isFinite(ratio) || ratio < 0 || ratio > 1) throw new Error('Tiến độ mô phỏng không hợp lệ.');
+  const pct = Math.round(ratio * 100);
+  const display = (value, unit, format = String) => Number.isFinite(value) ? `${format(value)}${unit}` : 'Chưa có dữ liệu';
+  const timestamp = Date.parse(telemetry.serverTime);
+  return h('div', { class: 'stack-sm monitoring-readout' },
     ui.note({ tone: 'warn', text: 'Dữ liệu do máy chủ mô phỏng. Không phải GPS thật hoặc dữ liệu cảm biến.' }),
     ui.summaryLine([
       ['Trạng thái', PHASE_LABEL[telemetry.phase] || 'Chưa rõ'],
-      ['Tốc độ mô phỏng', `${metrics.speedKmh} km/h`],
-      ['Vòng quay mô phỏng', `${metrics.cutterBarRpm} vòng/phút`],
-      ['Nhiên liệu mô phỏng', `${metrics.fuelPercentSimulated}%`],
-      ['Diện tích mô phỏng', `${ui.fmt.num(metrics.simulatedWorkedAreaM2)} m²`],
+      ['Tốc độ mô phỏng', display(metrics.speedKmh, ' km/h')],
+      ['Vòng quay mô phỏng', display(metrics.cutterBarRpm, ' vòng/phút', ui.fmt.num)],
+      ['Nhiên liệu mô phỏng', display(metrics.fuelPercentSimulated, '%')],
+      ['Diện tích mô phỏng', display(metrics.simulatedWorkedAreaM2, ' m²', ui.fmt.num)],
     ]),
-    scope === 'shift' && metrics.actualCompletedAreaM2 !== null
-      ? ui.kv([['Diện tích báo khi kết thúc ca', `${ui.fmt.num(metrics.actualCompletedAreaM2)} m²`]]) : null,
-    ui.progress(pct, 'Tiến độ mô phỏng'),
-    h('p', { class: 'small muted' }, `Tiến độ mô phỏng ${pct}%. Giờ máy chủ: ${ui.fmt.dateTime(Date.parse(telemetry.serverTime))}.`));
+    scope === 'shift' && Number.isFinite(metrics.actualCompletedAreaM2)
+      ? ui.kv([['Diện tích báo khi kết thúc ca', display(metrics.actualCompletedAreaM2, ' m²', ui.fmt.num)]]) : null,
+    h('div', { class: 'stack-sm monitoring-readout__progress' },
+      h('p', { class: 'monitoring-readout__label' }, `Tiến độ mô phỏng ${pct}%`),
+      ui.progress(pct, 'Tiến độ mô phỏng'),
+      Number.isFinite(timestamp) ? h('p', { class: 'small muted monitoring-readout__progress-text' },
+        `Giờ máy chủ: ${ui.fmt.dateTime(timestamp)}.`) : null));
 }
 
 export async function telemetryCard(ctx, scope, id) {
@@ -94,7 +100,10 @@ export async function telemetryCard(ctx, scope, id) {
   const { data } = await ctx.api.request('GET', `/api/${resource}/${id}/telemetry`, { auth: true });
   const telemetry = data?.telemetry;
   if (telemetry?.scope !== scope || telemetry[`${scope}Id`] !== id) throw new Error('Máy chủ trả về dữ liệu không đúng hồ sơ.');
-  return ui.card({ title: 'Chỉ số máy mô phỏng', body: telemetryMetrics(telemetry, scope) });
+  const card = ui.card({ title: 'Chỉ số máy mô phỏng', subtitle: scope === 'shift' ? `Ca đang xem: ${id.slice(0, 8)}` : null,
+    body: telemetryMetrics(telemetry, scope) });
+  card.classList.add('monitoring-card');
+  return card;
 }
 
 async function telemetryScreen(ctx, scope) {
@@ -102,9 +111,30 @@ async function telemetryScreen(ctx, scope) {
   const valid = UUID.test(id || '');
   const farmer = scope === 'booking';
   const back = ui.button({ label: farmer ? 'Về đơn dịch vụ' : 'Về ca máy', kind: 'secondary', href: farmer ? ctx.url('nong-dan', 'F-07', valid ? { id } : undefined) : ctx.url('tho-lai', 'O-01', valid ? { id } : undefined) });
-  return h('div', { class: 'stack' },
-    h('div', { class: 'btn-row' }, back, valid ? ui.button({ label: 'Tải lại chỉ số', kind: 'ghost', onClick: () => ctx.rerender() }) : null),
-    valid ? await telemetryCard(ctx, scope, id) : ui.empty({ icon: 'binoculars', title: farmer ? 'Chưa chọn đơn' : 'Chưa chọn ca', text: farmer ? 'Mở theo dõi từ chi tiết đơn.' : 'Mở buồng lái từ ca máy.' }));
+  const card = valid ? await telemetryCard(ctx, scope, id) : null;
+  if (ctx.stale()) return h('div');
+  // Field identity comes from the booked snapshot, not from synthetic telemetry coordinates.
+  let context = null;
+  if (farmer && card) {
+    try {
+      const { data } = await ctx.api.request('GET', `/api/bookings/${id}`, { auth: true });
+      const booking = data?.booking;
+      if (booking?.id !== id) throw new Error('Máy chủ trả về dữ liệu không đúng hồ sơ.');
+      context = ui.card({ title: 'Thửa ruộng', subtitle: `Đơn ${id.slice(0, 8)}`, body: ui.kv([
+        ['Tên thửa', booking.field?.name || 'Chưa có tên thửa'],
+        Number.isFinite(booking.field?.areaM2) ? ['Diện tích đặt', ui.fmt.ha(booking.field.areaM2 / 10000)] : null,
+        ['Vị trí', 'Chưa có vị trí máy thực tế'],
+      ]) });
+    } catch {
+      context = ui.errorState({ title: 'Chưa tải được thông tin thửa ruộng', retry: () => ctx.rerender() });
+    }
+    if (ctx.stale()) return h('div');
+    context.classList.add('monitoring-field');
+  }
+  return h('div', { class: `stack monitoring-screen ${farmer ? 'monitoring-screen--farmer' : 'monitoring-screen--cockpit'}` },
+    h('div', { class: 'btn-row monitoring-actions' }, back, valid ? ui.button({ label: 'Tải lại chỉ số', kind: 'ghost', onClick: () => ctx.rerender() }) : null),
+    context,
+    card || ui.empty({ icon: 'binoculars', title: farmer ? 'Chưa chọn đơn' : 'Chưa chọn ca', text: farmer ? 'Mở theo dõi từ chi tiết đơn.' : 'Mở buồng lái từ ca máy.' }));
 }
 
 export const screens = [
