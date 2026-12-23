@@ -769,12 +769,11 @@ async function feed(ctx) {
   const hasSamplePrice = [...servicesById.values()].some((s) => s.dataLabel === 'synthetic' && packages.some((p) => p.serviceId === s.id));
   return h('section', { class: 'provider-page provider-feed stack', 'aria-labelledby': 'provider-feed-title' },
     h('header', { class: 'provider-feed__head' },
-      h('div', { class: 'stack-sm' }, h('h1', { id: 'provider-feed-title' }, 'Bảng tin gói việc'),
-        h('p', { class: 'muted' }, 'Xem gói HTX đang mở và theo dõi gói việc của bạn.')),
+      h('h1', { id: 'provider-feed-title' }, 'Bảng tin gói việc'),
       h('p', { class: 'muted' }, `${openBookingTotal} đơn trong gói mở · ${myPackages.filter((p) => p.status === 'CLAIMED').length} gói đã nhận`)),
     h('div', { class: 'provider-feed__controls' },
       h('div', { class: 'btn-row provider-feed__scopes', role: 'group', 'aria-label': 'Trạng thái gói việc' }, scopes), filters),
-    hasSamplePrice ? h('div', { class: 'provider-feed__price' }, ui.note({ tone: 'warn', text: 'Giá có nhãn mô phỏng chỉ để tham khảo, không phải báo giá chính thức.' })) : null,
+    hasSamplePrice ? h('div', { class: 'provider-feed__price' }, ui.note({ tone: 'warn', text: 'Giá mô phỏng chỉ để tham khảo.' })) : null,
     bankReminder ? h('div', { class: 'provider-feed__bank' }, bankReminder) : null,
     resultCount,
     listWrap);
@@ -1011,7 +1010,7 @@ async function packageDetail(ctx) {
       h('div', { class: 'stack' },
         bookingIds.length && pkg.accessSummary ? ui.card({
           title: 'Đường vào và đất ruộng',
-          subtitle: 'Tổng hợp theo đơn từ khai báo của nông dân. Kiểm tra thực địa trước khi chọn máy và đường vận chuyển.',
+          subtitle: 'Tổng hợp từ khai báo chủ ruộng; cần kiểm tra thực địa.',
           body: ui.kv([
               ['Đường dưới 3 m', `${pkg.accessSummary.narrowRoad} đơn`],
               ['Cầu dưới 5 tấn', `${pkg.accessSummary.lowBridgeLoad} đơn`],
@@ -1464,7 +1463,7 @@ async function operatorsScreen(ctx) {
     }),
     ui.note({
       tone: 'info',
-      text: 'Danh sách gồm những thợ đã đồng ý đề nghị nhận việc của bạn và đang giữ vai trò thợ lái.',
+      text: 'Thợ đã đồng ý đề nghị nhận việc và còn vai trò thợ lái.',
     }),
     uniqueOps.length
       ? ui.card({
@@ -2116,23 +2115,23 @@ async function recruit(ctx) {
   const createForm = apiForm({
     className: figma ? 'stack hiring-create' : 'provider-recruit-form stack',
     fields: [
-      ui.note({ tone: 'info', text: 'Ứng tuyển chưa giữ chỗ. Chỉ khi bạn gửi đề nghị và thợ bấm nhận, một chỗ mới được tính.' }),
+      ui.note({ tone: 'info', text: 'Ứng tuyển chưa giữ chỗ; chỉ tính chỗ khi thợ nhận đề nghị.' }),
       field({ label: 'Tiêu đề tin tuyển', input: titleIn, required: true }),
       field({ label: 'Địa bàn làm việc', input: localityIn, required: true }),
       field({ label: 'Số lượng thợ cần tuyển', input: capIn, required: true }),
       field({ label: 'Bắt đầu dự kiến', input: startIn, required: true }),
       field({ label: 'Kết thúc dự kiến', input: endIn, required: true }),
       field({ label: 'Loại máy cần vận hành', input: machineTypeIn, required: true }),
-      field({ label: 'Nhiệm vụ cụ thể', hint: 'Nêu thửa, diện tích, loại lúa và điều kiện ruộng. Tin đã đăng không sửa được.', input: taskIn, required: true }),
+      field({ label: 'Nhiệm vụ cụ thể', hint: 'Thửa, diện tích, tình trạng ruộng (không sửa sau khi đăng).', input: taskIn, required: true }),
       field({ label: 'Hình thức trả công', hint: 'Chọn Thỏa thuận nếu chưa chốt mức tiền; không hiển thị mức giả định.', input: wageTypeIn, required: true }),
-      ui.field({ label: 'Mức tiền công, đồng', hint: 'Bắt buộc khi trả theo ha hoặc theo ca. 1 ha = 10.000 m².', input: wageAmountIn }),
-      ui.field({ label: 'Số giờ mỗi ca', hint: 'Bắt buộc khi trả theo ca, từ 1 đến 24 giờ.', input: shiftHoursIn }),
+      ui.field({ label: 'Mức tiền công, đồng', hint: 'Bắt buộc khi trả theo ha/ca (1 ha = 10.000 m²).', input: wageAmountIn }),
+      ui.field({ label: 'Số giờ mỗi ca', hint: 'Bắt buộc khi trả theo ca (1-24 giờ).', input: shiftHoursIn }),
       field({ label: 'Hạn trả công', input: payDueIn, required: true }),
       field({ label: 'Kinh nghiệm yêu cầu', input: experienceIn, required: true }),
       field({ label: 'Ăn ở do bên nào chịu', input: lodgingIn, required: true }),
       field({ label: 'Đi lại do bên nào chịu', input: travelIn, required: true }),
       ui.field({ label: 'Kỹ năng cần có', hint: 'Không bắt buộc, phân cách bằng dấu phẩy.', input: skillsIn }),
-      ui.note({ tone: 'info', text: 'Yêu cầu tuyển do bên tuyển tự khai, không phải xác nhận chứng chỉ.' }),
+      ui.note({ tone: 'info', text: 'Thông tin tự khai, không xác minh chứng chỉ.' }),
     ],
     submitLabel: 'Đăng tin tuyển thợ',
     submitKind: 'primary',
@@ -2175,7 +2174,7 @@ async function recruit(ctx) {
     ['Tổng ứng viên', jobs.reduce((s, j) => s + (Number(j.applicationCount) || 0), 0)],
     ['Đã nhận việc', jobs.reduce((s, j) => s + (Number(j.acceptedCount) || 0), 0)],
   ];
-  const policy = ui.note({ tone: 'info', text: 'Tin chỉ được đăng khi đủ nhiệm vụ, tiền công kèm đơn vị, hạn trả công và bên chịu ăn ở, đi lại. Hết ngày kết thúc, tin tự hiện trạng thái hết hạn và không nhận ứng tuyển mới.' });
+  const policy = ui.note({ tone: 'info', text: 'Tin cần đủ nhiệm vụ, tiền công, hạn trả và ăn ở/đi lại; quá hạn tự đóng.' });
   const records = jobs.map((j) => h('div', { class: 'stack-sm' },
     h('div', { class: figma ? 'row hiring-record-head' : 'row row--between' },
       h('strong', null, j.title),

@@ -680,7 +680,7 @@ async function queueScreen(ctx) {
       })),
     unstartedPackages.length ? ui.note({
       tone: 'info',
-      text: `Đang có ${unstartedPackages.length} gói chưa bắt đầu ca máy. Sau khi nông dân xác nhận ruộng sẵn sàng, HTX thực hiện thẩm định thực địa (H-04) tại đây.`,
+      text: `Đang có ${unstartedPackages.length} gói chưa bắt đầu ca máy. Sau khi nông dân xác nhận ruộng sẵn sàng, HTX thực hiện thẩm định thực địa tại đây.`,
       action: ui.button({
         label: 'Mở thẩm định thực địa',
         icon: 'binoculars',
@@ -1050,7 +1050,7 @@ async function groupScreen(ctx) {
   return h('div', { class: 'stack htx htx-group' },
     ui.screenHead({
       title: 'Bàn gom cụm',
-      sub: 'Chọn đơn cùng dịch vụ, cùng địa phương và có khoảng thời gian chung để tạo gói việc.',
+      sub: 'Chọn đơn cùng dịch vụ, địa phương và khung giờ chung để tạo gói.',
       actions: [ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() })],
     }),
     handoffWarning,
@@ -1064,23 +1064,21 @@ async function groupScreen(ctx) {
       h('div', { class: 'stack' },
         ui.card({
           title: map ? 'Bản đồ và gợi ý gom cụm' : 'Gợi ý gom cụm theo khoảng cách',
-          subtitle: 'Máy chủ gợi ý, HTX xem rồi tự chọn. Chọn cụm chỉ đánh dấu đơn; gói chỉ được tạo khi bấm Tạo gói việc.',
+          subtitle: 'Gợi ý chỉ đánh dấu đơn; gói chỉ tạo khi bấm Tạo gói việc.',
           body: h('div', { class: 'stack' }, clusterBox, mapBlock),
         }),
         ui.card({
           title: 'Đơn chờ gom theo danh sách',
-          subtitle: 'Đánh dấu từng đơn hoặc chọn một cụm gợi ý ở trên.',
           body: bookingTable,
         })),
       h('div', { class: 'stack' },
         ui.card({
           title: 'Gói đang soạn',
-          subtitle: 'Tổng diện tích và khung giờ giao nhau được tính trước khi gửi lên máy chủ.',
           body: h('div', { class: 'stack-sm' }, previewWrap, createFeedback),
         }))),
     ui.card({
       title: 'Gói việc đã tạo',
-      subtitle: 'Gói đang mở hoặc đã có đơn vị nhận (khi chưa bắt đầu ca máy) có thể hủy kèm lý do.',
+      subtitle: 'Hủy gói kèm lý do khi chưa bắt đầu ca máy.',
       body: packagesTable,
     }));
 }
@@ -1165,10 +1163,10 @@ async function packageDetailScreen(ctx) {
   const inspectionsById = new Map(inspectionEntries);
 
   const statusNote = pkg.status === 'OPEN'
-    ? ui.note({ tone: 'info', text: 'Gói đang mở nhận để chủ máy phù hợp nhận việc. Hiện chưa có đơn vị nhận.' })
+    ? ui.note({ tone: 'info', text: 'Gói đang mở, chưa có đơn vị nhận.' })
     : pkg.status === 'CLAIMED'
-      ? ui.note({ tone: 'success', text: 'Gói đã có chủ máy nhận việc. API chi tiết gói phía HTX hiện chỉ trả trạng thái đã nhận, chưa trả tên chủ máy, tên máy và tên thợ lái.' })
-      : ui.note({ tone: 'warn', text: 'Gói đã hủy. Các đơn trong gói không còn hiệu lực điều phối.' });
+      ? ui.note({ tone: 'success', text: 'Gói đã có chủ máy nhận việc.' })
+      : ui.note({ tone: 'warn', text: 'Gói đã hủy, không còn hiệu lực điều phối.' });
 
   const actionButtons = [];
   if ((pkg.status === 'OPEN' || pkg.status === 'CLAIMED') && !shift && bookingIds.length) {
@@ -1260,7 +1258,7 @@ async function packageDetailScreen(ctx) {
         pkg.status === 'CLAIMED' ? await coopDepositCallCard(ctx, pkg.id) : null,
         ui.card({
           title: 'Danh sách đơn và thẩm định thực địa',
-          subtitle: 'Chọn từng đơn để mở màn hình thẩm định thực địa (H-04) hoặc xem lại lịch sử thẩm định.',
+          subtitle: 'Chọn từng đơn để mở màn hình thẩm định thực địa hoặc xem lại lịch sử thẩm định.',
           body: bookingIds.length
             ? ui.list(bookingIds.map((id, idx) => {
               const insp = inspectionsById.get(id);
@@ -1467,7 +1465,7 @@ async function postponementScreen(ctx) {
 
   const pkgOptions = packages.map((p) => [
     p.id,
-    `${p.locality} · ${serviceNameOf(servicesMap, p.serviceId)} · ${PACKAGE_STATUS[p.status]?.[0] || p.status}`,
+    `${shortId(p.id)} · ${p.locality} · ${PACKAGE_STATUS[p.status]?.[0] || p.status}`,
   ]);
 
   const draft = postponeDrafts.get(targetId) || { startAt: '', endAt: '', reason: '' };
@@ -1563,7 +1561,7 @@ async function postponementScreen(ctx) {
   return h('div', { class: 'stack htx htx-incident' },
     ui.screenHead({
       title: 'Sự cố và dời lịch',
-      sub: 'Đề xuất dời lịch cả gói trước khi ca máy bắt đầu và theo dõi đồng ý độc lập từng bên.',
+      sub: 'Đề xuất dời lịch cả gói trước khi ca máy bắt đầu.',
       actions: [
         ui.button({ label: 'Tải lại', icon: 'arrows-clockwise', kind: 'ghost', onClick: () => ctx.rerender() }),
         ui.button({ label: 'Chi tiết gói', icon: 'package', kind: 'ghost', href: url('htx', 'H-05', { id: targetId }) }),
@@ -1571,7 +1569,7 @@ async function postponementScreen(ctx) {
     }),
     ui.note({
       tone: 'info',
-      text: 'Dời lịch áp dụng cho cả gói trước khi bắt đầu ca. Khung giờ hiện tại vẫn giữ nguyên cho tới khi tất cả chủ đơn và chủ máy đồng ý cùng một phiên bản và máy chủ kiểm tra xong lịch máy, thợ lái. Dời lịch không làm thay đổi phí hay số liệu thanh toán.',
+      text: 'Áp dụng cho cả gói trước khi mở ca; chỉ đổi giờ khi tất cả chủ đơn và chủ máy đồng ý cùng phiên bản, không đổi phí.',
     }),
     packages.length > 1 ? ui.card({
       title: 'Chọn gói việc',
@@ -1784,16 +1782,15 @@ async function inspectionScreen(ctx) {
   }
 
   const pkgOptions = packages.map((p) => {
-    const svc = serviceNameOf(servicesMap, p.serviceId);
     const st = PACKAGE_STATUS[p.status]?.[0] || p.status;
-    return [p.id, `${p.locality} · ${svc} (${p.bookingCount} đơn · ${st})`];
+    return [p.id, `${shortId(p.id)} · ${p.locality} (${p.bookingCount} đơn · ${st})`];
   });
 
   function cannotInspectReasonText() {
     if (pkgShift) return 'Gói đã có ca máy bắt đầu nên máy chủ khóa ghi nhận thẩm định mới.';
     if (selectedPkg && selectedPkg.status === 'CANCELLED') return 'Gói việc đã hủy nên không thể thẩm định.';
     if (!selectedPkg) return 'Đơn chưa thuộc gói việc đang mở hoặc đã nhận; gom đơn ở Bàn gom cụm trước khi thẩm định.';
-    return 'Nông dân chưa gửi xác nhận ruộng sẵn sàng (F-08) nên máy chủ chưa cho phép ghi nhận thẩm định.';
+    return 'Nông dân chưa gửi xác nhận ruộng sẵn sàng nên máy chủ chưa cho phép ghi nhận thẩm định.';
   }
 
   async function renderDetailPanel() {
@@ -1941,10 +1938,10 @@ async function inspectionScreen(ctx) {
         body: h('div', { class: 'stack-sm' },
           stateNote,
           ui.kv([
-            ['Mã đơn', h('span', { class: 'mono' }, selectedBookingId)],
+            ['Mã đơn', h('span', { class: 'mono', title: selectedBookingId }, shortId(selectedBookingId))],
             selectedPkg ? ['Gói việc', h('div', { class: 'row' },
-              h('span', { class: 'mono' }, shortId(selectedPkg.id)),
-              ui.link('Xem chào việc (H-05)', url('htx', 'H-05', { id: selectedPkg.id }), 'package'))] : null,
+              h('span', { class: 'mono', title: selectedPkg.id }, shortId(selectedPkg.id)),
+              ui.link('Xem chào việc', url('htx', 'H-05', { id: selectedPkg.id }), 'package'))] : null,
             selectedPkg ? ['Địa phương', selectedPkg.locality] : null,
             selectedPkg ? ['Dịch vụ', serviceNameOf(servicesMap, selectedPkg.serviceId)] : null,
             ['Kết quả hiện tại', activeInspection.passed ? 'Đạt (còn hiệu lực)' : 'Chưa đạt hoặc cần thẩm định lại'],

@@ -18,6 +18,8 @@ import { createDisposableDatabase } from '../helpers/test-db.js';
 import { createVerifiedSession, registerVerifiedUser, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
+await import('./helpers/audit-regressions.mjs');
+
 const log = (...args) => console.log('[public-catalog]', ...args);
 const SHOTS = process.env.PUBLIC_CATALOG_SHOTS || (await mkdtemp(join(tmpdir(), 'agri-public-catalog-shots-')));
 const CUSTOMER = syntheticIdentity(1, { prefix: 'c05_cust' });
@@ -300,7 +302,7 @@ async function runReadOutages(width, id, copyFailures, focusFailures) {
       await key(b, 'Tab');
       const next = await b.ev(`(() => {
         const el = document.activeElement;
-        return { inContent: el.matches('#main ${screen === 'C-05' ? 'a.item--service' : '.catalog-cta a.btn--primary'}'),
+        return { inContent: el.matches('#main ${screen === 'C-05' ? '.catalog-filters button' : '.catalog-cta a.btn--primary'}'),
           tag: el.tagName, href: el.getAttribute('href') };
       })()`);
       if (!headingFocused || !next.inContent) focusFailures.push(`${tag}: ${JSON.stringify({ headingFocused, active, next })}`);

@@ -12,7 +12,7 @@ const get = async (ctx, path) => (await ctx.api.request('GET', path, { auth: tru
 const post = (ctx, path, body) => ctx.api.request('POST', path, { auth: true, body });
 const blocked = {
   ...DEPOSIT_MESSAGES,
-  HTX_CALL_NOT_CONFIRMED: 'Chờ HTX xác nhận đã gọi',
+  HTX_CALL_NOT_CONFIRMED: 'Chờ HTX xác nhận đã gọi.',
   BOOKING_UNAVAILABLE: 'Đơn chưa được giao máy hoặc đã hủy.',
   PACKAGE_NOT_CLAIMED: 'Chủ máy chưa nhận gói việc.',
   DEPOSIT_NOT_APPLICABLE: 'Đơn này không áp dụng cọc.',
@@ -152,7 +152,7 @@ export async function farmerDepositScreen(ctx) {
       !form && !deposit && !permissions.blockReason ? h('p', { class: 'muted' }, 'Tài khoản này không thể báo chuyển cọc cho đơn.') : null,
       expiredBox,
     ) }),
-      ui.note({ tone: 'info', text: 'Ứng dụng chỉ ghi nhận xác nhận của hai bên. Không giữ tiền, không kiểm tra giao dịch ngân hàng.' })),
+      ui.note({ tone: 'info', text: 'Không giữ tiền, không kiểm tra giao dịch ngân hàng.' })),
     h('div', { class: 'stack farmer-task-panel farmer-task-clear' }, qrCard, reportCard, transferBlocked ? null : back));
 }
 

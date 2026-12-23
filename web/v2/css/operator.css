@@ -302,7 +302,26 @@
   .op-application form .kv { grid-template-columns: minmax(0, 48%) minmax(0, 1fr); }
   .op-application form > .card { padding: var(--sp-3); }
   .op-profile .list > li { padding-inline: var(--sp-2); }
+  .op-hero .card__head { flex-wrap: wrap; gap: 6px 10px; }
+  .op-hero .card__head h2 { flex: 1 1 18ch; min-width: 0; }
 }
+@media (max-width: 559px) {
+  .op-filter__grid { grid-template-columns: minmax(0, 1fr); }
+}
+.op-job-detail [data-job-report] > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--line-ctl);
+  border-radius: var(--r-ctl);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+.op-offer .kv dd { text-align: start; }
 @media (max-width: 370px) {
   .op-filter { grid-template-columns: minmax(0, 1fr); }
   .op-my-work .op-ctl { grid-template-columns: minmax(0, 1fr); }

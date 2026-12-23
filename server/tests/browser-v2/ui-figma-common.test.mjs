@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createAccountApp } from '../../src/account-app.js';
 import { createApp } from '../../src/app.js';
 import { createPool } from '../../src/db.js';
@@ -11,6 +14,7 @@ import { createDisposableDatabase } from '../helpers/test-db.js';
 import { createVerifiedSession, startOtpWebhook, syntheticIdentity } from '../helpers/email-auth-fixture.js';
 import { open } from './cdp.mjs';
 
+const shots = process.env.COMMON_FEEDBACK_SHOTS || await mkdtemp(join(tmpdir(), 'agri-feedback-shots-'));
 const CUSTOMER = syntheticIdentity(41, { prefix: 'ui_c05_sample' });
 const PROVIDER = syntheticIdentity(42, { prefix: 'ui_c05_real' });
 const PASSWORD = CUSTOMER.password;
@@ -68,6 +72,30 @@ try {
     assert.ok(catalog.cards.some((card) => card.title === REAL_NAME && card.chip === 'Giá thật'));
     assert.equal(catalog.note, 'Chỉ các thẻ có nhãn Giá mô phỏng mới dùng dữ liệu mẫu.');
     assert.ok(!catalog.overflow);
+    assert.match(await browser.ev("document.querySelector('.catalog-count').textContent"), /Tổng cộng 4 dịch vụ · Đang hiển thị 4 \/ 4/);
+    assert.equal(await browser.ev("document.querySelectorAll('.coop-table tbody tr').length"), 4);
+    for (const theme of ['light', 'dark']) {
+      await browser.ev(`document.documentElement.setAttribute('data-theme','${theme}')`);
+      const priceContrast = await browser.ev(`(()=>{const e=document.querySelector('.coop-table .price-highlight'),s=getComputedStyle(e),p=x=>x.match(/[\\d.]+/g).slice(0,3).map(Number),l=x=>x.map(v=>{v/=255;return v<=.04045?v/12.92:((v+.055)/1.055)**2.4}).reduce((a,v,i)=>a+v*[.2126,.7152,.0722][i],0);const a=l(p(s.color)),b=l(p(s.backgroundColor));return (Math.max(a,b)+.05)/(Math.min(a,b)+.05)})()`);
+      assert.ok(priceContrast >= 7, `price contrast ${theme}: ${priceContrast}`);
+    }
+    await browser.ev("document.documentElement.setAttribute('data-theme','light')");
+    assert.ok(await browser.ev("document.querySelector('.coop-compare').textContent.includes('Dữ liệu minh họa · Giá tham chiếu mô phỏng')"));
+    await browser.fill('input[name=catalog-search]', 'may gat');
+    assert.equal(await browser.ev("document.querySelectorAll('.list--grid .item--service').length"), 2, 'name and machine label both match harvester services');
+    assert.equal(await browser.ev("document.activeElement.name"), 'catalog-search');
+    await browser.fill('input[name=catalog-search]', 'khong co ket qua');
+    assert.equal(await browser.ev("document.querySelector('.catalog-empty').hidden"), false);
+    await browser.click('.catalog-filters > button');
+    assert.equal(await browser.ev("document.activeElement.name"), 'catalog-search');
+    await browser.fill('input[name=compare-area]', '2');
+    const normalTotal=await browser.ev("document.querySelector('.coop-table tbody tr td:last-child strong').textContent");
+    await browser.fill('select[name=compare-condition]', 'mud');
+    assert.notEqual(await browser.ev("document.querySelector('.coop-table tbody tr td:last-child strong').textContent"), normalTotal);
+    assert.equal(await browser.ev("document.querySelectorAll('.coop-best').length>0"), true);
+    await browser.fill('input[name=compare-area]', '-1');
+    assert.equal(await browser.ev("document.querySelector('input[name=compare-area]').getAttribute('aria-invalid')"), 'true');
+    await browser.fill('input[name=compare-area]', '1');
     if (width === 390) {
       await browser.viewport(559, 844, true);
       await browser.ev("document.querySelector('.topbar .brand').focus()");
@@ -112,6 +140,7 @@ try {
     const detail = await browser.ev(`(()=>({title:document.querySelector('.service-title')?.textContent.trim(),badge:document.querySelector('.service-title .badge')?.textContent.trim()||null,notice:document.querySelector('.catalog-sample')?.textContent.trim()||null,priceSource:document.querySelector('.catalog-price')?.innerText.trim(),actions:[...document.querySelectorAll('#main a.btn')].map(a=>({text:a.textContent.trim(),href:a.getAttribute('href')})),overflow:document.documentElement.scrollWidth>innerWidth}))()`);
     assert.equal(detail.title, REAL_NAME);
     assert.equal(detail.badge, null, 'real service has no synthetic service badge');
+    assert.equal(await browser.ev("!!document.querySelector('a[href*=so-sanh-htx]#main') || !!document.querySelector('#main a[href*=so-sanh-htx]')"), false);
     assert.equal(detail.notice, null, 'real service has no synthetic-data notice');
     assert.ok(detail.priceSource.includes('Giá thật'));
     assert.ok(detail.actions.some((a) => a.href.includes('buoc=dang-ky')));
@@ -135,7 +164,7 @@ try {
     assert.equal(await browser.ev("document.querySelector('.catalog-description') === null"), true, 'no description placeholder when omitted by API');
     const detailFrame = await browser.ev(`(()=>{
       const back = document.querySelector('.mbar a'), title = document.querySelector('.mbar h1');
-      const login = [...document.querySelectorAll('.topbar a')].find(a => a.innerText === 'Đăng nhập');
+      const login = document.querySelector('.catalog-header-login');
       return { before: back.getBoundingClientRect().bottom <= title.getBoundingClientRect().top,
         back: [back.innerText.trim(), back.hash, back.offsetHeight],
         login: login?.checkVisibility() ? new URLSearchParams(login.hash.split('?')[1]).get('tiep') : null };
@@ -150,6 +179,19 @@ try {
         return [panel.x,panel.width,price.top===source.top,source.x-price.x];
       })()`), [120, 1200, true, 296]);
     }
+    const compareLink=await browser.ev("document.querySelector('#main a[href*=so-sanh-htx]').getAttribute('href')");
+    assert.match(compareLink, /loai=drone/);
+    await browser.hash(compareLink);
+    await browser.waitFor("document.querySelector('.coop-compare')");
+    await browser.sleep(500);
+    assert.equal(await browser.ev("document.querySelectorAll('.list--grid .item--service').length"), 1);
+    assert.equal(await browser.ev("document.querySelector('select[name=compare-type]').value"), 'drone');
+    const compareScroll=await browser.ev("(()=>{const e=document.querySelector('#so-sanh-htx'),r=e.getBoundingClientRect();return {y:r.y,scrollY,overflow:document.documentElement.scrollWidth>innerWidth}})()");
+    assert.ok(compareScroll.scrollY>0 && !compareScroll.overflow);
+    await browser.shot(join(shots, `coop-compare-${width}.png`));
+    await browser.ev("document.querySelector('.coop-table tbody tr:last-child td:last-child').scrollIntoView({block:'center',behavior:'instant'})");
+    const finalPrice=await browser.ev("(()=>{const e=document.querySelector('.coop-table tbody tr:last-child td:last-child'),r=e.getBoundingClientRect(),bar=document.querySelector('.tabbar');return {top:r.top,bottom:r.bottom,limit:bar&&getComputedStyle(bar).position==='fixed'&&bar.getClientRects().length?bar.getBoundingClientRect().top:innerHeight};})()");
+    assert.ok(finalPrice.top>=0 && finalPrice.bottom<=finalPrice.limit, `final comparison content covered: ${JSON.stringify(finalPrice)}`);
     check(`C-06 synthetic data ${width}`, synthetic);
 
     await browser.go(`${origin}/v2/#/chung/C-01`);
@@ -161,9 +203,9 @@ try {
       return {placeholder:q('input[name=email]').placeholder,order:[...box.children].map(e=>e.dataset.authPart),labels:links.map(label),targets:links.map(a=>a.getAttribute('href')),cardW:Math.round(card.getBoundingClientRect().width),cardH:Math.round(card.getBoundingClientRect().height),overflow:document.documentElement.scrollWidth>innerWidth,emailLabel:q('input[name=email]').closest('.field')?.innerText.trim(),passwordLabel:q('input[name=password]').closest('.field')?.innerText.trim()};
     })()`);
     assert.equal(login.placeholder, 'Ví dụ: nongdan@example.com');
-    assert.deepEqual(login.order, width === 390 ? ['divider','signup','legacy','forgot'] : ['forgot','divider','signup','legacy']);
-    assert.deepEqual(login.labels, width === 390 ? ['Đăng ký tài khoản mới','Chuyển đổi tài khoản cũ sang email','Quên mật khẩu?'] : ['Quên mật khẩu?','Đăng ký tài khoản mới','Chuyển đổi tài khoản cũ sang email']);
-    assert.deepEqual(login.targets.map((href) => /buoc=dang-ky/.test(href)?'signup':/buoc=chuyen-doi/.test(href)?'legacy':/buoc=quen-mat-khau/.test(href)?'forgot':'bad'), width === 390 ? ['signup','legacy','forgot'] : ['forgot','signup','legacy']);
+    assert.deepEqual(login.order, ['divider','signup','legacy']);
+    assert.deepEqual(login.labels, ['Đăng ký tài khoản mới','Chuyển đổi tài khoản cũ sang email']);
+    assert.deepEqual(login.targets.map((href) => /buoc=dang-ky/.test(href)?'signup':/buoc=chuyen-doi/.test(href)?'legacy':/buoc=quen-mat-khau/.test(href)?'forgot':'bad'), ['signup','legacy']);
     assert.match(login.emailLabel,/Email/);
     assert.match(login.passwordLabel,/Mật khẩu/);
     assert.ok(!login.overflow && login.cardW >= 300 && login.cardH > 600);

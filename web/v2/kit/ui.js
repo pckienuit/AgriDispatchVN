@@ -38,6 +38,18 @@ const doc = root.document;
   ui.clear = function (el) { while (el.firstChild) el.removeChild(el.firstChild); return el; };
   ui.icon = function (name, cls) { return h('i', { class: 'ph ph-' + name + (cls ? ' ' + cls : ''), 'aria-hidden': 'true' }); };
 
+  ui.signOutIcon = function () {
+    var svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '24'); svg.setAttribute('height', '24');
+    svg.setAttribute('class', 'sign-out'); svg.setAttribute('aria-hidden', 'true');
+    var path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M9 4H4v16h5M9 12h12m-5-5 5 5-5 5');
+    path.setAttribute('fill', 'none'); path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '2'); path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round'); svg.appendChild(path); return svg;
+  };
+
   /* ---------- Token CSS ---------- */
   var tokenCache = {};
   ui.token = function (name) {
@@ -107,7 +119,7 @@ const doc = root.document;
   function parts(ms) { var o = {}; dtf.formatToParts(ms).forEach(function (p) { o[p.type] = p.value; }); return o; }
   var fmt = ui.fmt = {
     num: function (n, d) { return numFmt(d || 0).format(n); },
-    vnd: function (n) { return numFmt(0).format(Math.round(n)) + ' đ'; },
+    vnd: function (n) { return numFmt(0).format((typeof n === 'bigint' ? n : Math.round(n))) + ' đ'; },
     ha: function (x, d) { return numFmt(d ?? 2).format(x) + ' ha'; },
     /* "3,41 ha · 2,6 công": công tầm cắt 1.296 m² mặc định, tài khoản đổi được sang 1.000 m² */
     area: function (ha, congM2) { var u = R.areaUnits(ha, congM2); return numFmt(2).format(u.ha) + ' ha · ' + numFmt(1).format(u.cong) + ' công'; },
@@ -458,7 +470,7 @@ const doc = root.document;
       return h('span', { class: 'summary-line__item', key: i }, i ? h('span', { class: 'summary-line__sep muted', 'aria-hidden': 'true' }, '\u00b7') : null, h('span', { class: 'muted' }, it[0] + '\u00a0'), h('strong', null, val(it[1])));
     }));
   };
-  ui.link = function (label, href, icon) { return h('a', { href: href }, icon ? [ui.icon(icon), ' '] : null, label); };
+  ui.link = function (label, href, icon) { return h('a', { class: 'link', href: href }, icon ? [ui.icon(icon), ' '] : null, label); };
   /* ui.listItem({title, meta, right, href, icon}) dùng trong ui.list */
   ui.listItem = function (o) {
     var inner = [o.icon ? ui.icon(o.icon) : null, h('div', { class: 'grow' }, h('div', { class: 'item__title' }, o.title), o.meta ? h('div', { class: 'small muted' }, o.meta) : null), o.right || null, o.href ? ui.icon('caret-right') : null];
@@ -614,6 +626,16 @@ const doc = root.document;
     if (box) while (box.firstChild) box.removeChild(box.firstChild);
   };
 
+  ui.pruneRouteToasts = function (booking) {
+    var box = doc.getElementById('toasts');
+    if (!box) return;
+    Array.from(box.children).forEach(function (toast) {
+      var login = toast.querySelector('.toast__text')?.textContent === 'Đăng nhập thành công';
+      if (Date.now() - Number(toast.dataset.createdAt) >= 300 || (login && (booking || toast.dataset.routeCarried))) toast.remove();
+      else toast.dataset.routeCarried = 'true';
+    });
+  };
+
   function toastRegion() {
     var box = doc.getElementById('toasts');
     if (!box) {
@@ -636,6 +658,7 @@ const doc = root.document;
         on: { click: function () { if (t.parentNode) t.parentNode.removeChild(t); } }
       }, ui.icon('x'))
     );
+    t.dataset.createdAt = String(Date.now());
     box.appendChild(t);
     root.setTimeout(function () { if (t.parentNode) t.parentNode.removeChild(t); }, 3500);
   };
@@ -760,6 +783,8 @@ const doc = root.document;
         var atEnd = bottomToast && lastReserve >= 0 && reserve > lastReserve && scroller?.scrollTop > 0 &&
           scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 2;
         lastReserve = reserve;
+        if (reserve > 0) setProp(doc.documentElement, '--bottom-reserve', reserve + 'px');
+        else clearProp(doc.documentElement, '--bottom-reserve');
         if (reserve > 0) setProp(appNode, '--bottom-reserve', reserve + 'px');
         else clearProp(appNode, '--bottom-reserve');
         if (atEnd) scroller.scrollTop = scroller.scrollHeight;
@@ -853,6 +878,7 @@ const doc = root.document;
       if (root.removeEventListener) { root.removeEventListener('resize', onResize); }
       clearProp(doc.documentElement, '--toast-top');
       clearProp(doc.documentElement, '--toast-bottom');
+      clearProp(doc.documentElement, '--bottom-reserve');
     });
 
     scheduleMeasure();
@@ -1000,6 +1026,7 @@ const doc = root.document;
       ui.icon('plant'), h('span', null, 'AgriDispatch', h('sup', null, 'VN'), o.textTabs ? role : null));
     var bell = notifNode ? h('div', { class: 'topbar__notif' }, notifNode) : null;
     var who = o.who ? h('div', { class: 'topbar__who' }, o.who) : null;
+    var logout = o.logout || null;
     if (notifNode) {
       notifNode.id = 'shell-notification-link';
       if (o.textTabs) notifNode.append(h('span', { class: 'shell-mobile-label', 'aria-hidden': 'true' }, 'Tin'));
@@ -1016,7 +1043,7 @@ const doc = root.document;
       navList.filter(function (n) { return !primary.some(function (p) { return p.href === n.href; }); }).map(navLink)) : null;
     var wideToggle = wideMenu ? h('button', { id: 'shell-wide-toggle', class: 'btn btn--ghost', type: 'button',
       popovertarget: wideMenu.id, 'aria-label': 'Thêm mục điều hướng',
-      'aria-current': wideMenu.querySelector('[aria-current="page"]') ? 'true' : null }, ui.icon('dots-three')) : null;
+      'aria-current': wideMenu.querySelector('[aria-current="page"]') ? 'true' : null }, ui.icon('dots-three'), h('span', { class: 'shell-wide-toggle__label', 'aria-hidden': 'true' }, 'Thêm')) : null;
     wideMenu?.addEventListener('click', function (event) {
       if (!event.target.closest('a')) return;
       wideMenu.hidePopover();
@@ -1026,7 +1053,7 @@ const doc = root.document;
       primary.map(navLink), wideToggle, wideMenu) : null;
     var header = h('div', { class: 'topbar__in' }, brand,
       o.crumb && grouped ? h('p', { class: 'shell-crumb' }, o.crumb.join(' / ')) : null,
-      backNode && !titlebar ? h('div', { class: 'topbar__back' }, backNode) : null, desktopNav, o.textTabs ? null : role, bell, who);
+      backNode && !titlebar ? h('div', { class: 'topbar__back' }, backNode) : null, desktopNav, o.textTabs ? null : role, bell, who, logout);
     var main = h('main', { class: wrapClass, id: 'main', tabindex: '-1' }, h('div', { class: 'stack' }, o.body, actionNode));
     var appNode = h('div', { class: appCls },
       h('header', { class: 'topbar' }, header),
@@ -1077,7 +1104,7 @@ const doc = root.document;
             if (menu.matches(':popover-open')) menu.hidePopover();
             toggle.hidden = true;
             header.prepend(brand);
-            if (who) header.append(who);
+            if (who) header.insertBefore(who, logout || null);
             appNode.insertBefore(titlebar, main);
             if (active === toggle) target = brand;
             if (active === heading && !heading.getClientRects().length) target = main.querySelector('h1[tabindex="-1"]') || main;

@@ -11,6 +11,14 @@ const doc = globalThis.document;
 const loc = globalThis.location;
 const h = ui.h;
 const mount = doc.getElementById('app');
+const backToTop = doc.getElementById('v2-back-to-top') || h('button', {
+  id: 'v2-back-to-top', class: 'back-to-top', type: 'button', 'aria-label': 'Cuộn lên đầu trang', hidden: true,
+  on: { click: () => globalThis.scrollTo({ top: 0, behavior: globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }) },
+}, ui.icon('arrow-line-down', 'back-to-top__icon'));
+doc.body.append(backToTop);
+const syncBackToTop = () => { backToTop.hidden = globalThis.scrollY <= 320; };
+globalThis.addEventListener('scroll', syncBackToTop, { passive: true });
+syncBackToTop();
 
 const built = new Set(registry.keys());
 const PUBLIC = new Set(['C-01', 'C-04', 'C-05', 'C-06']);
@@ -67,11 +75,19 @@ function signOut(message) {
   session.user = null;
   globalThis.clearTimeout(session.timer);
   notif.resetAll();
+  ui.clearToasts();
   if (message) ui.toast(message, 'error');
-  loc.hash = url('chung', 'C-01');
+  const target = url('chung', 'C-01');
+  if (loc.hash === target) void render(true);
+  else loc.hash = target;
 }
 
+let loggingOut = false;
 async function logout() {
+  if (loggingOut) return;
+  loggingOut = true;
+  const btn = doc.getElementById('shell-logout-btn');
+  if (btn) { btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
   try {
     await api.request('POST', '/api/auth/logout', { auth: true });
   } catch (error) {
@@ -79,6 +95,9 @@ async function logout() {
       ui.toast(errorText(error), 'error');
       return;
     }
+  } finally {
+    loggingOut = false;
+    if (btn) { btn.disabled = false; btn.removeAttribute('aria-busy'); }
   }
   signOut();
 }
@@ -101,12 +120,6 @@ function homeHash() {
   return first ? first.href : url('chung', 'C-02');
 }
 
-const wideSections = {
-  'chu-may': ['Gói việc', 'Đội máy', 'P-04', ['P-05', 'P-08', 'P-09']],
-  htx: ['Điều phối', 'Hiện trường', 'H-06', ['H-07', 'H-08', 'H-09']],
-  'quan-tri': ['Duyệt & xử lý', 'Hệ thống', 'A-02', ['A-04', 'A-05']],
-};
-
 function frame(route, screen, body, action, titleOverride, shell = {}) {
   const role = route.role;
   const code = screen?.code;
@@ -124,45 +137,44 @@ function frame(route, screen, body, action, titleOverride, shell = {}) {
       ? { href: url('chung', 'C-01', route.params?.tiep ? { tiep: route.params.tiep } : {}), label: 'Đã có tài khoản? Đăng nhập' }
       : { href: url('chung', 'C-01', { buoc: 'dang-ky', tiep: route.params?.tiep }), label: 'Đăng ký tài khoản' })
     : null;
-  const catalogLogin = role.slug === 'chung' && ['C-05', 'C-06'].includes(code)
-    ? h('a', { class: 'btn btn--ghost catalog-header-login', href: url('chung', 'C-01', {
+  const catalogLogin = role.slug === 'chung' && !session.user && ['C-04', 'C-05', 'C-06'].includes(code)
+    ? h('a', { class: 'btn btn--secondary catalog-header-login', href: url('chung', 'C-01', {
       tiep: code === 'C-06' && route.params?.id ? url('chung', 'C-06', { id: route.params.id }).slice(1) : null,
     }) }, 'Đăng nhập')
     : null;
-  const sections = wideSections[role.slug];
-  const operatorScreen = role.slug === 'tho-lai' && code?.startsWith('O-');
-  const primaryNav = role.slug === 'nong-dan' || operatorScreen;
-  const secondary = sections && nav.find((n) => n.code === sections[2]);
-  const wideNav = secondary ? [
-    { ...nav[0], label: sections[0] }, { ...secondary, label: sections[1] },
-  ] : null;
+  const deskRole = role.frame === 'desk';
+  const primaryNav = role.slug !== 'chung';
   // Desktop role screens supply the only H1 in their content.
-  if (wideNav) {
+  if (deskRole) {
     const heading = body?.matches('h1') ? body : body?.querySelector('h1');
     if (heading && !heading.hasAttribute('tabindex')) heading.tabIndex = -1;
   }
-  const who = session.user && code !== 'C-02' ? h('a', {
-    id: 'shell-account-link', class: 'btn btn--ghost shell-account', href: url(role.slug, 'C-02'), 'aria-label': 'Tài khoản', title: session.user.name,
-  }, ui.icon(role.slug === 'quan-tri' ? 'shield-check' : 'user'),
-  sections ? h('span', { class: 'shell-mobile-label', 'aria-hidden': 'true' }, 'TK') : null,
-  sections && session.user.name ? h('span', { class: 'shell-account__name' }, session.user.name) : null) : (authHeaderCta
+  const who = session.user ? h('a', {
+    id: 'shell-account-link', class: 'btn btn--ghost shell-account', href: url(role.slug, 'C-02'),
+    'aria-label': 'Tài khoản', title: `${session.user.name} · ${role.name}`,
+  }, ui.icon(role.slug === 'quan-tri' ? 'shield-check' : 'user')) : (authHeaderCta
     ? h('a', { class: 'btn btn--secondary auth-header-cta', href: authHeaderCta.href }, authHeaderCta.label)
     : catalogLogin);
-  const desktopNav = isAuthScreen
-    ? [{ href: '/landing/', label: 'Về trang chủ' }]
-    : role.slug === 'chung' ? [
-      { href: '/landing/', label: 'Giới thiệu' },
-      { href: url('chung', 'C-05'), label: 'Danh mục dịch vụ', current: code === 'C-05' || code === 'C-06' },
-    ] : operatorScreen ? nav.filter((n) => n.code !== 'C-02') : nav;
+  const publicBaseNav = [
+    { href: '/landing/', label: 'Trang chủ', icon: 'house' },
+    { href: url('chung', 'C-05'), label: 'Danh mục dịch vụ', icon: 'tractor', current: (code === 'C-05' || code === 'C-06') && route.params?.xem !== 'so-sanh-htx' },
+    { href: url('chung', 'C-05', { xem: 'so-sanh-htx' }), label: 'So sánh HTX', icon: 'scales', current: code === 'C-05' && route.params?.xem === 'so-sanh-htx' },
+  ];
+  const publicAuthLinks = !session.user ? [
+    { href: url('chung', 'C-01', { tiep: code === 'C-06' && route.params?.id ? url('chung', 'C-06', { id: route.params.id }).slice(1) : null }), label: 'Đăng nhập', icon: 'lock-key', current: isAuthScreen && !route.params?.buoc },
+  ] : [];
+  const desktopNav = role.slug === 'chung'
+    ? (authHeaderCta || catalogLogin ? publicBaseNav : [...publicBaseNav, ...publicAuthLinks])
+    : role.slug === 'nong-dan' ? nav : nav.filter((n) => n.code !== 'C-02');
+  const publicTabs = [...publicBaseNav.map((item) => item.label === 'Danh mục dịch vụ' ? { ...item, label: 'Dịch vụ' } : item), ...publicAuthLinks];
   activeRoleSlug = role.slug === 'chung' ? (homeSlugFor(session.user) || 'chung') : role.slug;
   activeScreenCode = code || null;
   const catalogFooter = body?.classList?.contains('service-catalog') ? h('footer', { class: 'catalog-footer' },
     h('p', null, 'AgriDispatch VN', body.hasAttribute('data-catalog-sample') ? ' · Dữ liệu mẫu minh họa.' : null)) : null;
-  // F-14/F-15 and O-07 use different workflows from their frames; O-08 already has a body H1.
-  const compactHeader = /^(F-(0[1-9]|1[0-2])|O-0[1-6])$/.test(code || '')
-    || (code === 'F-13' && Boolean(route.params?.booking));
+  // Keep compact mobile topbar uniform across Farmer F-01..F-15 and Operator O-01..O-07; O-08 renders its own body H1.
+  const compactHeader = /^(F-(0[1-9]|1[0-5])|O-0[1-7])$/.test(code || '');
   // The four operator task tabs leave account access in the header. Account routes keep their own current tab.
-  const operatorTaskTabs = role.slug === 'tho-lai' && (compactHeader || code === 'O-08');
+  const operatorTaskTabs = role.slug === 'tho-lai' && code !== 'C-02';
   const tabs = nav.filter((n) => !(operatorTaskTabs && n.code === 'C-02')).map((n) => {
     if (role.slug === 'nong-dan' && n.code === 'F-02') return { ...n, icon: 'plant' };
     if (role.slug === 'nong-dan' && n.code === 'F-07' && shell.orders > 0) {
@@ -174,11 +186,9 @@ function frame(route, screen, body, action, titleOverride, shell = {}) {
   const subtitle = code === 'F-01' && shell.coordinated ? 'Đơn đã ủy quyền HTX'
     : code === 'F-02' && Number.isInteger(shell.fields) ? `${shell.fields} thửa đã khai báo`
     : code === 'O-01' ? session.user?.name : null;
-  const section = wideNav && (current?.code === secondary.code || sections[3].includes(code) ? sections[1] : sections[0]);
-  const crumbTitle = code === 'A-01' ? 'Hàng chờ duyệt hồ sơ' : screen?.title;
-  return ui.deskFrame({ size: role.frame, title, back, nav: desktopNav, tabs, who, body, action, isRoot, compactHeader,
-    wideNav, crumb: section && crumbTitle && [section, crumbTitle], subtitle,
-    primaryNav, textTabs: Boolean(sections), roleLabel: sections || operatorScreen ? role.name : null,
+  return ui.deskFrame({ size: role.frame, title, back, nav: desktopNav, tabs: role.slug === 'chung' ? publicTabs : tabs, who,
+    logout: session.user ? h('button', { id: 'shell-logout-btn', class: 'btn btn--ghost shell-logout', type: 'button', 'aria-label': 'Đăng xuất', title: 'Đăng xuất', on: { click: logout } }, ui.signOutIcon(), h('span', { class: 'shell-logout__label' }, 'Đăng xuất')) : null, body, action, isRoot, compactHeader,
+    subtitle, primaryNav, textTabs: false, roleLabel: null,
     footer: catalogFooter, focused: ['C-01', 'C-04', 'C-06'].includes(code) });
 }
 
@@ -416,6 +426,7 @@ async function render(keepFocus, retryFrom) {
   }
 
   const routeKey = route.role ? `${route.role.slug}:${route.code}` : null;
+  if (!keepFocus && routeKey !== currentRouteKey) ui.pruneRouteToasts(route.code === 'F-05');
   const isSameRoute = Boolean(routeKey && routeKey === currentRouteKey);
   const restoreKey = (keepFocus && isSameRoute) ? captureFocusKey() : null;
 

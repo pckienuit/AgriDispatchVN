@@ -56,9 +56,12 @@
 .htx-commission td.r::before { text-align: left; }
 
 @media (min-width: 761px) {
-  .htx-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .htx-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
   .htx-metrics dd, .htx-lead { font-size: var(--t-32); }
   .htx-metrics--dispatch dd { font-size: var(--t-24); }
+  .htx-commission .table-wrap,
+  .htx-queue .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .htx-commission .table th { white-space: normal; }
 }
 @media (min-width: 1101px) {
   #main:has(.htx) { width: calc(100% - 132px); max-width: 1308px; padding-inline: 0; }

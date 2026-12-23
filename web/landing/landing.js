@@ -2,7 +2,7 @@
 const menu = document.querySelector('.menu-toggle');
 const nav = document.querySelector('#site-nav');
 const header = menu.closest('header');
-const mobile = matchMedia('(max-width: 767px)');
+const mobile = matchMedia('(max-width: 900px)');
 
 function setMenu(open) {
   menu.setAttribute('aria-expanded', String(open));
@@ -57,14 +57,14 @@ function renderHero(p) {
   const h = inner.clientHeight;
   const shrink = narrow.matches ? 0 : segment(p, .585, 1);
   const width = w + (w * .3128 - w) * shrink;
-  const height = h * segment(p, .037, .678);
+  const height = h * (.55 + .45 * segment(p, 0, .678));
   const radius = 12 + 52 * shrink;
   media.style.width = `${width}px`;
   media.style.height = `${height}px`;
   media.style.borderRadius = `${radius}px`;
   mask.style.clipPath = `inset(${h - height}px 0 0 ${w - width}px round ${radius}px)`;
   white.style.transform = `translateX(${-0.0746 * w * shrink}px)`;
-  const opacity = clamp(1 - p / .16);
+  const opacity = hero.classList.contains('hero--static') ? 1 : clamp(1 - p / .16);
   hint.style.opacity = opacity;
   hint.inert = opacity < .3;
 }
@@ -118,11 +118,15 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const currency = new Intl.NumberFormat('vi-VN');
 const list = document.querySelector('#service-list');
 const status = document.querySelector('#catalog-status');
+const count = document.querySelector('#service-count');
 const catalog = document.querySelector('.catalog');
 const filters = document.querySelector('.filters');
 const skeleton = document.querySelector('.skeleton');
 const retry = document.querySelector('.retry');
+const PAGE_LIMIT = 100;
+const MAX_PAGES = 5;
 let services = [];
+let hasMore = false;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -176,6 +180,15 @@ function serviceItem(service) {
 function renderServices(filter = 'all') {
   const visible = filter === 'all' ? services : services.filter(({ kind }) => kind === filter);
   list.replaceChildren(...visible.map(serviceItem));
+  if (hasMore) {
+    count.textContent = filter === 'all'
+      ? `Đã tải ${services.length} dịch vụ (còn thêm)`
+      : `Đang hiển thị ${visible.length} trong ${services.length} dịch vụ đã tải (còn thêm)`;
+  } else {
+    count.textContent = filter === 'all'
+      ? `Tổng cộng ${services.length} dịch vụ`
+      : `Đang hiển thị ${visible.length} / ${services.length} dịch vụ`;
+  }
   status.textContent = visible.length ? '' : filter === 'all' ? 'Chưa có dịch vụ nào đang mở.' : 'Chưa có dịch vụ thuộc nhóm này.';
   for (const button of filters.querySelectorAll('button')) {
     button.setAttribute('aria-pressed', String(button.dataset.filter === filter));
@@ -185,21 +198,38 @@ function renderServices(filter = 'all') {
 async function loadServices() {
   retry.hidden = true;
   filters.hidden = true;
+  services = [];
+  hasMore = false;
+  count.textContent = '';
   list.replaceChildren();
   skeleton.hidden = false;
   catalog.setAttribute('aria-busy', 'true');
   status.textContent = 'Đang tải danh mục dịch vụ…';
   try {
-    const response = await fetch('/api/services?limit=20&offset=0', {
-      headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) throw new Error('Catalog unavailable');
-    const { items } = await response.json();
-    services = items.flatMap((row) => {
-      try { return [readService(row)]; } catch { return []; }
-    });
-    if (items.length && !services.length) throw new Error('No valid services');
+    const loaded = [];
+    let rawTotal = 0;
+    let more = false;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const offset = page * PAGE_LIMIT;
+      const response = await fetch(`/api/services?limit=${PAGE_LIMIT}&offset=${offset}`, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error('Catalog unavailable');
+      const payload = await response.json();
+      const items = Array.isArray(payload?.items) ? payload.items : [];
+      rawTotal += items.length;
+      for (const row of items) {
+        try { loaded.push(readService(row)); } catch { /* Skip invalid service row. */ }
+      }
+      if (items.length < PAGE_LIMIT) break;
+      if (page === MAX_PAGES - 1) more = true;
+    }
+    if (rawTotal > 0 && loaded.length === 0) throw new Error('No valid services');
+    services = loaded;
+    hasMore = more;
     renderServices();
+    updateTopButton();
     filters.hidden = services.length === 0;
   } catch {
     status.textContent = 'Chưa tải được danh mục dịch vụ. Bạn có thể thử lại.';
@@ -219,3 +249,101 @@ retry.addEventListener('click', () => {
   loadServices();
 });
 loadServices();
+
+// Keep priority and slug mapping identical to web/v2/app/routes.js homeSlugFor().
+const ROLE_PRIORITY = ['admin', 'coop', 'provider', 'operator', 'farmer'];
+const SLUG_BY_API_ROLE = {
+  farmer: 'nong-dan',
+  provider: 'chu-may',
+  operator: 'tho-lai',
+  coop: 'htx',
+  admin: 'quan-tri',
+};
+
+function homeSlugFor(user) {
+  const roles = Array.isArray(user?.roles) ? user.roles : [];
+  const top = ROLE_PRIORITY.find((r) => roles.includes(r));
+  return top && Object.hasOwn(SLUG_BY_API_ROLE, top) ? SLUG_BY_API_ROLE[top] : null;
+}
+
+function dashboardHrefFor(user) {
+  const slug = homeSlugFor(user);
+  return slug ? `/v2/#/${slug}` : '/v2/#/chung/C-02';
+}
+
+const registerLink = document.querySelector('[data-auth-register]');
+const loginLink = document.querySelector('[data-auth-login]');
+const dashboardLink = document.querySelector('[data-auth-dashboard]');
+const logoutButton = document.querySelector('[data-auth-logout]');
+const authStatus = document.querySelector('[data-auth-status]');
+
+function setAuthMessage(message) {
+  if (!authStatus) return;
+  authStatus.textContent = message;
+  authStatus.hidden = !message;
+}
+
+function setGuestState() {
+  if (registerLink) registerLink.hidden = false;
+  loginLink.hidden = false;
+  dashboardLink.hidden = true;
+  dashboardLink.href = '/v2/#/chung/C-02';
+  logoutButton.hidden = true;
+  logoutButton.disabled = false;
+  logoutButton.removeAttribute('aria-busy');
+  setAuthMessage('');
+}
+
+async function syncAuth() {
+  try {
+    const response = await fetch('/api/me', { headers: { Accept: 'application/json', Prefer: 'anonymous' }, signal: AbortSignal.timeout(3000) });
+    if (!response.ok) return;
+    const me = await response.json();
+    const user = me?.user !== undefined ? me.user : me;
+    if (!user) return;
+    dashboardLink.href = dashboardHrefFor(user);
+    if (registerLink) registerLink.hidden = true;
+    loginLink.hidden = true;
+    dashboardLink.hidden = false;
+    logoutButton.hidden = false;
+    setAuthMessage('');
+  } catch { /* Guest state remains visible. */ }
+}
+
+logoutButton.addEventListener('click', async () => {
+  if (logoutButton.disabled) return;
+  logoutButton.disabled = true;
+  logoutButton.setAttribute('aria-busy', 'true');
+  setAuthMessage('');
+  try {
+    const response = await fetch('/api/auth/logout', { method: 'POST', headers: { Accept: 'application/json' } });
+    if (response.ok || response.status === 401) {
+      const hadFocus = document.activeElement === logoutButton;
+      setGuestState();
+      if (hadFocus) loginLink.focus();
+      return;
+    }
+    logoutButton.disabled = false;
+    logoutButton.removeAttribute('aria-busy');
+    setAuthMessage('Chưa đăng xuất được. Vui lòng thử lại.');
+  } catch {
+    logoutButton.disabled = false;
+    logoutButton.removeAttribute('aria-busy');
+    setAuthMessage('Không kết nối được máy chủ. Vui lòng thử lại.');
+  }
+});
+syncAuth();
+
+const topButton = document.querySelector('.back-to-top');
+const footer = document.querySelector('.site-footer');
+function updateTopButton() {
+  if (!topButton) return;
+  topButton.hidden = window.scrollY <= 320;
+  const footerOverlap = footer ? Math.max(0, window.innerHeight - footer.getBoundingClientRect().top) : 0;
+  const bottom = Math.min(Math.ceil(20 + footerOverlap), Math.max(20, window.innerHeight - 140));
+  topButton.style.bottom = `${bottom}px`;
+}
+window.addEventListener('scroll', updateTopButton, { passive: true });
+window.addEventListener('resize', updateTopButton, { passive: true });
+topButton?.addEventListener('click', () => window.scrollTo({ top: 0, behavior: motion.matches ? 'smooth' : 'instant' }));
+updateTopButton();

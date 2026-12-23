@@ -1,6 +1,7 @@
 // Màn nông dân F-01..F-15 dùng API thật. Dữ liệu mô phỏng có nhãn riêng.
 import { ApiError, newIdempotencyKey } from '../../api.js';
 import { ui } from '../kit/ui.js';
+import { coopCompare, machineType } from './coop-compare.js';
 import { labels as R } from '../kit/labels.js';
 import { apiButton, apiForm, assumedBadge, errorText } from '../app/actions.js';
 import { url } from '../app/routes.js';
@@ -1095,8 +1096,8 @@ async function addFieldScreen(ctx) {
     fields: [
       h('div', { class: 'farmer-task-panel farmer-task-clear stack-sm' },
         saved
-          ? ui.note({ tone: 'info', text: `Diện tích đã lưu: ${areaText(saved.areaM2)}${saved.calculatedAreaM2 ? ', máy chủ tính từ ranh' : ', nhập tay'}.` })
-          : ui.note({ tone: 'info', text: 'Có thể lưu tên, địa phương và diện tích trước. Ranh trên bản đồ là tùy chọn, chỉ lưu sau khi đồng ý lưu vị trí.' }),
+          ? ui.note({ tone: 'info', text: `Đã lưu: ${areaText(saved.areaM2)}${saved.calculatedAreaM2 ? ' (từ ranh)' : ' (nhập tay)'}.` })
+          : ui.note({ tone: 'info', text: 'Lưu tên, địa phương và diện tích trước; vẽ ranh trên bản đồ là tùy chọn.' }),
         h('section', { class: 'farmer-field-draw stack-sm' }, mapTitle, mapBody)),
       h('div', { class: 'farmer-task-panel farmer-task-add__form stack' },
         h('h2', { class: 'farmer-task-only' }, saved ? 'Thông tin thửa ruộng' : 'Thông tin thửa mới'),
@@ -1216,7 +1217,7 @@ async function fieldAccessScreen(ctx) {
     ? `Đã lưu ranh thửa (${ringPts.length} đỉnh, ${areaText(field?.areaM2 ?? data.details.areaM2)}).`
     : data.details.locationConsent
       ? 'Đã đồng ý lưu tọa độ; thửa này chưa có ranh trên bản đồ.'
-      : 'Chưa lưu ranh thửa. Vẽ hoặc sửa ranh thửa trên bản đồ ở màn Sửa thửa (F-03).';
+      : 'Chưa lưu ranh thửa. Vẽ hoặc sửa ranh thửa trên bản đồ ở màn Sửa thửa.';
   const boundaryActions = h('div', { class: 'btn-row' },
     ui.button({
       label: ringPts?.length ? 'Sửa ranh trên bản đồ' : 'Vẽ ranh trên bản đồ',
@@ -1270,6 +1271,9 @@ async function fieldAccessScreen(ctx) {
 
 /* ---------- F-05 Dat dich vu & F-06 Bang gia truoc khi xac nhan ---------- */
 
+const SERVICE_PAGE_LIMIT = 100;
+const SERVICE_MAX_PAGES = 5;
+
 function defaultBookingTimes() {
   const now = Date.now();
   const start = new Date(now + 24 * R.HOUR);
@@ -1281,15 +1285,26 @@ function defaultBookingTimes() {
   };
 }
 
+async function loadBookableServices(ctx) {
+  const services = [];
+  for (let page = 0; page < SERVICE_MAX_PAGES; page += 1) {
+    const res = await ctx.api.request('GET', `/api/services?limit=${SERVICE_PAGE_LIMIT}&offset=${page * SERVICE_PAGE_LIMIT}`, { auth: true });
+    if (ctx.stale()) return null;
+    const batch = Array.isArray(res?.data?.items) ? res.data.items : [];
+    services.push(...batch);
+    if (batch.length < SERVICE_PAGE_LIMIT) break;
+  }
+  return services;
+}
+
 async function bookServiceScreen(ctx) {
-  const [fieldsRes, servicesRes] = await Promise.all([
+  const [fieldsRes, services] = await Promise.all([
     ctx.api.request('GET', '/api/fields?limit=100&offset=0', { auth: true }),
-    ctx.api.request('GET', '/api/services?limit=100&offset=0', { auth: true }),
+    loadBookableServices(ctx),
   ]);
-  if (ctx.stale()) return h('div');
+  if (ctx.stale() || !services) return h('div');
 
   const fields = fieldsRes.data.items || [];
-  const services = servicesRes.data.items || [];
 
   if (!fields.length) {
     return wrap(ui.empty({
@@ -1299,6 +1314,52 @@ async function bookServiceScreen(ctx) {
       action: ui.button({ label: 'Thêm thửa ruộng', kind: 'primary', size: 'lg', block: true, href: fUrl('F-03'), icon: 'plus-circle' }),
     }));
   }
+
+  const hashQuery = String(globalThis.location?.hash || '').split('?')[1] || '';
+  const hasServiceParam = Object.prototype.hasOwnProperty.call(ctx.params, 'service')
+    || /(?:^|&)service(?:=|$)/.test(hashQuery);
+  const requestedRaw = typeof ctx.params.service === 'string' ? ctx.params.service.trim() : '';
+  let requestedServiceMissing = false;
+  let selectedServiceId = '';
+
+  if (hasServiceParam) {
+    if (!requestedRaw || !isUuid(requestedRaw)) {
+      requestedServiceMissing = true;
+    } else {
+      const requestedId = requestedRaw.toLowerCase();
+      let found = services.find((s) => s.id === requestedId);
+      if (!found) {
+        try {
+          const serviceRes = await ctx.api.request('GET', `/api/services/${requestedId}`, { auth: true });
+          if (ctx.stale()) return h('div');
+          const fetched = serviceRes?.data?.service;
+          if (fetched && isUuid(fetched.id)) {
+            services.push(fetched);
+            found = fetched;
+          } else {
+            requestedServiceMissing = true;
+          }
+        } catch (error) {
+          if (ctx.stale()) return h('div');
+          if (error instanceof ApiError && error.status === 404) {
+            requestedServiceMissing = true;
+          } else {
+            throw error;
+          }
+        }
+      }
+      if (found) selectedServiceId = found.id;
+    }
+  } else {
+    selectedServiceId = isUuid(mem.bookingDraft.serviceId) && services.some((s) => s.id === mem.bookingDraft.serviceId)
+      ? mem.bookingDraft.serviceId
+      : (services[0]?.id || '');
+  }
+
+  if (requestedServiceMissing) {
+    mem.bookingDraft.serviceId = '';
+  }
+
   if (!services.length) {
     return wrap(ui.empty({
       icon: 'tractor',
@@ -1312,9 +1373,6 @@ async function bookServiceScreen(ctx) {
   let selectedFieldId = isUuid(ctx.params.field) && fields.some((f) => f.id === ctx.params.field.toLowerCase())
     ? ctx.params.field.toLowerCase()
     : (isUuid(mem.bookingDraft.fieldId) && fields.some((f) => f.id === mem.bookingDraft.fieldId) ? mem.bookingDraft.fieldId : fields[0].id);
-  let selectedServiceId = isUuid(ctx.params.service) && services.some((s) => s.id === ctx.params.service.toLowerCase())
-    ? ctx.params.service.toLowerCase()
-    : (isUuid(mem.bookingDraft.serviceId) && services.some((s) => s.id === mem.bookingDraft.serviceId) ? mem.bookingDraft.serviceId : services[0].id);
 
   const startMs = Date.parse(ctx.params.start);
   const endMs = Date.parse(ctx.params.end);
@@ -1357,6 +1415,7 @@ async function bookServiceScreen(ctx) {
     })),
     onChange(val) {
       selectedServiceId = val;
+      if (invalidInput && serviceChoices.contains(invalidInput)) clearError();
       refreshEstimate();
     },
   });
@@ -1365,7 +1424,8 @@ async function bookServiceScreen(ctx) {
   startInput.required = true;
   endInput.required = true;
   fieldSelect.required = true;
-  const estimateBox = h('div', { class: 'farmer-surcharge' });
+  const estimateBox = h('div', { class: 'farmer-surcharge price-highlight', 'aria-live': 'polite' });
+  const compareSlot = h('div', { class: 'farmer-compare-slot' });
   const errBox = h('p', { id: 'booking-input-error', class: 'msg msg--error', role: 'alert', hidden: true });
   let invalidInput;
   function clearError() {
@@ -1392,9 +1452,17 @@ async function bookServiceScreen(ctx) {
     const f = fields.find((x) => x.id === selectedFieldId);
     const s = services.find((x) => x.id === selectedServiceId);
     ui.clear(estimateBox);
-    if (!f || !s) return;
+    if (!f || !s) {
+      compareSlot.replaceChildren();
+      estimateBox.append(h('p', { class: 'small muted' }, 'Chọn thửa ruộng và dịch vụ để xem đơn giá và tạm tính.'));
+      return;
+    }
     const total = quoteTotalVnd(s.pricePerHaVnd, f.areaM2);
+    compareSlot.replaceChildren();
+    const compare = coopCompare({ services: [s], type: machineType(s), area: String(f.areaM2 / 10000) });
+    if (compare) compareSlot.append(h('details', { class: 'farmer-compare' }, h('summary', null, 'Tham khảo so sánh giá giữa các HTX (dữ liệu minh họa)'), compare));
     estimateBox.append(
+      h('p', { class: 'booking-unit-price' }, `Đơn giá: ${formatVnd(s.pricePerHaVnd)}/ha`),
       h('div', { class: 'row row--between' },
         h('span', { class: 'muted' }, 'Tạm tính theo diện tích'),
         s.dataLabel === 'synthetic' ? assumedBadge('Giá mô phỏng') : null),
@@ -1428,7 +1496,9 @@ async function bookServiceScreen(ctx) {
         const startAt = localToUtcIso(startInput.value);
         const endAt = localToUtcIso(endInput.value);
         if (!isUuid(selectedFieldId)) return rejectInput(fieldSelect, 'Chọn thửa ruộng.');
-        if (!isUuid(selectedServiceId)) return rejectInput(serviceChoices.querySelector('input'), 'Chọn dịch vụ.');
+        if (!isUuid(selectedServiceId) || !services.some((s) => s.id === selectedServiceId)) {
+          return rejectInput(serviceChoices.querySelector('input'), 'Chọn dịch vụ.');
+        }
         if (!startAt) return rejectInput(startInput, 'Nhập thời điểm bắt đầu hợp lệ.');
         if (!endAt) return rejectInput(endInput, 'Nhập thời điểm kết thúc hợp lệ.');
         const span = Date.parse(endAt) - Date.parse(startAt);
@@ -1469,6 +1539,11 @@ async function bookServiceScreen(ctx) {
     fieldSelectionDetails,
     harvestFields,
     harvestNotice,
+    requestedServiceMissing ? ui.banner({
+      tone: 'warn',
+      title: 'Dịch vụ không còn khả dụng',
+      text: 'Dịch vụ bạn vừa chọn không còn khả dụng. Hãy chọn một dịch vụ khác bên dưới.',
+    }) : null,
     h('div', { class: 'field' },
       h('div', { class: 'field__label' }, 'Dịch vụ (bắt buộc)'),
       serviceChoices),
@@ -1480,7 +1555,7 @@ async function bookServiceScreen(ctx) {
     h('h2', { class: 'farmer-task-only' }, 'Kiểm tra trước khi xem giá'), estimateBox));
 
   submitBtn.setAttribute('form', form.id);
-  return taskAction(ctx, taskWrap('farmer-task-book', form), form.querySelector('.farmer-task-action-slot'), submitBtn);
+  return taskAction(ctx, taskWrap('farmer-task-book', form, compareSlot), form.querySelector('.farmer-task-action-slot'), submitBtn);
 }
 
 async function quoteConfirmScreen(ctx) {
@@ -1803,14 +1878,14 @@ async function bookingDetailScreen(ctx) {
   if (details.dispute) {
     const medLevel = MEDIATION_LEVEL_BADGE[details.dispute.mediationLevel] || MEDIATION_LEVEL_BADGE.HTX;
     actionItems.push(ui.listItem({
-      title: 'Khiếu nại của đơn (F-13)',
+      title: 'Khiếu nại của đơn',
       meta: `${DISPUTE_REASONS[details.dispute.reason] || details.dispute.reason} · ${DISPUTE_STATUS_LABELS[details.dispute.status] || details.dispute.status} · ${medLevel[0]}`,
       right: ui.badge(DISPUTE_STATUS_LABELS[details.dispute.status] || details.dispute.status, details.dispute.status === 'OPEN' ? 'warn' : 'outline'),
       icon: 'warning',
       href: fUrl('F-13', { id: details.dispute.id }),
     }));
     actionItems.push(ui.listItem({
-      title: 'Kết quả hòa giải (F-14)',
+      title: 'Kết quả hòa giải',
       meta: details.dispute.mediationLevel === 'ADMIN'
         ? 'Đang ở cấp Quản trị viên độc lập; xem phương án và đồng ý theo phiên bản'
         : 'Đang hòa giải cấp HTX; có thể xem phương án hoặc yêu cầu chuyển lên Quản trị',
@@ -1820,7 +1895,7 @@ async function bookingDetailScreen(ctx) {
     }));
   } else if (booking.state === 'ASSIGNED') {
     actionItems.push(ui.listItem({
-      title: 'Mở khiếu nại về đơn này (F-13)',
+      title: 'Mở khiếu nại về đơn này',
       meta: 'Ghi nhận bất đồng về diện tích, chất lượng hoặc thanh toán',
       icon: 'warning',
       href: fUrl('F-13', { booking: id }),
@@ -1831,7 +1906,7 @@ async function bookingDetailScreen(ctx) {
     ? ui.card({
       title: 'Tình trạng ruộng và kiểm tra thực địa',
       subtitle: 'Tách riêng phần chủ ruộng tự khai báo và kết quả kiểm tra độc lập của HTX.',
-      actions: ui.button({ label: 'Mở F-08', size: 'sm', kind: 'secondary', href: fUrl('F-08', { id }) }),
+      actions: ui.button({ label: 'Xem tình trạng', size: 'sm', kind: 'secondary', href: fUrl('F-08', { id }) }),
       body: h('div', { class: 'stack-sm' },
         ui.kv([
           ['Khai báo của chủ ruộng', h('span', { class: 'row' },
@@ -2026,18 +2101,18 @@ async function readinessScreen(ctx) {
       body: h('div', { class: 'stack-sm' },
         h('div', { class: 'row row--between' }, checklistCount, ui.badge(...summary.declaration.badge)),
         h('div', { class: 'stack-sm farmer-ready-list' }, rows),
-        h('p', { class: 'small muted' }, 'Thông tin chủ ruộng tự kiểm tra và khai báo, không thay cho kiểm tra thực địa của HTX.'),
+        h('p', { class: 'small muted' }, 'Chủ ruộng tự khai báo; không thay kiểm tra thực địa của HTX.'),
         readyData.readiness
-          ? h('p', { class: 'small muted' }, `Khai báo gần nhất lúc ${formatIso(readyData.readiness.confirmedAt)}.`)
-          : h('p', { class: 'small muted' }, 'Chưa có bản khai báo nào cho đơn này.'),
+          ? h('p', { class: 'small muted' }, `Khai báo lúc ${formatIso(readyData.readiness.confirmedAt)}.`)
+          : h('p', { class: 'small muted' }, 'Chưa khai báo.'),
         saveWarning,
         save,
         save ? unchangedHint : null,
         !readyData.canConfirm
           ? ui.banner({
             tone: 'warn',
-            title: 'Chưa thể cập nhật khai báo',
-            text: 'Đơn phải nằm trong gói đang mở hoặc đã nhận và chưa bắt đầu ca máy thì mới cập nhật được.',
+            title: 'Chưa thể cập nhật',
+            text: 'Chỉ cập nhật khi đơn thuộc gói đang mở/đã nhận và chưa bắt đầu ca.',
           })
           : null),
     }),
@@ -2064,7 +2139,7 @@ async function acceptanceScreen(ctx) {
   const blocked = Boolean(permissions?.blockedByDispute);
   const canConsent = permissions?.party === 'owner' && !blocked && Boolean(acceptance) && !acceptance.agreed && !acceptance.consents?.owner;
   const acceptanceEvCard = await acceptanceEvidenceCard(ctx, id, {
-    subtitle: 'Ảnh bổ trợ hồ sơ nghiệm thu sau khi hoàn thành ca máy.',
+    subtitle: 'Ảnh bổ trợ sau khi hoàn thành ca máy.',
   });
   if (ctx.stale()) return h('div');
 
@@ -2270,7 +2345,7 @@ async function settlementScreen(ctx) {
       })))
       : h('p', { class: 'muted' }, 'Chưa có khoản ghi báo nào.')), 'farmer-task-wide'),
     h('div', { class: 'btn-row farmer-task-wide' },
-      ui.button({ label: 'Xem nghiệm thu', kind: 'secondary', href: fUrl('F-11', { id }), icon: 'signature' }),
+      summary ? ui.button({ label: 'Xem nghiệm thu', kind: 'secondary', href: fUrl('F-11', { id }), icon: 'signature' }) : null,
       ui.button({ label: 'Chi tiết đơn', kind: 'secondary', href: fUrl('F-07', { id }), icon: 'arrow-left' })),
   );
 }
@@ -2558,7 +2633,7 @@ async function disputesScreen(ctx) {
       }),
       mediationStatusCard(dispute, escalations),
       ui.button({
-        label: 'Xem phương án và kết quả hòa giải (F-14)',
+        label: 'Xem phương án và kết quả hòa giải',
         kind: 'primary',
         size: 'lg',
         block: true,
@@ -2827,7 +2902,7 @@ async function postponementScreen(ctx) {
     }), 'farmer-task-wide'),
     taskNode(ui.note({
       tone: 'info',
-      text: 'Dời lịch áp dụng cho toàn bộ gói việc trước khi ca máy bắt đầu. Lịch mới chỉ có hiệu lực khi tất cả chủ ruộng trong gói và chủ máy cùng đồng ý đúng phiên bản.',
+      text: 'Áp dụng cho cả gói trước khi mở ca; chỉ đổi giờ khi tất cả chủ ruộng và chủ máy đồng ý cùng phiên bản.',
     }), 'farmer-task-wide'),
     latest ? [
       ui.card({

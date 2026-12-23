@@ -748,14 +748,14 @@ function freezeBanner(status) {
     return ui.banner({
       tone: 'warn',
       title: 'Vụ việc đang mở',
-      text: 'Tạm chặn ghi nhận tài chính đến khi hai bên đồng ý phương án hoặc vụ việc đóng chưa giải quyết. Nền tảng không giữ hay chuyển tiền.',
+      text: 'Tạm chặn ghi nhận tài chính cho đến khi đóng vụ việc. Nền tảng không giữ tiền.',
     });
   }
   if (status === 'CLOSED_UNRESOLVED') {
     return ui.banner({
       tone: 'error',
       title: 'Đã đóng chưa giải quyết',
-      text: 'Nghĩa vụ liên quan vẫn đang tranh chấp và tiếp tục chặn ghi nhận tài chính. Đây không phải thỏa thuận, công nợ hay lệnh thanh toán.',
+      text: 'Nghĩa vụ vẫn đang tranh chấp, tiếp tục chặn ghi nhận tài chính. Không phải công nợ hay lệnh thanh toán.',
     });
   }
   if (status === 'RESOLVED') {
@@ -765,7 +765,7 @@ function freezeBanner(status) {
       text: 'Đồng ý phương án là ghi nhận ý kiến hai bên, không phải thi hành tự động. Hệ thống không tự hoàn tiền hay trừ tiền.',
     });
   }
-  return ui.banner({ tone: 'info', title: 'Vụ việc đã đóng', text: 'Không thể thao tác thêm trên vụ việc này.' });
+  return ui.banner({ tone: 'info', title: 'Vụ việc đã đóng', text: 'Không thể thao tác thêm.' });
 }
 
 function actorLabelInDispute(dispute, actorId) {
@@ -1637,9 +1637,26 @@ async function platformParametersScreen(ctx) {
     }) }));
 }
 
+const COMPLIANCE_SOURCE = new Map([
+  ['recruitment', 'Tuyển thợ'],
+  ['job_report', 'Báo cáo tin tuyển'],
+  ['parameters', 'Tham số vận hành'],
+]);
 const COMPLIANCE_ACTION = new Map([
   ['PARAMETERS_CHANGED', 'Đã lưu phiên bản tham số giả định'], ['PARAMETERS_UPDATED', 'Đã cập nhật tham số giả định'],
   ['JOB_CLOSED', 'Đã đóng tin tuyển'],
+  ['job.created', 'Đăng tin tuyển thợ'], ['job.closed', 'Đóng tin tuyển thợ'],
+  ['application.created', 'Thợ nộp đơn ứng tuyển'], ['application.offered', 'Gửi đề nghị nhận việc'],
+  ['application.withdrawn', 'Thợ rút đơn ứng tuyển'],
+  ['offer.created', 'Tạo đề nghị nhận việc'],
+  ['offer.accepted', 'Thợ đồng ý nhận việc'], ['offer.declined', 'Thợ từ chối đề nghị'],
+]);
+const COMPLIANCE_STATUS = new Map([
+  ['OPEN', ['Đang mở', 'info']], ['CLOSED', ['Đã đóng', 'outline']],
+  ['APPLIED', ['Đã ứng tuyển', 'idle']], ['OFFERED', ['Đã gửi đề nghị', 'warn']],
+  ['ACCEPTED', ['Đã nhận việc', 'ok']], ['DECLINED', ['Đã từ chối', 'outline']],
+  ['WITHDRAWN', ['Đã rút đơn', 'outline']], ['REVIEWED', ['Đã xem xét', 'ok']],
+  ['DISMISSED', ['Đã bác', 'outline']],
 ]);
 const REPORT_EVENT = new Map([
   ['OPEN', 'Đã nhận báo cáo tin tuyển'], ['REVIEWED', 'Đã xem xét báo cáo tin tuyển'],
@@ -1661,13 +1678,16 @@ async function complianceScreen(ctx) {
       emptyTitle: 'Chưa có sự kiện tuân thủ nào',
       emptyText: 'Nhật ký thay đổi tham số, tuyển dụng và báo cáo tin tuyển sẽ hiện ở đây.',
       cols: [
-        { key: 'source', label: 'Nguồn', render: (r) => h('span', { class: 'admin-wrap-text' }, r.source || '') },
+        { key: 'source', label: 'Nguồn', render: (r) => h('span', { class: 'admin-wrap-text', title: r.source || '' }, COMPLIANCE_SOURCE.get(r.source) || r.source || '') },
         { key: 'action', label: 'Sự kiện', render: (r) => {
           const action = r.source === 'job_report' ? REPORT_EVENT.get(r.action) : COMPLIANCE_ACTION.get(r.action);
           return h('span', { class: 'admin-wrap-text' }, action ? h('strong', { class: 'admin-log-label' }, action) : null,
             h('span', { class: action ? 'admin-log-code small muted' : 'admin-log-code' }, r.action || 'Không có mã sự kiện'));
         } },
-        { key: 'to_status', label: 'Trạng thái', render: (r) => h('span', { class: 'admin-wrap-text' }, r.to_status || '') },
+        { key: 'to_status', label: 'Trạng thái', render: (r) => {
+          const st = COMPLIANCE_STATUS.get(r.to_status);
+          return st ? ui.badge(st[0], st[1]) : h('span', { class: 'admin-wrap-text' }, r.to_status || '');
+        } },
         { key: 'created_at', label: 'Thời điểm', render: (r) => h('span', { class: 'small muted', title: r.created_at }, isInstant(r.created_at) ? fmtTime(r.created_at) : String(r.created_at || '')) },
       ],
     }) }));

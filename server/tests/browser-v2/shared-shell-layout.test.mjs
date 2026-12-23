@@ -132,6 +132,12 @@ try {
     await browser.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
     await browser.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
     const wrapped = await measureEnd();
+    if (narrow) {
+      await browser.ev('window.scrollTo(0, document.scrollingElement.scrollHeight)');
+      await browser.sleep(100);
+      const topButton = await browser.ev(`(()=>{const b=document.querySelector('#v2-back-to-top'),r=b.getBoundingClientRect();const obstacles=[...document.querySelectorAll('.actionbar,.tabbar,.toast')].filter(e=>getComputedStyle(e).position==='fixed'||e.matches('.toast')).map(e=>e.getBoundingClientRect());return {count:document.querySelectorAll('#v2-back-to-top').length,outside:!b.closest('#app'),hidden:b.hidden,w:r.width,h:r.height,clear:obstacles.every(o=>r.bottom<=o.top||r.right<=o.left||r.left>=o.right)}})()`);
+      assert.deepEqual(topButton, { count:1,outside:true,hidden:false,w:48,h:48,clear:true });
+    }
     assert.ok(wrapped.focused && wrapped.hit && wrapped.lastBottom <= 740, `Tab did not expose final input at ${width}px: ${JSON.stringify(wrapped)}`);
     assert.ok(wrapped.scrollY >= wrapped.max - 2, `toast did not preserve end scroll at ${width}px: ${JSON.stringify(wrapped)}`);
     if (narrow) {
@@ -398,6 +404,13 @@ try {
   })()`);
   assert.equal(crossRouteCheck.activeName, null, 'focus leaked from C-01 email input across to C-04');
 
+  assert.equal(await browser.ev("document.querySelectorAll('#v2-back-to-top').length"), 1, 'route changes keep one floating button');
+  await browser.send('Emulation.setEmulatedMedia', { features: [{ name:'prefers-reduced-motion',value:'reduce' }] });
+  await browser.ev("document.body.style.minHeight='2200px';window.scrollTo(0,700)");
+  await browser.waitFor("!document.querySelector('#v2-back-to-top').hidden");
+  await browser.click('#v2-back-to-top');
+  assert.equal(await browser.ev('window.scrollY'), 0, 'reduced-motion back-to-top must scroll instantly');
+  assert.equal(await browser.ev("document.querySelector('#v2-back-to-top').hidden"), true);
   assert.deepEqual(browser.errors, []);
   assert.deepEqual(browser.consoleErrors, []);
   console.log('shared-shell responsive/focus regression passed: 320, 390, 1024, 1440px');

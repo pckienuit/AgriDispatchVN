@@ -801,7 +801,7 @@ async function jobDetail(ctx) {
         ['Đăng lúc', ui.fmt.dateTime(Date.parse(job.createdAt))],
         job.closedAt ? ['Đóng lúc', ui.fmt.dateTime(Date.parse(job.closedAt))] : null,
       ])),
-    ui.note({ tone: 'info', text: 'Điều khoản của tin được chốt thành một phiên bản khi chủ máy gửi đề nghị. Sửa điều khoản sau khi nhận việc phải có xác nhận lại của cả hai bên; tiền công vẫn trả trực tiếp ngoài ứng dụng.' }),
+    ui.note({ tone: 'info', text: 'Điều khoản chốt theo phiên bản đề nghị; sửa sau nhận việc cần hai bên đồng ý. Tiền công trả ngoài ứng dụng.' }),
     reportPanel);
 }
 
@@ -867,7 +867,7 @@ async function applyJob(ctx) {
   });
 
   const notice = h('div', { class: 'op-application__notice' }, ui.note({ tone: 'info',
-    text: 'Gửi đơn chưa giữ chỗ. Chỗ chỉ được giữ sau khi bên tuyển gửi đề nghị và bạn chấp nhận.' }));
+    text: 'Gửi đơn chưa giữ chỗ; chỉ chốt khi bạn đồng ý đề nghị.' }));
   const jobCard = h('section', { class: 'card stack-sm op-application__job' },
     h('h2', null, job.title),
     h('p', { class: 'small muted' }, `${job.locality} · ${formatWindow(job.startAt, job.endAt)}`),
@@ -1146,7 +1146,7 @@ async function workforceProfile(ctx) {
   const certName = ui.input({ name: 'certName', maxlength: 120 });
   const certExpiry = ui.input({ name: 'certExpiry', type: 'date' });
   const form = apiForm({
-    fields: [ui.note({ tone: 'info', text: 'Kỹ năng và chứng chỉ do bạn tự khai. Nền tảng chưa xác minh giấy tờ từ biểu mẫu này.' }), ui.field({ label: 'Kỹ năng, cách nhau bằng dấu phẩy', input: skills }), ui.field({ label: 'Tên chứng chỉ muốn thêm', input: certName }), ui.field({ label: 'Ngày hết hạn', input: certExpiry })],
+    fields: [ui.note({ tone: 'info', text: 'Thông tin tự khai, nền tảng chưa xác minh giấy tờ.' }), ui.field({ label: 'Kỹ năng, cách nhau bằng dấu phẩy', input: skills }), ui.field({ label: 'Tên chứng chỉ muốn thêm', input: certName }), ui.field({ label: 'Ngày hết hạn', input: certExpiry })],
     submitLabel: 'Lưu hồ sơ',
     async run(fd) {
       const nextSkills = String(fd.get('skills')).split(',').map((s) => s.trim()).filter(Boolean);

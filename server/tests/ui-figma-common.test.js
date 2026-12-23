@@ -58,7 +58,7 @@ test('biểu tượng thẻ dịch vụ vẫn theo machineType rồi mã seed', 
 });
 
 test('C-01 xếp lại cụm CTA phụ: 390 theo 1:2562, desktop giữ thứ tự đang dùng', () => {
-  assert.deepEqual(loginActionOrder(true), ['signup', 'legacy', 'forgot']);
+  assert.deepEqual(loginActionOrder(true), ['forgot', 'signup', 'legacy']);
   assert.deepEqual(loginActionOrder(false), ['forgot', 'signup', 'legacy']);
   assert.equal(LOGIN_ACTION_LABEL.signup, 'Đăng ký tài khoản mới');
   assert.equal(LOGIN_ACTION_LABEL.legacy, 'Chuyển đổi tài khoản cũ sang email');
@@ -83,7 +83,7 @@ test('C-04 dùng hai CTA full-width, giữ nguyên đích và điều kiện sig
 
 test('sắp xếp CTA mobile theo thứ tự đọc của Figma, desktop giữ thứ tự hiện có', async () => {
   const { arrangeLoginActions } = await import('../../web/v2/screens/common.js');
-  const nodes = ['signup', 'legacy', 'forgot'].map((key) => ({ key, dataset: { authPart: key }, isConnected: true }));
+  const nodes = ['forgot', 'signup', 'legacy'].map((key) => ({ key, dataset: { authPart: key }, isConnected: true }));
   const box = {
     children: [...nodes],
     contains: () => false,
@@ -97,7 +97,7 @@ test('sắp xếp CTA mobile theo thứ tự đọc của Figma, desktop giữ t
   globalThis.document = { querySelector: () => box, activeElement: null };
   globalThis.matchMedia = (query) => ({ matches: query === '(max-width: 959px)' });
   arrangeLoginActions();
-  assert.deepEqual(box.children.map((node) => node.key), ['signup', 'legacy', 'forgot']);
+  assert.deepEqual(box.children.map((node) => node.key), ['forgot', 'signup', 'legacy']);
   globalThis.matchMedia = (query) => ({ matches: query !== '(max-width: 959px)' });
   arrangeLoginActions();
   assert.deepEqual(box.children.map((node) => node.key), ['forgot', 'signup', 'legacy']);

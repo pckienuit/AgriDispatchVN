@@ -26,7 +26,7 @@ export function safeNext(value, built) {
 }
 
 function passwordInput({ id = 'login-password', name = 'password', autocomplete, placeholder = 'Nhập mật khẩu', what = 'mật khẩu' }) {
-  const input = ui.input({ type: 'password', name, autocomplete, maxlength: 128, placeholder });
+  const input = ui.input({ type: 'password', name, autocomplete, placeholder });
   input.id = id;
   const toggle = h('button', { class: 'btn btn--ghost password-toggle', type: 'button', 'aria-controls': id, 'aria-label': `Hiện ${what}` }, 'Hiện');
   toggle.addEventListener('click', () => {
@@ -43,7 +43,11 @@ const EMAIL_RE = /^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/i;
 const USERNAME_RE = /^[a-z0-9_]{3,30}$/;
 const EMAIL_OTP_RE = /^\d{6}$/;
 const RESET_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
-const PASSWORD_HINT = ['Mật khẩu dài', '12 đến 128 byte UTF-8;', 'dấu tiếng Việt tính theo byte.'].join(' ');
+const PASSWORD_HINT = 'Tối thiểu 12 byte (tương đương 12 ký tự không dấu; mỗi chữ có dấu tiếng Việt chiếm 2 đến 3 byte), tối đa 128 byte.';
+export function passwordMeterText(value) {
+  const bytes = passwordBytes(value);
+  return bytes < 12 ? `Còn thiếu ${12 - bytes} byte` : bytes <= 128 ? `Đạt độ dài (${bytes}/128 byte)` : 'Vượt giới hạn 128 byte, hãy rút ngắn bớt';
+}
 
 function validPhone(value) {
   const compact = String(value || '').replace(/[\s.-]/g, '');
@@ -285,8 +289,8 @@ export const LOGIN_ACTION_LABEL = Object.freeze({
   legacy: 'Chuyển đổi tài khoản cũ sang email',
   forgot: 'Quên mật khẩu?',
 });
-export const loginActionOrder = (narrow) => narrow ? ['signup', 'legacy', 'forgot'] : ['forgot', 'signup', 'legacy'];
-const loginActionOrderWithDivider = (narrow) => narrow ? ['divider', 'signup', 'legacy', 'forgot'] : ['forgot', 'divider', 'signup', 'legacy'];
+export const loginActionOrder = () => ['forgot', 'signup', 'legacy'];
+const loginActionOrderWithDivider = () => ['forgot', 'divider', 'signup', 'legacy'];
 
 export function errorActions({ signedIn, denied }) {
   const actions = [{ label: signedIn ? 'Về trang chính' : 'Đăng nhập', kind: 'primary', block: true, target: signedIn ? 'home' : 'login' }];
@@ -300,10 +304,7 @@ function authPage({ intro, panel, wide, footer, login = false }) {
     footer);
 }
 
-/* Figma orders login actions differently per viewport: desktop keeps recovery above the divider,
-   mobile puts register first. Reorder the real nodes so DOM and keyboard order follow the visual
-   order instead of CSS order or positive tabindex. */
-const AUTH_NARROW = globalThis.matchMedia?.('(max-width: 959px)') || null;
+// One logical action order at every viewport. Recovery lives beside the remember control.
 export function arrangeLoginActions() {
   const box = globalThis.document?.querySelector?.('.auth-actions[data-auth-order]');
   if (!box) return;
@@ -311,8 +312,7 @@ export function arrangeLoginActions() {
   for (const child of [...box.children]) {
     if (child.dataset?.authPart) parts[child.dataset.authPart] = child;
   }
-  const narrow = AUTH_NARROW ? AUTH_NARROW.matches : (globalThis.matchMedia?.('(max-width: 959px)').matches === true);
-  const order = loginActionOrderWithDivider(narrow);
+  const order = loginActionOrderWithDivider();
   const desired = order.map((key) => parts[key]).filter(Boolean);
   if (desired.length === box.children.length && desired.every((el, i) => box.children[i] === el)) return;
   // appendChild moves nodes and blurs a focused action at the breakpoint; restore that same
@@ -320,9 +320,6 @@ export function arrangeLoginActions() {
   const focused = box.contains(globalThis.document.activeElement) ? globalThis.document.activeElement : null;
   for (const el of desired) box.appendChild(el);
   if (focused?.isConnected && globalThis.document.activeElement !== focused) focused.focus({ preventScroll: true });
-}
-if (AUTH_NARROW?.addEventListener) {
-  AUTH_NARROW.addEventListener('change', () => globalThis.setTimeout(arrangeLoginActions, 0));
 }
 
 /* ---------- C-01: verify email OTP ---------- */
@@ -458,16 +455,20 @@ function registerView(ctx) {
   const email = ui.input({ type: 'email', inputmode: 'email', name: 'email', autocomplete: 'email', maxlength: 254, placeholder: mobileLayout ? 'Ví dụ: nongdan@example.com' : 'Ví dụ: ban@example.com' });
   const phone = ui.input({ type: 'tel', inputmode: 'tel', name: 'phone', autocomplete: 'tel', maxlength: 32, placeholder: 'Ví dụ: 0901 234 567' });
   const password = passwordInput({ id: 'register-password', autocomplete: 'new-password' });
+  const meter = h('p', { id: 'register-password-meter', class: 'password-meter small', 'aria-live': 'polite' }, passwordMeterText(''));
+  password.input.setAttribute('aria-describedby', meter.id);
+  password.input.addEventListener('input', () => { meter.textContent = passwordMeterText(password.input.value); });
 
   const f = linkedForm({
     errorId: 'register-error',
     submitLabel: 'Đăng ký và nhận mã xác minh',
     fields: [
       h('div', { class: 'auth-row2' },
-        ui.field({ label: 'Tên người dùng', hint: '3 đến 30 ký tự chữ thường không dấu, số hoặc dấu gạch dưới (_). Chỉ dùng để hiển thị, không dùng để đăng nhập.', input: username, required: true, requiredMark: true }),
-        ui.field({ label: 'Email', hint: 'Dùng để đăng nhập và nhận mã xác minh 6 chữ số.', input: email, required: true, requiredMark: true })),
-      ui.field({ label: 'Số điện thoại liên lạc', hint: 'Chỉ dùng để liên lạc khi điều phối dịch vụ, không dùng để đăng nhập.', input: phone, required: true, requiredMark: true }),
+        ui.field({ label: 'Tên người dùng', hint: '3-30 ký tự thường không dấu, số hoặc _ (chỉ hiển thị).', input: username, required: true, requiredMark: true }),
+        ui.field({ label: 'Email', hint: 'Đăng nhập và nhận mã OTP.', input: email, required: true, requiredMark: true })),
+      ui.field({ label: 'Số điện thoại liên lạc', hint: 'Chỉ dùng để liên lạc, không dùng đăng nhập.', input: phone, required: true, requiredMark: true }),
       ui.field({ id: 'register-password', noId: true, label: 'Mật khẩu', hint: PASSWORD_HINT, input: password.row, required: true, requiredMark: true, fieldClass: 'field--password' }),
+      meter,
       h('div', { class: 'auth-facts' },
         ui.banner({
           tone: 'info',
@@ -477,7 +478,7 @@ function registerView(ctx) {
         ui.banner({
           tone: 'info',
           title: 'Mã OTP xác minh email',
-          text: 'Nhập mã 6 chữ số nhận qua email (hiệu lực 10 phút) để tạo tài khoản, sau đó đăng nhập lại bằng email và mật khẩu.',
+          text: 'Mã 6 số qua email (hiệu lực 10 phút), sau đó đăng nhập lại bằng email và mật khẩu.',
         })),
     ],
     async run(data) {
@@ -518,6 +519,7 @@ function registerView(ctx) {
     },
   });
 
+  password.input.setAttribute('aria-describedby', 'register-password-hint register-password-meter');
   return authPage({
     wide: true,
     intro: authIntro({
@@ -543,10 +545,7 @@ function registerView(ctx) {
           f.form,
           h('div', { class: 'auth-actions' },
             h('hr', { class: 'divider' }),
-            authLinkRow('Đã có tài khoản?', [
-              h('span', { class: 'auth-desk-only' }, 'Đăng nhập ngay'),
-              h('span', { class: 'auth-mob-only' }, 'Đăng nhập'),
-            ], loginHref, 'auth-row--signup'),
+            authLinkRow('Đã có tài khoản?', 'Đăng nhập ngay', loginHref, 'auth-row--signup'),
             h('div', { class: 'auth-actions__row auth-row--legacy auth-mob-only' },
               h('span', { class: 'muted' }, 'Tài khoản cũ dùng SĐT?'),
               h('a', { class: 'auth-link auth-link--strong', href: url('chung', 'C-01', { buoc: 'chuyen-doi', tiep }) }, 'Chuyển đổi sang email')))),
@@ -662,7 +661,7 @@ function resetPasswordView(ctx) {
 
   function renderForm() {
     ui.clear(box);
-    const fresh = passwordInput({ id: 'reset-new-password', name: 'newPassword', autocomplete: 'new-password', placeholder: 'Ít nhất 12 byte UTF-8', what: 'mật khẩu mới' });
+    const fresh = passwordInput({ id: 'reset-new-password', name: 'newPassword', autocomplete: 'new-password', placeholder: 'Tối thiểu 12 ký tự không dấu', what: 'mật khẩu mới' });
     const f = linkedForm({
       errorId: 'reset-password-error',
       submitLabel: 'Đặt lại mật khẩu',
@@ -870,6 +869,17 @@ function login(ctx) {
     value: lastLoginEmail,
   });
   const password = passwordInput({ autocomplete: 'current-password' });
+  const remember = h('input', { id: 'login-remember', type: 'checkbox', checked: true, 'aria-describedby': 'login-remember-hint' });
+  const forgotHref = url('chung', 'C-01', { buoc: 'quen-mat-khau', tiep: ctx.params.tiep });
+  const rememberRow = h('div', { class: 'auth-remember-row' },
+    h('label', { class: 'auth-remember', for: 'login-remember' }, remember, 'Ghi nhớ đăng nhập'),
+    h('a', { class: 'auth-forgot auth-link auth-link--strong', href: forgotHref }, LOGIN_ACTION_LABEL.forgot));
+  remember.addEventListener('change', () => {
+    email.autocomplete = remember.checked ? 'email' : 'off';
+    password.input.autocomplete = remember.checked ? 'current-password' : 'off';
+    lastLoginEmail = remember.checked ? email.value : '';
+  });
+  email.addEventListener('input', () => { lastLoginEmail = remember.checked ? email.value : ''; });
   const unverifiedBox = h('div', { class: 'stack-sm', hidden: true },
     ui.banner({
       tone: 'warn',
@@ -885,6 +895,8 @@ function login(ctx) {
     fields: [
       ui.field({ label: 'Email', hint: 'Đăng nhập bằng email đã xác minh. Số điện thoại chỉ dùng để liên lạc.', hintHidden: true, input: email, required: true, requiredMark: true }),
       ui.field({ id: 'login-password', noId: true, label: 'Mật khẩu', input: password.row, required: true, requiredMark: true }),
+      rememberRow,
+      h('p', { id: 'login-remember-hint', class: 'small muted' }, 'Trình duyệt nhớ gợi ý đăng nhập; không kéo dài phiên.'),
     ],
     async run(data) {
       f.clearAll();
@@ -916,7 +928,7 @@ function login(ctx) {
     },
     onDone(sessionData) {
       pendingVerification = null;
-      lastLoginEmail = '';
+      lastLoginEmail = remember.checked ? email.value.trim().toLowerCase() : '';
       ctx.session.signIn(sessionData);
       ctx.toast('Đăng nhập thành công', 'ok');
       ctx.go(next || ctx.session.homeHash());
@@ -925,12 +937,10 @@ function login(ctx) {
 
   const registerHref = url('chung', 'C-01', { buoc: 'dang-ky', tiep: ctx.params.tiep });
   const legacyHref = url('chung', 'C-01', { buoc: 'chuyen-doi', tiep: ctx.params.tiep });
-  const forgotHref = url('chung', 'C-01', { buoc: 'quen-mat-khau', tiep: ctx.params.tiep });
   f.form.classList.add('auth-form--login');
   globalThis.setTimeout(arrangeLoginActions, 0);
   const signupRow = h('div', { class: 'auth-actions__row auth-row--signup' },
-    h('span', { class: 'muted auth-desk-only' }, 'Chưa có tài khoản?'),
-    h('span', { class: 'muted auth-mob-only' }, 'Chưa có tài khoản hoặc đang dùng tài khoản cũ?'),
+    h('span', { class: 'muted' }, 'Chưa có tài khoản?'),
     h('a', { class: 'auth-link auth-link--strong', href: registerHref }, LOGIN_ACTION_LABEL.signup));
   signupRow.dataset.authPart = 'signup';
 
@@ -956,12 +966,10 @@ function login(ctx) {
       unverifiedBox,
       ui.card({
         title: 'Đăng nhập',
-        subtitle: [h('span', { class: 'auth-desk-only' }, 'Đăng nhập bằng email và mật khẩu.'),
-          h('span', { class: 'auth-mob-only' }, 'Chỉ dùng email đã xác minh để đăng nhập.')],
+        subtitle: null,
         body: h('div', { class: 'stack-sm auth-panel__body' },
           f.form,
           h('div', { class: 'auth-actions', 'data-auth-order': '' },
-            h('a', { class: 'btn btn--secondary btn--block auth-forgot', href: forgotHref, 'data-auth-part': 'forgot' }, LOGIN_ACTION_LABEL.forgot),
             h('hr', { class: 'divider', 'data-auth-part': 'divider' }),
             signupRow,
             legacyRow),
@@ -1068,7 +1076,7 @@ function legacyLinkCard(ctx, user) {
 /* ---------- C-02: doi mat khau va phien dang nhap ---------- */
 function changePasswordCard(ctx) {
   const current = passwordInput({ id: 'current-password', name: 'currentPassword', autocomplete: 'current-password', placeholder: 'Mật khẩu đang dùng', what: 'mật khẩu hiện tại' });
-  const fresh = passwordInput({ id: 'new-password', name: 'newPassword', autocomplete: 'new-password', placeholder: 'Ít nhất 12 byte UTF-8', what: 'mật khẩu mới' });
+  const fresh = passwordInput({ id: 'new-password', name: 'newPassword', autocomplete: 'new-password', placeholder: 'Tối thiểu 12 ký tự không dấu', what: 'mật khẩu mới' });
   const others = h('input', { type: 'checkbox', name: 'revokeOtherSessions', checked: true });
   const f = linkedForm({
     errorId: 'change-password-error',
@@ -1204,7 +1212,7 @@ async function account(ctx) {
     : 'Chưa liên kết';
 
   return h('div', { class: 'card-grid' },
-    h('p', { class: 'muted' }, 'Mỗi tài khoản có thể giữ nhiều vai trò. Chọn bàn làm việc bạn muốn mở ngay bây giờ hoặc gửi yêu cầu kích hoạt thêm vai trò.'),
+    h('p', { class: 'muted' }, 'Chọn vai trò làm việc hoặc gửi yêu cầu thêm vai trò.'),
     user.emailVerified === false ? legacyLinkCard(ctx, user) : null,
     ui.card({ title: 'Tài khoản', body: ui.kv([
       user.username ? ['Tên người dùng', user.username] : ['Tên người dùng', 'Chưa thiết lập'],
@@ -1212,8 +1220,8 @@ async function account(ctx) {
       ['Email', emailLabel],
       ['Số điện thoại liên lạc', user.phone || 'Chưa có'],
     ]) }),
-    ui.card({ title: 'Vai trò làm việc', subtitle: 'Chọn 1 vai trò để vào màn hình chính tương ứng.', body: roleList }),
-    ui.card({ title: 'Xin thêm vai trò', subtitle: 'Quản trị nền tảng duyệt từng yêu cầu. Chưa có bước kiểm giấy tờ.', body: canRequest.length
+    ui.card({ title: 'Vai trò làm việc', body: roleList }),
+    ui.card({ title: 'Xin thêm vai trò', subtitle: 'Quản trị duyệt từng yêu cầu; chưa kiểm giấy tờ.', body: canRequest.length
       ? h('div', { class: 'stack-sm' },
         ui.choices({ name: 'role', label: 'Vai trò muốn xin', value: picked, options: canRequest.map((r) => ({ value: r, label: ROLE_INFO[r].name, desc: ROLE_INFO[r].desc })), onChange(v) { picked = v; } }),
         apiButton({ label: 'Gửi yêu cầu', icon: 'paper-plane-tilt', run: () => ctx.api.request('POST', '/api/role-requests', { auth: true, body: { role: picked } }), okText: 'Đã gửi yêu cầu, chờ quản trị duyệt', onDone: () => ctx.rerender() }))

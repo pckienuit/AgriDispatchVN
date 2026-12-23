@@ -351,7 +351,8 @@ test('C-01 login is email+password only, register uses pendingId in memory, and 
     const loginHarness = makeCtx({ params: {} });
     const loginNode = c01.render(await loginHarness.build());
     const loginInputs = loginNode.querySelectorAll('input');
-    assert.deepEqual(loginInputs.map((i) => i.name), ['email', 'password']);
+    assert.deepEqual(loginInputs.filter((i) => i.type !== 'checkbox').map((i) => i.name), ['email', 'password']);
+    assert.equal(loginInputs.find((i) => i.id === 'login-remember').checked, true);
     assert.equal(loginInputs[0].type, 'email');
     assert.equal(loginNode.textContent.includes('6 chữ số đăng nhập'), false);
 

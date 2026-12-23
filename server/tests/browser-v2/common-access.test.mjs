@@ -107,7 +107,7 @@ async function runFlow(width) {
   // aria-describedby of an input, as the text of each element it points at (hint first, then the error banner).
   const described = (name) => b.ev(`(() => { const ids = document.querySelector('input[name=${name}]').getAttribute('aria-describedby'); return ids ? ids.split(' ').map((id) => document.getElementById(id)?.textContent ?? 'MISSING ' + id) : []; })()`);
   const EMAIL_HINT = 'Đăng nhập bằng email đã xác minh. Số điện thoại chỉ dùng để liên lạc.';
-  const PASSWORD_HINT = ['Mật khẩu dài', '12 đến 128 byte UTF-8;', 'dấu tiếng Việt tính theo byte.'].join(' ');
+  const PASSWORD_HINT = 'Tối thiểu 12 byte (tương đương 12 ký tự không dấu; mỗi chữ có dấu tiếng Việt chiếm 2 đến 3 byte), tối đa 128 byte.';
   assert.deepEqual(await described('email'), [EMAIL_HINT], `${tag} email hint not linked`);
   await b.click(submit);
   await b.waitText('Nhập email.');
@@ -151,9 +151,9 @@ async function runFlow(width) {
   await b.click(submit);
   await b.waitText('Mật khẩu cần ít nhất 12 byte UTF-8.');
   assert.deepEqual(await invalid(), ['password']);
-  assert.deepEqual(await described('password'), [PASSWORD_HINT, 'Mật khẩu cần ít nhất 12 byte UTF-8.'], `${tag} register password hint or error not linked`);
+  assert.deepEqual(await described('password'), [PASSWORD_HINT, 'Còn thiếu 7 byte', 'Mật khẩu cần ít nhất 12 byte UTF-8.'], `${tag} register password hint or error not linked`);
   await b.fill('input[name=password]', 'short-but-edited');
-  assert.deepEqual(await described('password'), [PASSWORD_HINT], `${tag} edited password still linked to the error`);
+  assert.deepEqual(await described('password'), [PASSWORD_HINT, 'Đạt độ dài (16/128 byte)'], `${tag} edited password still linked to the error`);
   // 6 x 2-byte UTF-8 chars = 12 bytes -> UI must allow registering with real API (pending OTP verification)
   if (width === 390) {
     await b.fill('input[name=password]', 'á'.repeat(6));
@@ -200,7 +200,11 @@ async function runFlow(width) {
   await pressKey('Tab', 'Tab', 9);
   assert.equal(await b.ev("document.activeElement.textContent"), 'Hiện', `${tag} Tab from password should reach the show-password toggle`);
   await pressKey('Tab', 'Tab', 9);
-  assert.equal(await b.ev("document.activeElement.getAttribute('type')"), 'submit', `${tag} Tab from password should reach submit`);
+  assert.equal(await b.ev("document.activeElement.id"), 'login-remember', `${tag} Tab from toggle reaches remember`);
+  await pressKey('Tab', 'Tab', 9);
+  assert.equal(await b.ev("document.activeElement.textContent"), 'Quên mật khẩu?', `${tag} recovery follows remember`);
+  await pressKey('Tab', 'Tab', 9);
+  assert.equal(await b.ev("document.activeElement.getAttribute('type')"), 'submit', `${tag} Tab from recovery reaches submit`);
 
   // Wrong password: actual server message, no authentication, stays on C-01.
   await b.fill('input[name=email]', EMAIL);

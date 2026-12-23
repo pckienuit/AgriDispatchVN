@@ -1,9 +1,21 @@
 /* Token web v2 đối chiếu với Foundations và Components của Figma AgriDispatch. Giao diện tối do web duy trì. */
 :root {
+  color-scheme: light;
   --accent: #15803D;
   --accent-hover: #166534;
   --accent-ink: #FFFFFF;
   --accent-weak: #E3F1E6;
+  --auth-cta-bg: #D9DDD0;
+  --btn-primary-bg: var(--ink);
+  --btn-primary-hover: var(--ink-hover);
+  --btn-primary-ink: var(--ink-inverse);
+  --toast-bg: var(--ink);
+  --toast-ink: var(--ink-inverse);
+  --toast-border: transparent;
+  --input-bg: var(--surface);
+  --price-bg: #E6F4EA;
+  --price-border: #86C596;
+  --price-ink: #14532D;
   --bg: #FCF9ED;
   --surface: #FFFFFF;
   --surface-2: #F0EDE6;
@@ -126,21 +138,33 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --accent: #22C55E;
   --accent-hover: #4ADE80;
   --accent-ink: #052E16;
   --accent-weak: #132E1F;
-  --bg: #0F1412;
-  --surface: #171F1B;
-  --surface-2: #202B26;
+  --auth-cta-bg: #132E1F;
+  --btn-primary-bg: #DCEFE2;
+  --btn-primary-hover: #ECF7EF;
+  --btn-primary-ink: #0D2617;
+  --toast-bg: #222F28;
+  --toast-ink: #F1F5F2;
+  --toast-border: #3B7A52;
+  --input-bg: #111814;
+    --price-bg: #173322;
+    --price-border: #3B7A52;
+    --price-ink: #BBF7D0;
+  --bg: #0D120F;
+  --surface: #18211C;
+  --surface-2: #222F28;
   --ink: #F1F5F2;
-  --ink-2: #A9B8B0;
+  --ink-2: #B3C2B9;
   --ink-inverse: #0F172A;
   --ink-inverse-2: #334155;
   --ink-hover: #FFFFFF;
-  --line: rgba(241, 245, 242, .14);
-  --line-strong: rgba(241, 245, 242, .28);
-  --line-ctl: #6E8277;
+  --line: rgba(241, 245, 242, .16);
+  --line-strong: rgba(241, 245, 242, .32);
+  --line-ctl: #839B8E;
   --scrim: rgba(0, 0, 0, .7);
   --scrim-weak: rgba(0, 0, 0, .55);
   --frame-bg: #090D0B;
@@ -191,21 +215,33 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --accent: #22C55E;
     --accent-hover: #4ADE80;
     --accent-ink: #052E16;
     --accent-weak: #132E1F;
-    --bg: #0F1412;
-    --surface: #171F1B;
-    --surface-2: #202B26;
+    --auth-cta-bg: #132E1F;
+    --btn-primary-bg: #DCEFE2;
+    --btn-primary-hover: #ECF7EF;
+    --btn-primary-ink: #0D2617;
+    --toast-bg: #222F28;
+    --toast-ink: #F1F5F2;
+    --toast-border: #3B7A52;
+    --input-bg: #111814;
+    --price-bg: #173322;
+    --price-border: #3B7A52;
+    --price-ink: #BBF7D0;
+    --bg: #0D120F;
+    --surface: #18211C;
+    --surface-2: #222F28;
     --ink: #F1F5F2;
-    --ink-2: #A9B8B0;
+    --ink-2: #B3C2B9;
     --ink-inverse: #0F172A;
     --ink-inverse-2: #334155;
     --ink-hover: #FFFFFF;
-    --line: rgba(241, 245, 242, .14);
-    --line-strong: rgba(241, 245, 242, .28);
-    --line-ctl: #6E8277;
+    --line: rgba(241, 245, 242, .16);
+    --line-strong: rgba(241, 245, 242, .32);
+    --line-ctl: #839B8E;
     --scrim: rgba(0, 0, 0, .7);
     --scrim-weak: rgba(0, 0, 0, .55);
     --frame-bg: #090D0B;

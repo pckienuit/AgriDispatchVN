@@ -25,9 +25,14 @@
       <button class="menu-toggle button" type="button" aria-expanded="false" aria-controls="site-nav" hidden><i class="ph ph-list" aria-hidden="true"></i><span class="sr-only">Menu</span></button>
       <nav id="site-nav" aria-label="Điều hướng chính">
         <a href="#dich-vu">Dịch vụ</a>
-        <a href="#quy-trinh">Tìm hiểu</a>
-        <a class="button btn-dot button-soft" href="#lien-he"><span class="t">Liên hệ</span></a>
-        <a class="button btn-dot" href="/v2/#/chung/C-01"><span class="t">Đăng nhập</span></a>
+        <a href="/v2/#/chung/C-05">Danh mục</a>
+        <a href="/v2/#/chung/C-05?xem=so-sanh-htx">So sánh HTX</a>
+        <a href="#quy-trinh">Quy trình</a>
+        <a data-auth-register href="/v2/#/chung/C-01?buoc=dang-ky">Đăng ký</a>
+        <a class="button btn-dot" data-auth-login href="/v2/#/chung/C-01"><span class="t">Đăng nhập</span></a>
+        <a class="button btn-dot" data-auth-dashboard href="/v2/#/chung/C-02" hidden><span class="t">Bảng điều khiển</span></a>
+        <button class="button button-soft" data-auth-logout type="button" hidden>Đăng xuất</button>
+        <p class="auth-status" data-auth-status role="status" aria-live="polite" hidden></p>
       </nav>
     </div>
   </header>
@@ -69,7 +74,7 @@
 
     <section class="wrap services" id="dich-vu" aria-labelledby="services-title">
       <div class="services-head" data-reveal>
-        <h2 id="services-title">Chọn dịch vụ</h2>
+        <div><h2 id="services-title">Chọn dịch vụ</h2><p class="service-count" id="service-count" aria-live="polite"></p></div>
         <div class="filters" role="group" aria-label="Lọc theo loại dịch vụ" hidden>
           <button type="button" data-filter="all" aria-pressed="true">Tất cả</button>
           <button type="button" data-filter="harvest" aria-pressed="false">Gặt</button>
@@ -85,6 +90,7 @@
         <button class="button btn-dot button-soft retry" type="button" hidden><span class="t">Thử lại</span></button>
       </div>
       <a class="catalog-link" href="/v2/#/chung/C-05">Xem toàn bộ danh mục <i class="ph ph-arrow-right" aria-hidden="true"></i></a>
+      <a class="compare-link" href="/v2/#/chung/C-05?xem=so-sanh-htx">So sánh giá các HTX</a>
     </section>
 
     <section class="wrap" aria-labelledby="bundle-title">
@@ -108,9 +114,9 @@
     <section class="wrap workflow" id="quy-trinh" aria-labelledby="workflow-title">
       <h2 id="workflow-title" data-reveal>Từ thửa ruộng<br> đến nghiệm thu</h2>
       <ol>
-        <li class="step" data-reveal><span aria-hidden="true">01</span><h3>Nông dân đăng thửa</h3><p>Nhập thông tin ruộng và ngày gặt dự kiến. Nếu chưa biết vẽ ranh, có thể nhờ HTX hỗ trợ.</p></li>
-        <li class="step" data-reveal><span aria-hidden="true">02</span><h3>HTX gom và chào việc</h3><p>HTX rà các thửa gần nhau, cùng ngày gặt, rồi chào gói cho chủ máy phù hợp.</p></li>
-        <li class="step" data-reveal><span aria-hidden="true">03</span><h3>Hai bên xác nhận</h3><p>Sau khi chủ máy nhận gói, HTX liên hệ xác nhận lịch. Hai bên đối chiếu công việc khi nghiệm thu.</p></li>
+        <li class="step" data-reveal><h3>Nông dân đăng thửa</h3><p>Nhập thông tin ruộng và ngày gặt dự kiến. Nếu chưa biết vẽ ranh, có thể nhờ HTX hỗ trợ.</p></li>
+        <li class="step" data-reveal><h3>HTX gom và chào việc</h3><p>HTX rà các thửa gần nhau, cùng ngày gặt, rồi chào gói cho chủ máy phù hợp.</p></li>
+        <li class="step" data-reveal><h3>Hai bên xác nhận</h3><p>Sau khi chủ máy nhận gói, HTX liên hệ xác nhận lịch. Hai bên đối chiếu công việc khi nghiệm thu.</p></li>
       </ol>
     </section>
 
@@ -128,12 +134,22 @@
   <footer class="site-footer" id="lien-he">
     <div class="wrap">
       <div class="footer-grid">
-        <div><h2>AgriDispatch VN</h2><a href="/v2/#/chung/C-05">Danh mục dịch vụ</a></div>
-        <div><h3>Tìm hiểu</h3><a href="#quy-trinh">Cách vận hành</a><a href="#thanh-toan">Tiền cọc và nghiệm thu</a><a href="#nguon-anh">Nguồn ảnh</a></div>
-        <div><h3>Liên hệ HTX</h3><p>Trang này chưa công bố số điện thoại hay Zalo của HTX. Nếu cần xác nhận lịch, hãy trao đổi với HTX phụ trách ruộng của bạn.</p><a href="/v2/#/chung/C-01?buoc=dang-ky">Tạo tài khoản</a></div>
+        <div>
+          <h2>AgriDispatch VN</h2>
+          <a href="#dich-vu">Dịch vụ</a>
+          <a href="/v2/#/chung/C-05">Danh mục dịch vụ</a>
+          <a href="/v2/#/chung/C-05?xem=so-sanh-htx">So sánh HTX</a>
+        </div>
+        <div>
+          <h3>Khám phá</h3>
+          <a href="#quy-trinh">Quy trình</a>
+          <a href="/v2/#/chung/C-01?buoc=dang-ky">Đăng ký</a>
+          <a href="/v2/#/chung/C-01">Đăng nhập</a>
+        </div>
       </div>
-      <p class="credits" id="nguon-anh">Ảnh minh họa Đồng bằng sông Cửu Long từ Wikimedia Commons, đã cắt khung và nén. Ảnh không chụp hoạt động của nền tảng. <a href="img/CREDITS.md">Tác giả, ảnh gốc và giấy phép</a>.</p>
+      <p class="credits" id="nguon-anh">Ảnh minh họa từ Wikimedia Commons. <a href="img/CREDITS.md">Nguồn ảnh</a>.</p>
     </div>
   </footer>
+  <button class="back-to-top" type="button" aria-label="Cuộn lên đầu trang" hidden><i class="ph ph-arrow-up" aria-hidden="true"></i></button>
 </body>
 </html>

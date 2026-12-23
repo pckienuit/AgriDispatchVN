@@ -496,3 +496,26 @@
   .farmer-home__quick .farmer-home__quick-meta { display: block; font-size: .8125rem; color: var(--ink-2); }
   .farmer-home__quick .ph { font-size: 18px; }
 }
+.farmer-booking-form .choice:has(input[name=serviceId]:checked) { background: var(--price-bg); border-color: var(--price-border); color: var(--price-ink); }
+.farmer-booking-form .choice:has(input[name=serviceId]:checked) .choice__desc { color: var(--price-ink); }
+.farmer-task .farmer-surcharge.price-highlight { background: var(--price-bg); color: var(--price-ink); border: 1px solid var(--price-border); padding: var(--sp-4); }
+.farmer-compare summary { min-height: 44px; padding-block: 12px; cursor: pointer; }
+.farmer-compare .coop-compare { margin-top: 12px; }
+@media (max-width: 1023px) {
+  .app:has(> .mbar) .farmer-home__intro h2 { display: none; }
+}
+@media (min-width: 761px) and (max-width: 1120px) {
+  .farmer-fields__table thead th:first-child { width: 24%; }
+  .farmer-fields__table thead th:nth-child(2) { width: 17%; }
+  .farmer-fields__table thead th:nth-child(3) { width: 18%; }
+  .farmer-fields__details { flex-wrap: wrap; gap: 6px; }
+}
+@media (min-width: 1024px) {
+  .farmer-task-access:not(:has(.map)) { --task-columns: minmax(0, 360fr) minmax(0, 824fr); }
+  .farmer-task-add:not(:has(.map)) { --task-columns: minmax(0, 420fr) minmax(0, 824fr); }
+  .farmer-settlement > .farmer-task-panel:not(:has(+ .farmer-task-panel)) { grid-column: 1 / -1; }
+}
+@media (max-width: 559px) {
+  .farmer .badge { max-width: 100%; white-space: normal; }
+  .farmer-order-progress { overflow-x: auto; max-width: 100%; }
+}

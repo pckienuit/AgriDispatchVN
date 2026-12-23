@@ -152,8 +152,12 @@ async function assertNoSensitiveStorage() {
 async function signOutUi() {
   await browser.hash('#/chung/C-02');
   await browser.waitText('Đăng xuất');
-  await browser.clickText('Đăng xuất', 'button');
+  let logoutCount = 0;
+  await browser.send('Network.enable');
+  browser.on('Network.requestWillBeSent', ({ request }) => { if (new URL(request.url).pathname === '/api/auth/logout') logoutCount++; });
+  await browser.ev("(()=>{const b=document.querySelector('#shell-logout-btn');b.click();b.click()})()");
   await browser.waitFor("!!document.querySelector('input[name=email]')");
+  assert.equal(logoutCount, 1, 'header double click must post one logout request');
 }
 
 try {

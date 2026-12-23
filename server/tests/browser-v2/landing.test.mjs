@@ -19,11 +19,13 @@ await mkdir(shots, { recursive: true });
 const db = await createDisposableDatabase(process.env.TEST_DATABASE_URL);
 const pool = createPool(db.url);
 const servers = [];
-const endpoint = '/api/services?limit=20&offset=0';
+const endpoint = '/api/services?limit=100&offset=0';
 const catalogRequests = [];
 let mode = 'real';
 let release;
 let fixtureItems;
+let authUser = null, logoutStatus = 204;
+const pageOffsets = [];
 
 async function listen(handler) {
   const server = createServer(handler).listen(0, '127.0.0.1');
@@ -39,7 +41,7 @@ async function noOverflow(b) {
 }
 
 async function heroAt(b, p, width, reduced = false) {
-  const heightProgress = 1 - (1 - Math.min(1, Math.max(0, (p - .037) / .641))) ** 2;
+  const heightProgress = .55 + .45 * (1 - (1 - Math.min(1, Math.max(0, p / .678))) ** 2);
   const shrink = width <= 900 ? 0 : 1 - (1 - Math.min(1, Math.max(0, (p - .585) / .415))) ** 2;
   const metrics = await b.ev(`(() => {
     const hero = document.querySelector('[data-hero]');
@@ -52,11 +54,11 @@ async function heroAt(b, p, width, reduced = false) {
   })()`);
   assert.equal(metrics.static, reduced, 'hero should reflect the motion preference');
   assert.equal(metrics.sticky, reduced ? 'relative' : 'sticky');
-  if (!reduced) assert.equal(metrics.distance, width <= 900 ? 1500 : 3100);
+  if (!reduced) assert.equal(metrics.distance, width <= 900 ? 600 : 900);
   const h = heightProgress * metrics.h;
   const w = metrics.w * (1 - .6872 * shrink);
   const radius = 12 + 52 * shrink;
-  const opacity = Math.max(0, 1 - p / .16);
+  const opacity = reduced ? 1 : Math.max(0, 1 - p / .16);
   await b.waitFor(`(() => {
     const media = document.querySelector('.hero__media').getBoundingClientRect();
     const style = getComputedStyle(document.querySelector('.hero__media'));
@@ -109,6 +111,23 @@ try {
   const accountServiceUrl = await listen(createAccountApp({ pool, internalServiceToken: secret }));
   const app = createApp({ pool, accountServiceUrl, internalServiceToken: secret });
   const origin = await listen((req, res) => {
+    if (authUser && req.url === '/api/me') {
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ user: authUser }));
+      return;
+    }
+    if (authUser && req.url === '/api/auth/logout') {
+      setTimeout(() => {
+        if (logoutStatus === 204 || logoutStatus === 401) authUser = null;
+        res.writeHead(logoutStatus, { 'Content-Type': 'application/json' }).end(logoutStatus === 204 ? '' : '{}');
+      }, 700);
+      return;
+    }
+    if (mode === 'pages' && /^\/api\/services\?limit=100&offset=\d+$/.test(req.url)) {
+      const offset = Number(req.url.split('offset=')[1]);
+      pageOffsets.push(offset);
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ items: fixtureItems.slice(offset, offset + 100) }));
+      return;
+    }
     if (req.url !== endpoint) return app(req, res);
     catalogRequests.push({ method: req.method, mode });
     if (mode === 'loading') {
@@ -154,7 +173,7 @@ try {
     assert.deepEqual(catalogRequests.map(({ method }) => method), ['GET', 'GET', 'GET']);
     assert.deepEqual(state.errors, []);
     assert.equal(state.consoleErrors.length, 1);
-    assert.match(state.consoleErrors[0], /503.*\/api\/services\?limit=20&offset=0/);
+    assert.match(state.consoleErrors[0], /503.*\/api\/services\?limit=100&offset=0/);
     console.log('[landing] PASS loading, empty, HTTP 503 and retry via real GET');
   } finally {
     await state.close();
@@ -180,6 +199,10 @@ try {
         }
       }
       await heroAt(b, 0, width);
+      assert.ok(await b.ev("document.querySelector('.hero__media').getBoundingClientRect().height >= 220"), 'banner image visible at scrollY=0');
+      assert.deepEqual(await b.ev("[...document.querySelectorAll('#site-nav > a:not([hidden])')].map(a=>a.innerText.trim())"), ['Dịch vụ','Danh mục','So sánh HTX','Quy trình','Đăng ký','Đăng nhập']);
+      assert.equal(await b.ev("document.querySelector('#service-count').textContent"), 'Tổng cộng 3 dịch vụ');
+      assert.notEqual(await b.ev("getComputedStyle(document.querySelector('.service-price')).backgroundColor"), await b.ev("getComputedStyle(document.body).backgroundColor"));
       const rendered = await b.ev("[...document.querySelectorAll('.service-link')].map(a => ({ path: a.getAttribute('href'), name: a.querySelector('h3').textContent, price: a.querySelector('dd').textContent, label: a.querySelector('.service-badge').textContent }))");
       assert.deepEqual(rendered, payload.items.map((s) => ({
         path: `/v2/#/chung/C-06?id=${s.id}`, name: s.name.slice(0, -' (giả lập)'.length),
@@ -188,6 +211,7 @@ try {
       })));
       await b.click('[data-filter="drone"]');
       assert.equal(await b.ev("document.querySelectorAll('.service').length"), 1);
+      assert.equal(await b.ev("document.querySelector('#service-count').textContent"), 'Đang hiển thị 1 / 3 dịch vụ');
       assert.equal(await b.ev("document.querySelector('[data-filter=drone]').getAttribute('aria-pressed')"), 'true');
       await b.click('[data-filter="all"]');
       if (width === 390) {
@@ -201,6 +225,43 @@ try {
         assert.equal(await b.ev("document.activeElement.matches('.menu-toggle[aria-expanded=false]')"), true);
       }
       assert.equal(await b.ev("[...document.querySelectorAll('.footer-grid a')].every(a => a.offsetHeight >= 44)"), true);
+      await b.ev("scrollTo({top: 400, behavior: 'instant'})");
+      await b.waitFor("!document.querySelector('.back-to-top').hidden");
+      assert.equal(await b.ev("document.querySelector('.back-to-top').hidden"), false);
+      assert.equal(await b.ev("document.querySelector('.back-to-top').getAttribute('aria-label')"), 'Cuộn lên đầu trang');
+      for (const bottomOffset of [0, 32, 48, 64]) {
+        await b.ev(`(() => {
+          const maxTop = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+          scrollTo({ top: Math.max(0, maxTop - ${bottomOffset}), behavior: 'instant' });
+        })()`);
+        await b.waitFor("!document.querySelector('.back-to-top').hidden");
+        await b.ev('new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+        const overlaps = await b.ev(`(() => {
+          const btn = document.querySelector('.back-to-top').getBoundingClientRect();
+          if (btn.width <= 0 || btn.height <= 0) return ['back-to-top-not-visible'];
+          const footer = document.querySelector('.site-footer');
+          const hits = [];
+          const overlapsRect = (r) => r.width > 0 && r.height > 0 && r.left < btn.right && r.right > btn.left && r.top < btn.bottom && r.bottom > btn.top;
+          for (const link of footer.querySelectorAll('a')) {
+            if (overlapsRect(link.getBoundingClientRect())) hits.push(link.textContent.trim());
+          }
+          const walker = document.createTreeWalker(footer, NodeFilter.SHOW_TEXT);
+          let node;
+          while ((node = walker.nextNode())) {
+            if (!node.textContent.trim()) continue;
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            for (const rect of range.getClientRects()) {
+              if (overlapsRect(rect)) {
+                hits.push(node.textContent.trim());
+                break;
+              }
+            }
+          }
+          return hits;
+        })()`);
+        assert.deepEqual(overlaps, [], `back-to-top covers footer credits or links at ${width}x${height} bottomOffset=${bottomOffset}`);
+      }
       await b.ev("document.querySelector('.bundle').scrollIntoView({behavior: 'instant'})");
       await b.waitFor("document.querySelector('.bundle').classList.contains('is-visible')");
       await heroAt(b, 0, width);
@@ -223,6 +284,9 @@ try {
       await b.waitFor("document.querySelectorAll('.service').length === 3");
       await b.waitFor("document.querySelector('.hero--static')");
       await heroAt(b, 1, width, true);
+      assert.equal(await b.ev("getComputedStyle(document.querySelector('.hero__hint')).opacity"), '1');
+      assert.equal(await b.ev("document.querySelector('.hero__hint').inert"), false);
+      assert.equal(await b.ev("document.querySelector('.hero__hint a').getBoundingClientRect().width > 0"), true);
       await b.ev("document.querySelector('.bundle').scrollIntoView()");
       const reduced = await b.ev(`(() => ({
         matches: matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -303,6 +367,40 @@ try {
   } finally {
     await states.close();
   }
+  const audit = await open({ width: 390, height: 844, mobile: true });
+  try {
+    mode = 'pages';
+    fixtureItems = Array.from({length:201}, (_,i) => ({...payload.items[0],id:`10000000-0000-4000-8000-${String(i+1).padStart(12,'0')}`,name:`Dịch vụ kiểm thử ${i}`}));
+    await audit.go(landing);
+    await audit.waitText('Tổng cộng 201 dịch vụ');
+    assert.deepEqual(pageOffsets, [0,100,200]);
+    fixtureItems = Array.from({length:501}, (_,i) => ({...payload.items[0],id:`10000000-0000-4000-8000-${String(i+1).padStart(12,'0')}`,name:`Dịch vụ kiểm thử ${i}`}));
+    pageOffsets.length = 0;
+    await audit.go(landing);
+    await audit.waitText('Đã tải 500 dịch vụ (còn thêm)');
+    assert.deepEqual(pageOffsets, [0,100,200,300,400]);
+    mode = 'real';
+    const roles = [[['provider'],'chu-may'],[['operator'],'tho-lai'],[['coop'],'htx'],[['admin'],'quan-tri'],[['farmer'],'nong-dan'],[['farmer','provider'],'chu-may'],[['provider','admin'],'quan-tri'],[[],null]];
+    for (const [grants,slug] of roles) {
+      authUser = {name:'Tài khoản kiểm thử',roles:grants};
+      await audit.go(landing);
+      await audit.waitFor("!document.querySelector('[data-auth-dashboard]').hidden");
+      assert.equal(await audit.ev("document.querySelector('[data-auth-dashboard]').getAttribute('href')"), slug ? `/v2/#/${slug}` : '/v2/#/chung/C-02');
+      assert.equal(await audit.ev("document.querySelector('[data-auth-register]').hidden"), true);
+    }
+    await audit.click('.menu-toggle');
+    logoutStatus = 503;
+    await audit.click('[data-auth-logout]');
+    assert.equal(await audit.ev("document.querySelector('[data-auth-logout]').disabled && document.querySelector('[data-auth-logout]').getAttribute('aria-busy')==='true'"),true, 'logout exposes pending state');
+    await audit.waitFor("!document.querySelector('[data-auth-status]').hidden");
+    assert.equal(await audit.ev("document.querySelector('[data-auth-logout]').disabled"),false);
+    logoutStatus = 401;
+    await audit.click('[data-auth-logout]');
+    await audit.waitFor("!document.querySelector('[data-auth-login]').hidden && document.querySelector('[data-auth-logout]').hidden");
+    assert.equal(await audit.ev("document.querySelector('[data-auth-register]').hidden"), false);
+    assert.deepEqual(audit.errors, []);
+    console.log('[landing] PASS six guest nav items, pagination/cap, roles[] home priority, busy/error/401 logout and footer clearance');
+  } finally { await audit.close(); }
   console.log(`[landing] screenshots: ${shots}`);
 } finally {
   try {
