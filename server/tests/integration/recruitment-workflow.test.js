@@ -75,19 +75,27 @@ async function call(path, { method = 'GET', token, body } = {}) {
   return { status: response.status, body: await response.json() };
 }
 
+function futureUtc(dayOffset, hour = 0) {
+  const base = new Date(Date.now() + (dayOffset + 30) * 86400e3);
+  const y = base.getUTCFullYear();
+  const m = String(base.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(base.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}T${String(hour).padStart(2, '0')}:00:00Z`;
+}
+
 function jobBody(overrides = {}) {
   return {
     title: 'Tuyển thợ gặt mô phỏng',
     locality: 'Xã Thoại Giang',
     capacity: 1,
-    startAt: '2026-12-20T01:00:00Z',
-    endAt: '2026-12-20T05:00:00Z',
+    startAt: futureUtc(0, 1),
+    endAt: futureUtc(0, 5),
     wageType: 'PER_HA',
     wageAmountVnd: 450000,
     machineType: 'harvester',
     requiredSkills: ['DC-70'],
     taskSummary: 'Gặt thửa 1,2 ha, lúa OM5451',
-    payDueAt: '2026-12-22T00:00:00Z',
+    payDueAt: futureUtc(2, 0),
     lodgingResponsibility: 'Bên tuyển hỗ trợ chỗ ở tại xã',
     travelResponsibility: 'Thợ tự túc di chuyển trong bán kính 10 km',
     experienceRequirement: 'Đã vận hành máy gặt tối thiểu 1 vụ',
@@ -156,7 +164,7 @@ test('AC-OP-02/03 job reads filter by machine, area and window and expose the te
   const job = await createJob('seam-provider-a', { locality: unique, capacity: 3, machineType: 'tractor' });
   for (const [key, value] of Object.entries({
     taskSummary: 'Gặt thửa 1,2 ha, lúa OM5451',
-    payDueAt: '2026-12-22T00:00:00.000Z',
+    payDueAt: futureUtc(2, 0).replace('Z', '.000Z'),
     lodgingResponsibility: 'Bên tuyển hỗ trợ chỗ ở tại xã',
     travelResponsibility: 'Thợ tự túc di chuyển trong bán kính 10 km',
     wageType: 'PER_HA',
@@ -169,10 +177,10 @@ test('AC-OP-02/03 job reads filter by machine, area and window and expose the te
   assert.deepEqual(byArea.body.items.map((item) => item.id), [job.id]);
   assert.equal((await call('/api/jobs?machineType=tractor&q=' + encodeURIComponent(unique))).body.items.length, 1);
   assert.equal((await call('/api/jobs?machineType=drone&q=' + encodeURIComponent(unique))).body.items.length, 0);
-  assert.equal((await call('/api/jobs?q=' + encodeURIComponent(unique) + '&from=2026-12-20T04:00:00Z&to=2026-12-20T06:00:00Z')).body.items.length, 1);
-  assert.equal((await call('/api/jobs?q=' + encodeURIComponent(unique) + '&from=2026-12-21T00:00:00Z&to=2026-12-22T00:00:00Z')).body.items.length, 0);
+  assert.equal((await call('/api/jobs?q=' + encodeURIComponent(unique) + `&from=${futureUtc(0, 4)}&to=${futureUtc(0, 6)}`)).body.items.length, 1);
+  assert.equal((await call('/api/jobs?q=' + encodeURIComponent(unique) + `&from=${futureUtc(1, 0)}&to=${futureUtc(2, 0)}`)).body.items.length, 0);
   assert.deepEqual(await call('/api/jobs?machineType=excavator'), { status: 400, body: { error: { code: 'VALIDATION_FAILED', field: 'machineType' } } });
-  assert.deepEqual(await call('/api/jobs?from=2026-12-21T00:00:00Z&to=2026-12-20T00:00:00Z'), { status: 400, body: { error: { code: 'VALIDATION_FAILED', field: 'to' } } });
+  assert.deepEqual(await call(`/api/jobs?from=${futureUtc(1, 0)}&to=${futureUtc(0, 0)}`), { status: 400, body: { error: { code: 'VALIDATION_FAILED', field: 'to' } } });
   for (const item of (await call('/api/jobs')).body.items) {
     for (const key of ['providerId', 'provider_id', 'operatorId']) assert.equal(item[key], undefined, key);
   }
@@ -214,30 +222,30 @@ test('AC-OP-05 an offered worker is not hired: no seat, no work, no schedule loc
   assert.deepEqual(await call(`/api/offers/${created.id}/work/start`, { method: 'POST', token: 'seam-operator-1', body: {} }),
     { status: 409, body: { error: { code: 'OFFER_NOT_ACCEPTED' } } });
   // A second overlapping job is still acceptable while the first offer is unanswered.
-  const other = await createJob('seam-provider-a', { startAt: '2026-12-20T02:00:00Z', endAt: '2026-12-20T06:00:00Z' });
+  const other = await createJob('seam-provider-a', { startAt: futureUtc(0, 2), endAt: futureUtc(0, 6) });
   const otherOffer = await offer(await apply(other.id, 1));
   assert.equal((await call(`/api/offers/${otherOffer.id}/accept`, { method: 'POST', token: 'seam-operator-1', body: {} })).status, 200);
 });
 
 test('AC-OP-06 overlapping work is refused at acceptance across jobs; adjacent windows are allowed', async () => {
-  const first = await createJob('seam-provider-a', { startAt: '2026-12-21T01:00:00Z', endAt: '2026-12-21T05:00:00Z' });
+  const first = await createJob('seam-provider-a', { startAt: futureUtc(1, 1), endAt: futureUtc(1, 5) });
   const firstOffer = await offer(await apply(first.id, 2));
   assert.equal((await call(`/api/offers/${firstOffer.id}/accept`, { method: 'POST', token: 'seam-operator-2', body: {} })).status, 200);
 
-  const overlap = await createJob('seam-provider-a', { startAt: '2026-12-21T04:00:00Z', endAt: '2026-12-21T08:00:00Z' });
+  const overlap = await createJob('seam-provider-a', { startAt: futureUtc(1, 4), endAt: futureUtc(1, 8) });
   const overlapOffer = await offer(await apply(overlap.id, 2));
   assert.deepEqual(await call(`/api/offers/${overlapOffer.id}/accept`, { method: 'POST', token: 'seam-operator-2', body: {} }),
     { status: 409, body: { error: { code: 'OPERATOR_SCHEDULE_CONFLICT' } } });
   assert.equal((await ctx.pool.query("SELECT count(*)::int AS n FROM dispatch.offers WHERE operator_id = $1 AND status = 'ACCEPTED'", [operatorId(2)])).rows[0].n, 1);
 
-  const adjacent = await createJob('seam-provider-a', { startAt: '2026-12-21T05:00:00Z', endAt: '2026-12-21T09:00:00Z' });
+  const adjacent = await createJob('seam-provider-a', { startAt: futureUtc(1, 5), endAt: futureUtc(1, 9) });
   const adjacentOffer = await offer(await apply(adjacent.id, 2));
   assert.equal((await call(`/api/offers/${adjacentOffer.id}/accept`, { method: 'POST', token: 'seam-operator-2', body: {} })).status, 200);
 });
 
 test('AC-OP-06 simultaneous accepts on overlapping jobs yield exactly one commitment', async () => {
-  const left = await createJob('seam-provider-a', { startAt: '2026-12-22T01:00:00Z', endAt: '2026-12-22T05:00:00Z' });
-  const right = await createJob('seam-provider-b', { startAt: '2026-12-22T03:00:00Z', endAt: '2026-12-22T07:00:00Z' });
+  const left = await createJob('seam-provider-a', { startAt: futureUtc(2, 1), endAt: futureUtc(2, 5) });
+  const right = await createJob('seam-provider-b', { startAt: futureUtc(2, 3), endAt: futureUtc(2, 7) });
   const leftOffer = await offer(await apply(left.id, 3), 'seam-provider-a');
   const rightOffer = await offer(await apply(right.id, 3), 'seam-provider-b');
   const results = await Promise.all([
@@ -250,7 +258,7 @@ test('AC-OP-06 simultaneous accepts on overlapping jobs yield exactly one commit
 });
 
 test('AC-OP-07 term changes need a new version and both consents before they take effect', async () => {
-  const { offerId, operatorToken } = await acceptedOffer({ startAt: '2026-12-23T01:00:00Z', endAt: '2026-12-23T05:00:00Z' }, 4);
+  const { offerId, operatorToken } = await acceptedOffer({ startAt: futureUtc(3, 1), endAt: futureUtc(3, 5) }, 4);
   let current = (await call(`/api/offers/${offerId}`, { token: operatorToken })).body.offer;
   assert.equal(current.termsVersion, 1);
   assert.equal(current.termsEffectiveVersion, 1);
@@ -282,7 +290,7 @@ test('AC-OP-07 term changes need a new version and both consents before they tak
 });
 
 test('AC-OP-08 completion, payment report and payee acknowledgment are separate milestones', async () => {
-  const { offerId, operatorToken } = await acceptedOffer({ startAt: '2026-12-24T01:00:00Z', endAt: '2026-12-24T05:00:00Z' }, 5);
+  const { offerId, operatorToken } = await acceptedOffer({ startAt: futureUtc(4, 1), endAt: futureUtc(4, 5) }, 5);
   assert.deepEqual(await call(`/api/offers/${offerId}/work/complete`, { method: 'POST', token: operatorToken, body: {} }),
     { status: 409, body: { error: { code: 'WORK_NOT_STARTED' } } });
 
@@ -323,7 +331,7 @@ test('AC-OP-08 completion, payment report and payee acknowledgment are separate 
 });
 
 test('two-way reviews unlock after both sides confirm completion and stay one per side', async () => {
-  const { offerId, operatorToken } = await acceptedOffer({ startAt: '2026-12-25T01:00:00Z', endAt: '2026-12-25T05:00:00Z' }, 6);
+  const { offerId, operatorToken } = await acceptedOffer({ startAt: futureUtc(5, 1), endAt: futureUtc(5, 5) }, 6);
   await call(`/api/offers/${offerId}/work/start`, { method: 'POST', token: 'seam-provider-a', body: {} });
   await call(`/api/offers/${offerId}/work/start`, { method: 'POST', token: operatorToken, body: {} });
   assert.equal((await call(`/api/offers/${offerId}/reviews`, { method: 'POST', token: 'seam-provider-a', body: { rating: 5 } })).status, 409);
@@ -348,7 +356,7 @@ test('two-way reviews unlock after both sides confirm completion and stay one pe
 });
 
 test('AC-OP-09 non-participants cannot read, amend or review an engagement', async () => {
-  const { offerId } = await acceptedOffer({ startAt: '2026-12-26T01:00:00Z', endAt: '2026-12-26T05:00:00Z' }, 7);
+  const { offerId } = await acceptedOffer({ startAt: futureUtc(6, 1), endAt: futureUtc(6, 5) }, 7);
   for (const [method, path, body] of [
     ['GET', `/api/offers/${offerId}`, undefined],
     ['POST', `/api/offers/${offerId}/terms`, { wageAmountVnd: 1 }],
@@ -363,7 +371,7 @@ test('AC-OP-09 non-participants cannot read, amend or review an engagement', asy
 });
 
 test('AC-OP-10 withdrawal and close reasons are kept in history', async () => {
-  const job = await createJob('seam-provider-a', { startAt: '2026-12-27T01:00:00Z', endAt: '2026-12-27T05:00:00Z' });
+  const job = await createJob('seam-provider-a', { startAt: futureUtc(7, 1), endAt: futureUtc(7, 5) });
   const closed = await call(`/api/jobs/${job.id}/close`, { method: 'POST', token: 'seam-provider-a', body: { reason: 'Đã đủ thợ qua kênh khác' } });
   assert.equal(closed.status, 200);
   const event = (await ctx.pool.query("SELECT reason, to_status FROM dispatch.recruitment_events WHERE action = 'job.closed' AND entity_id = $1", [job.id])).rows[0];
@@ -382,7 +390,7 @@ test('AC-OP-01 an operator without any machine keeps a profile and can apply', a
   });
   assert.equal(profile.status, 200);
   assert.equal((await ctx.pool.query('SELECT count(*)::int AS n FROM dispatch.machines WHERE owner_id = $1', [operatorId(8)])).rows[0].n, 0);
-  const job = await createJob('seam-provider-a', { startAt: '2026-12-28T01:00:00Z', endAt: '2026-12-28T05:00:00Z' });
+  const job = await createJob('seam-provider-a', { startAt: futureUtc(8, 1), endAt: futureUtc(8, 5) });
   assert.equal((await call(`/api/jobs/${job.id}/applications`, { method: 'POST', token: 'seam-operator-8', body: {} })).status, 201);
 });
 
