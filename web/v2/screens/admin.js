@@ -748,7 +748,7 @@ function freezeBanner(status) {
     return ui.banner({
       tone: 'warn',
       title: 'Vụ việc đang mở',
-      text: 'Tạm chặn ghi nhận tài chính cho đến khi đóng vụ việc. Nền tảng không giữ tiền.',
+      text: 'Tạm chặn ghi nhận tài chính khi vụ việc đang mở. Nếu đóng mà chưa giải quyết, vẫn chặn. Nền tảng không giữ tiền.',
     });
   }
   if (status === 'CLOSED_UNRESOLVED') {

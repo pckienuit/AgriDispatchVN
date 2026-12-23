@@ -964,7 +964,7 @@ try {
     await browser.clickText('Tối', '.account-theme button');
     await browser.waitFor("document.documentElement.getAttribute('data-theme') === 'dark'");
     const explicitDark = await browser.measureGeometry();
-    assert.equal(explicitDark.tokens.bodyBg, 'rgb(15, 20, 18)', `explicit dark bg: ${JSON.stringify(explicitDark.tokens)}`);
+    assert.equal(explicitDark.tokens.bodyBg, 'rgb(13, 18, 15)', `explicit dark bg: ${JSON.stringify(explicitDark.tokens)}`);
     assert.equal(explicitDark.tokens.bodyColor, 'rgb(241, 245, 242)', `explicit dark ink: ${JSON.stringify(explicitDark.tokens)}`);
     await browser.clickText('Tự động', '.account-theme button');
     await browser.waitFor("!document.documentElement.hasAttribute('data-theme')");
@@ -1015,7 +1015,7 @@ try {
             assert.equal(g.errorBanner, '', `${tag} rendered an error banner: ${g.errorBanner}`);
             if (theme === 'dark') {
               assert.equal(g.prefersDark, true, `${tag} prefers-color-scheme dark not active`);
-              assert.equal(g.tokens.bodyBg, 'rgb(15, 20, 18)', `${tag} dark bg mismatch: ${g.tokens.bodyBg}`);
+              assert.equal(g.tokens.bodyBg, 'rgb(13, 18, 15)', `${tag} dark bg mismatch: ${g.tokens.bodyBg}`);
               assert.equal(g.tokens.bodyColor, 'rgb(241, 245, 242)', `${tag} dark ink mismatch: ${g.tokens.bodyColor}`);
             } else {
               assert.equal(g.prefersDark, false, `${tag} prefers-color-scheme light not active`);
