@@ -1096,7 +1096,7 @@ async function addFieldScreen(ctx) {
     fields: [
       h('div', { class: 'farmer-task-panel farmer-task-clear stack-sm' },
         saved
-          ? ui.note({ tone: 'info', text: `Đã lưu: ${areaText(saved.areaM2)}${saved.calculatedAreaM2 ? ' (từ ranh)' : ' (nhập tay)'}.` })
+          ? ui.note({ tone: 'info', text: `Diện tích đã lưu: ${areaText(saved.areaM2)}${saved.calculatedAreaM2 ? ', máy chủ tính từ ranh' : ', bạn tự nhập'}.` })
           : ui.note({ tone: 'info', text: 'Lưu tên, địa phương và diện tích trước; vẽ ranh trên bản đồ là tùy chọn.' }),
         h('section', { class: 'farmer-field-draw stack-sm' }, mapTitle, mapBody)),
       h('div', { class: 'farmer-task-panel farmer-task-add__form stack' },
