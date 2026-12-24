@@ -14,7 +14,9 @@
 | Azure Web Apps | Booking-service, staging slot và blue/green |
 | Azure Monitor | Diagnostic settings; ingestion thực vẫn cần kiểm trên Azure |
 | Key Vault | Secret thật nằm ngoài source và artifact |
-| GitHub Actions | CI bổ sung, không thay Jenkins/Azure DevOps |
+| GitHub Actions | CI bổ sung; publish ACR chỉ bằng workflow dispatch opt-in trên `main`, không thay Jenkins/Azure DevOps |
+
+GitHub Actions luôn chạy các job kiểm thử hiện có trên push/PR. Job publish ACR không chạy tự động: chỉ `workflow_dispatch` trên `main` với input `publish_azure=true` mới mở gate; input mặc định `false`.
 
 `publish=false`, `cloudReady=false` mặc định. PR chỉ chạy Validate trên hosted agent, không secret group, không Jenkins, không self-hosted pool. Terraform/Build/Deploy còn kiểm `Build.SourceBranch` đúng nhánh được duyệt, kể cả run thủ công. Environment `agridispatch-is402-cloud` phải có approval check cấu hình ngoài YAML. YAML không tự tạo được sự bảo vệ này.
 

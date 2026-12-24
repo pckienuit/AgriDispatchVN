@@ -18,6 +18,7 @@ COPY docs ./docs
 COPY .gitignore ./
 COPY .dockerignore ./
 COPY Jenkinsfile azure-pipelines.yml ./
+COPY .github/workflows/ci.yml ./.github/workflows/ci.yml
 CMD ["sh", "-c", "npm run lint && npm test && npm run test:integration"]
 
 FROM node:26-alpine AS runtime

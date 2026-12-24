@@ -1,6 +1,6 @@
 # Hướng dẫn cho agent và người đóng góp
 
-Đọc [README.md](README.md) trước. Repo là scaffold nền, chưa có nghiệp vụ.
+Đọc [README.md](README.md) trước. Repo có ứng dụng web và nghiệp vụ local; trạng thái hiện hành xem trong README.md.
 
 ## Stack
 
